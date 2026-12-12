@@ -1,0 +1,57 @@
+# Python bytecode and native build artifacts
+__pycache__/
+*.py[cod]
+*.so
+*.dylib
+*.o
+*.a
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build and packaging output
+build/
+dist/
+.eggs/
+*.egg-info/
+*.egg
+
+# Test, coverage, and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Local secrets (keep example configuration trackable)
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Editor and macOS files
+.idea/
+.vscode/
+.DS_Store
+._*
+*.swp
+*.swo
+*~
+
+# Keep dependency lockfiles such as uv.lock under version control.
+
+# External kernel checkout and local verification artifacts
+/usd-brep/
+/.local/
+
+# Local design and agent instructions
+/DESIGN.md
+/AGENT.md
+/AGENTS.md
