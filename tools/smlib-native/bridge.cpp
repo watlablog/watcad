@@ -1,0 +1,259 @@
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+
+#include <SmApiBrep.h>
+#include <SmApiGeneral.h>
+#include <SmApiImportExport.h>
+#include <SmApiIntersectors.h>
+#include <SmApiPrimitives.h>
+#include <SmApiQueries.h>
+#include <SmAssertArray.h>
+#include <SmBrep.h>
+#include <SmCurve.h>
+#include <SmFace.h>
+#include <SmPointClass.h>
+#include <SmPoly.h>
+#include <SmRegion.h>
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace py = pybind11;
+namespace
+{
+using Point = std::array<double, 3>;
+using BrepOwner = std::unique_ptr<SmBrep>;
+const std::array<Point, 4> centers = {{{10, 10, 0}, {10, 50, 0}, {90, 10, 0}, {90, 50, 0}}};
+
+void check(SmStatus status, const char* call)
+{
+    if (status != SM_SUCCESS)
+        throw std::runtime_error(std::string(call) + " failed, SmStatus=" + std::to_string(status));
+}
+
+template<class T> Point xyz(const T& point) { return {point.x, point.y, point.z}; }
+
+BrepOwner create_plate(int holes)
+{
+    if (holes != 0 && holes != 1 && holes != 4)
+        throw py::value_error("hole_count must be 0, 1, or 4");
+    SmBrep* raw = nullptr;
+    const auto status = SmApiCreateBox(SmVector3d(0, 0, 0), 100, 60, 10, raw);
+    BrepOwner plate(raw);
+    check(status, "SmApiCreateBox");
+    for (int i = 0; i < holes; ++i)
+    {
+        const auto& c = centers[i];
+        SmBrep* tool_raw = nullptr;
+        const auto tool_status = SmApiCreateCylinder(SmVector3d(c[0], c[1], -1), 3, 12, tool_raw);
+        BrepOwner tool(tool_raw);
+        check(tool_status, "SmApiCreateCylinder");
+        SmBrep* result = nullptr;
+        const auto cut_status = SmApiBooleanDifference(plate.get(), tool.get(), result);
+        // This overload deletes the cutter only on success and returns A in
+        // place. Never replace A's existing owner with an owner of its alias.
+        if (cut_status == SM_SUCCESS)
+            tool.release();
+        check(cut_status, "SmApiBooleanDifference");
+        if (result != plate.get())
+            throw std::runtime_error("Unexpected Boolean result ownership");
+    }
+    return plate;
+}
+
+py::dict measure(SmBrep* brep)
+{
+    SmBoolean manifold = FALSE;
+    check(SmApiBrepIsManifoldSolid(brep, manifold), "SmApiBrepIsManifoldSolid");
+    long solids = 0, voids = 0;
+    check(SmApiBrepMaterialCensus(brep, solids, voids), "SmApiBrepMaterialCensus");
+    double area = 0, volume = 0, mass = 0;
+    SmPoint3d centroid, minimum, maximum;
+    SmVector3d moments, products;
+    check(SmApiBrepComputeMassProperties(brep, 1e-7, 1.0, SmPoint3d(0, 0, 0),
+        area, volume, mass, centroid, moments, products), "SmApiBrepComputeMassProperties");
+    check(SmApiBrepBoundingBox(brep, TRUE, minimum, maximum), "SmApiBrepBoundingBox");
+    SmAssertArray reports;
+    const bool valid = brep->AssertValid(&reports, SM_LEVEL_2, SM_WALK);
+    py::dict result;
+    result["volume"] = volume;
+    result["area"] = area;
+    result["centroid"] = xyz(centroid);
+    result["bounds"] = std::array<Point, 2>{xyz(minimum), xyz(maximum)};
+    result["manifold"] = bool(manifold);
+    result["solid_count"] = solids;
+    result["void_count"] = voids;
+    result["valid"] = valid;
+    result["validity_failure_count"] = reports.GetSize();
+    result["face_count"] = brep->GetNumFaces();
+    return result;
+}
+
+py::list point_samples(SmBrep* brep)
+{
+    py::list result;
+    std::vector<Point> positions(centers.begin(), centers.end());
+    positions.push_back({50, 30, 0}); // Material control, distant from each hole.
+    for (const auto& position : positions)
+        for (double z : {1.0, 5.0, 9.0})
+        {
+            SmPointClassification classification;
+            const SmPoint3d p(position[0], position[1], z);
+            check(brep->Point3DClassify(p, SmZoneTol3d(1e-6), FALSE, classification), "Point3DClassify");
+            if (classification.GetPointClass() != SM_PC_REGION || !classification.GetObject())
+                throw std::runtime_error("Point3DClassify returned no containing region");
+            const auto* region = static_cast<const SmRegion*>(classification.GetObject());
+            py::dict entry;
+            entry["point"] = xyz(p);
+            entry["material"] = !bool(region->IsVoid());
+            result.append(entry);
+        }
+    return result;
+}
+
+py::list section(SmBrep* brep)
+{
+    SmTArray<SmCurve*> curves;
+    const auto status = SmApiIntersectBrepWithPlane(brep, SmVector3d(0, 0, 5), SmVector3d(0, 0, 1), curves);
+    std::vector<std::unique_ptr<SmCurve>> owners;
+    for (SmCurve* curve : curves)
+        owners.emplace_back(curve);
+    check(status, "SmApiIntersectBrepWithPlane");
+    py::list result;
+    for (const auto& curve : owners)
+    {
+        const auto interval = curve->GetNaturalInterval();
+        std::vector<Point> points;
+        for (int i = 0; i <= 128; ++i)
+        {
+            SmPoint3d p;
+            const double t = interval.GetMin() + (interval.GetMax() - interval.GetMin()) * i / 128.0;
+            check(curve->EvaluatePoint(t, p), "SmCurve::EvaluatePoint");
+            points.push_back(xyz(p));
+        }
+        result.append(py::cast(points));
+    }
+    return result;
+}
+
+py::dict mesh(SmBrep* brep)
+{
+    SmTArray<SmFace*> faces;
+    check(SmApiGetFaces(brep, faces), "SmApiGetFaces");
+    std::unordered_map<SmFace*, int> face_ids;
+    for (ULONG i = 0; i < faces.GetSize(); ++i)
+        face_ids[faces[i]] = static_cast<int>(i);
+
+    SmTessellationParams parameters;
+    parameters.dChordHeightTol = .01;
+    parameters.dCurveAngleTolDeg = 15;
+    parameters.dSurfaceAngleTolDeg = 15;
+    SmPolyBrep* raw = nullptr;
+    const auto status = SmApiTessellate(brep, raw, parameters, FALSE);
+    std::unique_ptr<SmPolyBrep> poly(raw);
+    check(status, "SmApiTessellate");
+    if (!poly)
+        throw std::runtime_error("Tessellation returned no mesh");
+    SmTArray<SmPolyVertex*> vertices;
+    SmTArray<SmPolyFace*> triangles;
+    poly->GetPolyVertices(vertices);
+    poly->GetPolyFaces(triangles);
+    std::unordered_map<SmPolyVertex*, int> vertex_ids;
+    std::vector<Point> points, normals;
+    std::vector<std::array<int, 3>> indices;
+    std::vector<int> source_faces;
+    for (ULONG i = 0; i < vertices.GetSize(); ++i)
+    {
+        vertex_ids[vertices[i]] = static_cast<int>(i);
+        points.push_back(xyz(vertices[i]->GetPoint()));
+    }
+    for (SmPolyFace* triangle : triangles)
+    {
+        auto* loop = triangle->GetOuterPolyLoop();
+        if (!loop)
+            throw std::runtime_error("Tessellation produced a face without an outer loop");
+        SmTArray<SmPolyEdge*> edges;
+        loop->GetPolyEdges(edges);
+        if (edges.GetSize() != 3)
+            throw std::runtime_error("Tessellation produced a non-triangle");
+        const auto original = face_ids.find(triangle->GetOriginalFace());
+        if (original == face_ids.end())
+            throw std::runtime_error("Triangle has no source BRep face");
+        std::array<int, 3> ids;
+        for (int i = 0; i < 3; ++i)
+            ids[i] = vertex_ids.at(edges[i]->GetStartPolyVertex());
+        indices.push_back(ids);
+        source_faces.push_back(original->second);
+        normals.push_back(xyz(triangle->GetNormal(TRUE, FALSE)));
+    }
+    SmTArray<SmPoint3d> edge_points;
+    SmTArray<ULONG> counts;
+    SmTArray<SmEdge*> source_edges;
+    check(SmApiTessellateBoundaries(brep, 5, edge_points, counts, source_edges), "SmApiTessellateBoundaries");
+    py::list boundaries;
+    ULONG offset = 0;
+    for (ULONG count : counts)
+    {
+        if (count == 0)
+            throw std::runtime_error("CAD edge sampling returned an empty edge");
+        std::vector<Point> boundary;
+        for (ULONG i = 0; i < count; ++i)
+            boundary.push_back(xyz(edge_points[offset++]));
+        boundaries.append(py::cast(boundary));
+    }
+    py::dict result;
+    result["points"] = points;
+    result["triangles"] = indices;
+    result["triangle_face_ids"] = source_faces;
+    result["face_normals"] = normals;
+    result["edges"] = boundaries;
+    return result; // All arrays are copies; no borrowed native pointers escape.
+}
+
+py::dict snapshot(SmBrep* brep)
+{
+    py::dict result;
+    result["metrics"] = measure(brep);
+    result["samples"] = point_samples(brep);
+    result["section"] = section(brep);
+    result["mesh"] = mesh(brep);
+    return result;
+}
+
+BrepOwner read_brep(const std::string& path)
+{
+    SmBrep* raw = nullptr;
+    const auto status = SmApiReadBrepFromFile(path.c_str(), TRUE, TRUE, raw);
+    BrepOwner result(raw);
+    check(status, "SmApiReadBrepFromFile");
+    return result;
+}
+} // namespace
+
+PYBIND11_MODULE(_watcad_native, m)
+{
+    SmApiCreateContext();
+    m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
+    // The GIL remains held; the process-global API context is used serially.
+    m.def("evaluate_case", [](int holes, const std::optional<std::string>& save_path) {
+        auto body = create_plate(holes);
+        py::dict result = snapshot(body.get());
+        if (save_path)
+        {
+            check(SmApiWriteBrepToFile(body.get(), save_path->c_str(), TRUE), "SmApiWriteBrepToFile");
+            body.reset(); // Read independently after destroying the original BRep.
+            auto restored = read_brep(*save_path);
+            result["restored"] = snapshot(restored.get());
+        }
+        return result;
+    }, py::arg("hole_count"), py::arg("save_path") = std::nullopt);
+    m.def("load_brep", [](const std::string& path) {
+        auto body = read_brep(path);
+        return snapshot(body.get());
+    });
+}

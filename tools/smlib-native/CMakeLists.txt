@@ -130,3 +130,21 @@ add_test(NAME boolean_bounds
 set_tests_properties(boolean_bounds PROPERTIES RUN_SERIAL TRUE)
 
 message(STATUS "M0: USD BRep ${source_commit}, Release, arm64, no USD/Python/TBB")
+
+# Optional M1 Python bridge. The original M0 configuration remains independent
+# of Python. Install the extension and both kernel libraries together so an
+# installed package can run without the source build tree on its loader path.
+option(WATCAD_BUILD_PYTHON "Build WATCAD's minimal Python geometry bridge" OFF)
+if(WATCAD_BUILD_PYTHON)
+    find_package(Python 3.12 EXACT COMPONENTS Interpreter Development.Module REQUIRED)
+    find_package(pybind11 CONFIG REQUIRED)
+    pybind11_add_module(_watcad_native NO_EXTRAS "${CMAKE_CURRENT_LIST_DIR}/bridge.cpp")
+    target_link_libraries(_watcad_native PRIVATE SM_API)
+    target_compile_definitions(_watcad_native PRIVATE WATCAD_KERNEL_COMMIT="${source_commit}")
+    set_target_properties(_watcad_native SMLib SM_API PROPERTIES
+        INSTALL_RPATH "@loader_path"
+    )
+    install(TARGETS _watcad_native SMLib SM_API
+        LIBRARY DESTINATION watcad COMPONENT python
+    )
+endif()
