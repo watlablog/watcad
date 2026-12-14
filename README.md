@@ -1,7 +1,39 @@
 # watcad
 An AI-native, cross-platform 3D CAD system powered by NVIDIA SMLib, featuring parametric and direct modeling, Python automation, and conversational design with LLM.
 
-現在はmacOS Apple Silicon上で、SMLibのビルド・C++動作確認（M0）と、Pythonによる形状検証・画像付きレポート出力（M1）までを実装しています。GUIや履歴編集はこれからです。
+現在はmacOS Apple Silicon上で、SMLibのビルド・C++動作確認（M0）、Pythonによる形状検証と画像付きレポート（M1）、操作できる3Dビューア（M2）を実装しています。寸法・履歴の編集は後続段階です。
+
+## 3Dビューアを開く
+
+下記の「画像と計測レポートを作る」と同じ公式SMLibソースとビルド環境が必要です。GUIは追加オプションで導入します。
+
+```sh
+uv sync --locked --extra gui
+uv run --locked --extra gui watcad view --holes 4
+```
+
+起動時にSMLibで穴なし・1穴・4穴の形状を生成・検証します。画面上部で切り替えられます。左のツリーと3Dの選択が連動し、右側に体積・重心・外形を表示します。面／稜線の選択モードを切り替えてクリックしてください。上面を選ぶと面全体が強調されます。
+
+| 入力 | 動作 |
+|---|---|
+| 左クリック／背景クリック | 選択／選択解除 |
+| 中クリック／中ドラッグ | 回転中心の設定／パン |
+| 中を保持＋左または右を押してドラッグ | 回転 |
+| 中を保持→左を押して離す→上下ドラッグ | ズーム |
+| ホイール | ズーム |
+| Option＋左ドラッグ | 回転 |
+| トラックパッドの2本指スクロール／ピンチ | パン／ズーム |
+| Esc／F3 | 選択解除・操作取消／ツリー表示切替 |
+
+「全体表示」でカメラを合わせ直せます。斜視・上・正面・右側面は平行投影です。真上から4穴の空所を確認でき、回転すると穴の内壁を選択できます。ドラッグで形状自体は変わりません。面と稜線の番号は表示中の形状だけの番号で、形状切替時に選択を解除します。
+
+実際のMacのデスクトップ上でGUIテストを実行する場合：
+
+```sh
+uv run --locked --extra gui pytest -q
+```
+
+Qtイベントによる操作テストとApple M3での実描画を確認済みです。実物のマウス・トラックパッドを使う手動確認の手順と未確認事項は [M2の記録](docs/m2-verification.md) に記載しています。
 
 ## 画像と計測レポートを作る
 
@@ -54,4 +86,4 @@ C++接続やCMake定義を変更した場合は、`uv sync --locked --reinstall-
 
 生成物・外部ソース・仮想環境・キャッシュはGit管理対象外です。依存バージョンは `uv.lock` と `pyproject.toml` で固定しています。
 
-検証の詳細：[M0の記録](docs/m0-verification.md) / [M1の記録](docs/m1-verification.md)
+検証の詳細：[M0の記録](docs/m0-verification.md) / [M1の記録](docs/m1-verification.md) / [M2の記録](docs/m2-verification.md)

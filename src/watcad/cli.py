@@ -65,12 +65,26 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     verification = commands.add_parser("verify", help="Create three plate cases, images, and an HTML report")
     verification.add_argument("--output", type=Path, default=Path(".local/m1"))
+    viewer = commands.add_parser("view", help="Open the interactive plate viewer (requires the gui extra)")
+    viewer.add_argument("--holes", type=int, choices=(0, 1, 4), default=4)
     args = parser.parse_args(argv)
     try:
+        if args.command == "view":
+            # Keep Qt/VTK entirely optional for verification and --help.
+            cache = Path(".local/m2/.cache").resolve()
+            cache.mkdir(parents=True, exist_ok=True)
+            os.environ.setdefault("XDG_CACHE_HOME", str(cache))
+            os.environ.setdefault("MPLCONFIGDIR", str(cache / "matplotlib"))
+            from .ui import run
+
+            return run(args.holes)
         _, passed = verify(args.output)
         return 0 if passed else 1
-    except (ImportError, OSError, RuntimeError) as error:
-        print(f"Verification failed: {error}", file=sys.stderr)
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        print(f"{args.command} failed: {error}", file=sys.stderr)
+        if args.command == "view" and isinstance(error, ImportError):
+            print("GUI dependencies: uv sync --locked --extra gui\n"
+                  "Launch: uv run --locked --extra gui watcad view", file=sys.stderr)
         return 1
 
 
