@@ -16,9 +16,11 @@ from .viewdata import Selection, prepare_cases
 from .viewport import Viewport
 
 HELP = ("選択：左クリック ｜ パン：中ドラッグ／2本指スクロール\n"
-        "回転：中＋左/右ドラッグ／Option＋左ドラッグ\n"
-        "ズーム：ホイール／ピンチ／中を保持→左を押して離す→上下ドラッグ\n"
-        "回転中心：中クリック ｜ 選択解除：Esc ｜ ツリー：F3")
+        "回転：左ドラッグ／中＋左/右ドラッグ\n"
+        "ズーム：Ctrl＋中ドラッグ／ホイール／ピンチ\n"
+        "または中を保持→右/左をクリックして離す→上下ドラッグ\n"
+        "回転中心を画面中央へ：中クリック\n"
+        "右上：グローバルXYZ軸 ｜ 選択解除：Esc ｜ ツリー：F3")
 
 
 class ViewerWindow(QMainWindow):

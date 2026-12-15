@@ -1,3 +1,5 @@
+import pytest
+
 from watcad.navigation import PointerState
 
 
@@ -7,7 +9,7 @@ def test_click_threshold_and_drag_does_not_select():
     assert pointer.move(12, 11) is None
     assert pointer.release("left", 12, 11) == "select"
     pointer.press("left", 10, 10)
-    pointer.move(30, 20)
+    assert pointer.move(30, 20) == ("rotate", 20, 10)
     assert pointer.release("left", 30, 20) is None
     pointer.press("left", 10, 10)
     assert pointer.release("left", 40, 20) is None  # coalesced move
@@ -52,3 +54,41 @@ def test_pivot_chord_release_order_and_cancel():
     pointer.cancel()
     assert pointer.move(100, 100) is None
     assert pointer.release("middle", 100, 100) is None
+
+
+@pytest.mark.parametrize("button", ["left", "right"])
+def test_click_chord_after_pan_arms_zoom_but_drag_chord_resumes_pan(button):
+    pointer = PointerState()
+    pointer.press("middle", 0, 0)
+    assert pointer.move(20, 0) == ("pan", 20, 0)
+    pointer.press(button, 20, 0)
+    assert pointer.move(21, 1) is None  # click jitter, despite earlier pan
+    pointer.release(button, 21, 1)
+    assert pointer.move(21, 21) == ("zoom", 0, 20)
+    pointer.press(button, 21, 21)
+    assert pointer.move(41, 21) == ("rotate", 20, 0)
+    pointer.release(button, 41, 21)
+    assert pointer.move(41, 31) == ("pan", 0, 10)
+    assert pointer.release("middle", 41, 31) is None
+
+
+@pytest.mark.parametrize("button", ["left", "right"])
+def test_chord_drag_with_coalesced_move_does_not_arm_zoom(button):
+    pointer = PointerState()
+    pointer.press("middle", 0, 0)
+    pointer.press(button, 0, 0)
+    pointer.release(button, 20, 0)  # no intermediate move event
+    assert pointer.move(20, 20) == ("pan", 0, 20)
+
+
+def test_control_middle_zoom_and_modifier_changes():
+    pointer = PointerState()
+    pointer.press("middle", 0, 0, ctrl=True)
+    assert pointer.move(0, -20) == ("zoom", 0, -20)
+    assert pointer.move(0, -40, ctrl=False) == ("pan", 0, -20)
+    assert pointer.move(0, -60, ctrl=True) == ("zoom", 0, -20)
+    pointer.press("right", 0, -60, ctrl=True)
+    assert pointer.move(20, -60, ctrl=True) == ("rotate", 20, 0)
+    pointer.cancel()
+    pointer.press("middle", 0, 0, ctrl=True)
+    assert pointer.release("middle", 0, 0) is None

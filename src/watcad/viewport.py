@@ -2,12 +2,13 @@
 
 import math
 import os
+import sys
 
 os.environ["QT_API"] = "pyside6"
 
 import numpy as np
 import pyvista as pv
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
@@ -17,6 +18,7 @@ from .viewdata import DisplayData, Selection
 
 BODY_COLOR = np.array([174, 194, 208], dtype=np.uint8)
 SELECTED_COLOR = np.array([255, 174, 60], dtype=np.uint8)
+AXES_VIEWPORT = (.78, .78, .98, .98)
 
 
 class Viewport(QtInteractor):
@@ -80,7 +82,12 @@ class Viewport(QtInteractor):
         self.surface_picker.AddPickList(self.body_actor)
         self.boundary_picker.InitializePickList()
         self.boundary_picker.AddPickList(self.edge_actor)
-        self.rotation_center = np.mean(np.array(self.surface.bounds).reshape(3, 2), axis=1)
+        self.rotation_center = np.array(self.camera.focal_point)
+        # A separate orientation marker follows the view camera, stays above
+        # the model, and never contributes to model bounds or picking.
+        self.global_axes = self.add_axes(
+            interactive=False, viewport=AXES_VIEWPORT, color="white", line_width=3,
+            x_color="#ed6a5a", y_color="#70ca8a", z_color="#6ab8ff")
         self.selection_changed.emit(None)
         self.redraw()
 
@@ -127,6 +134,27 @@ class Viewport(QtInteractor):
         if self.surface_picker.Pick(px, py, 0., self.renderer):
             return self.surface_picker.GetCellId(), np.array(self.surface_picker.GetPickPosition())
         return None
+
+    def set_rotation_center(self, x, y):
+        hit = self.pick_surface(x, y)
+        if hit:
+            self.rotation_center = hit[1]
+        else:
+            # In empty space, use the cursor point on the view plane through
+            # the current pivot.
+            px, py = self._display_xy(x, y)
+            depth = self.display_position(self.rotation_center)[2]
+            self.renderer.SetDisplayPoint(px, py, depth)
+            self.renderer.DisplayToWorld()
+            point = np.array(self.renderer.GetWorldPoint())
+            self.rotation_center = point[:3] / point[3]
+        # Translate the view without changing its orientation, distance or
+        # scale, bringing the picked world point to the viewport's center.
+        offset = self.rotation_center - np.array(self.camera.focal_point)
+        self.camera.position = np.array(self.camera.position) + offset
+        self.camera.focal_point = self.rotation_center.copy()
+        self.redraw()
+        self.message.emit("回転中心を画面中央に設定しました")
 
     def pick(self, x, y):
         if self.data is None:
@@ -217,15 +245,22 @@ class Viewport(QtInteractor):
         kind = event.type()
         buttons = {Qt.MouseButton.LeftButton: "left", Qt.MouseButton.MiddleButton: "middle",
                    Qt.MouseButton.RightButton: "right"}
+        # Qt maps physical Control to Meta on macOS by default, and Command
+        # to Control. Respect the application attribute if that swap is off.
+        control = Qt.KeyboardModifier.ControlModifier
+        if sys.platform == "darwin" and not QCoreApplication.testAttribute(Qt.ApplicationAttribute.AA_MacDontSwapCtrlAndMeta):
+            control = Qt.KeyboardModifier.MetaModifier
         if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
             self.interactor.setFocus()
             button = buttons.get(event.button())
             if button:
                 self.pointer.press(button, event.position().x(), event.position().y(),
-                                   bool(event.modifiers() & Qt.KeyboardModifier.AltModifier))
+                                   alt=bool(event.modifiers() & Qt.KeyboardModifier.AltModifier),
+                                   ctrl=bool(event.modifiers() & control))
             return True
         if kind == QEvent.Type.MouseMove:
-            action = self.pointer.move(event.position().x(), event.position().y())
+            action = self.pointer.move(event.position().x(), event.position().y(),
+                                       ctrl=bool(event.modifiers() & control))
             if action:
                 name, dx, dy = action
                 if name == "zoom":
@@ -239,10 +274,7 @@ class Viewport(QtInteractor):
             if action == "select":
                 self.select(self.pick(x, y))
             elif action == "pivot":
-                hit = self.pick_surface(x, y)
-                if hit:
-                    self.rotation_center = hit[1]
-                    self.message.emit("回転中心を設定しました")
+                self.set_rotation_center(x, y)
             return True
         if kind == QEvent.Type.Wheel:
             delta = event.pixelDelta()

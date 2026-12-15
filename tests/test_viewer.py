@@ -1,6 +1,7 @@
 """Real Qt/VTK integration tests; run on a macOS desktop, not a mock renderer."""
 
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -202,3 +203,147 @@ def test_trackpad_mouse_wheel_escape_and_f3(window):
     assert viewport.selection is None
     QTest.keyClick(viewport.interactor, Qt.Key.Key_F3)
     assert not window.tree_dock.isVisible()
+
+
+@pytest.mark.parametrize("button", [Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton])
+def test_catia_rotate_click_zoom_and_resume_pan(window, button):
+    viewport = window.viewport
+    middle, none = Qt.MouseButton.MiddleButton, Qt.MouseButton.NoButton
+    press, move, release = QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease
+    mouse(viewport, press, (100, 100), middle, middle)
+    direction = np.array(viewport.camera.direction)
+    mouse(viewport, press, (100, 100), button, middle | button)
+    mouse(viewport, move, (120, 130), none, middle | button)
+    assert not np.allclose(viewport.camera.direction, direction)
+    mouse(viewport, release, (120, 130), button, middle)
+    direction = np.array(viewport.camera.direction)
+    position = np.array(viewport.camera.position)
+    mouse(viewport, move, (140, 150), none, middle)
+    assert np.allclose(viewport.camera.direction, direction)
+    assert not np.allclose(viewport.camera.position, position)
+    # Click secondary button while continuing to hold middle: switch to zoom.
+    mouse(viewport, press, (140, 150), button, middle | button)
+    mouse(viewport, release, (140, 150), button, middle)
+    scale = viewport.camera.parallel_scale
+    position = np.array(viewport.camera.position)
+    mouse(viewport, move, (140, 120), none, middle)
+    assert viewport.camera.parallel_scale < scale
+    assert np.allclose(viewport.camera.position, position)
+    mouse(viewport, release, (140, 120), middle, none)
+    assert viewport.selection is None
+    assert not viewport.pointer.buttons
+
+
+def test_physical_control_middle_zoom(window):
+    viewport = window.viewport
+    middle, none = Qt.MouseButton.MiddleButton, Qt.MouseButton.NoButton
+    control = Qt.KeyboardModifier.MetaModifier if sys.platform == "darwin" else Qt.KeyboardModifier.ControlModifier
+    scale = viewport.camera.parallel_scale
+    position = np.array(viewport.camera.position)
+    mouse(viewport, QEvent.Type.MouseButtonPress, (100, 100), middle, middle, control)
+    mouse(viewport, QEvent.Type.MouseMove, (100, 130), none, middle, control)
+    assert viewport.camera.parallel_scale > scale
+    assert np.allclose(viewport.camera.position, position)
+    mouse(viewport, QEvent.Type.MouseButtonRelease, (100, 130), middle, none, control)
+    assert viewport.selection is None
+
+
+def test_middle_click_centers_surface_and_background_rotation_pivot(window):
+    viewport = window.viewport
+    viewport.set_view("top")
+    viewport.select(Selection(viewport.generation, "face", 0))
+    selection = viewport.selection
+    direction = np.array(viewport.camera.direction)
+    distance = viewport.camera.distance
+    scale = viewport.camera.parallel_scale
+    x, y = viewport.qt_position((35, 25, 10))
+    cursor = QPoint(round(x), round(y))
+    picked = viewport.pick_surface(cursor.x(), cursor.y())[1]
+    QTest.mouseClick(viewport.interactor, Qt.MouseButton.MiddleButton, pos=cursor)
+    pivot = viewport.rotation_center.copy()
+    center = (viewport.interactor.width() / 2, viewport.interactor.height() / 2)
+    assert np.allclose(pivot, picked)
+    assert pivot[2] == pytest.approx(10)
+    assert np.allclose(viewport.qt_position(pivot), center)
+    assert np.allclose(viewport.camera.focal_point, pivot)
+    assert np.allclose(viewport.camera.direction, direction)
+    assert viewport.camera.distance == pytest.approx(distance)
+    assert viewport.camera.parallel_scale == scale
+    viewport.rotate(30, 20)
+    assert np.allclose(viewport.qt_position(pivot), center)
+    cursor = QPoint(10, 10)
+    assert viewport.pick_surface(cursor.x(), cursor.y()) is None
+    previous_pivot = pivot
+    direction = np.array(viewport.camera.direction)
+    QTest.mouseClick(viewport.interactor, Qt.MouseButton.MiddleButton, pos=cursor)
+    pivot = viewport.rotation_center.copy()
+    assert not np.allclose(pivot, previous_pivot)
+    assert np.dot(pivot - previous_pivot, direction) == pytest.approx(0, abs=1e-10)
+    assert np.allclose(viewport.qt_position(pivot), center)
+    assert np.allclose(viewport.camera.direction, direction)
+    assert viewport.camera.distance == pytest.approx(distance)
+    assert viewport.camera.parallel_scale == scale
+    viewport.rotate(20, 10)
+    assert np.allclose(viewport.qt_position(pivot), center)
+    assert viewport.selection == selection
+
+
+@pytest.mark.parametrize("on_shape", [True, False])
+def test_plain_left_drag_rotates_and_click_still_selects(window, on_shape):
+    viewport = window.viewport
+    viewport.set_view("top")
+    viewport.select(Selection(viewport.generation, "face", 0))
+    selected = viewport.selection
+    start = viewport.qt_position((50, 30, 10)) if on_shape else (10, 10)
+    end = (start[0] + 30, start[1] + 20)
+    direction = np.array(viewport.camera.direction)
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    mouse(viewport, QEvent.Type.MouseButtonPress, start, left, left)
+    mouse(viewport, QEvent.Type.MouseMove, end, none, left)
+    mouse(viewport, QEvent.Type.MouseButtonRelease, end, left, none)
+    assert not np.allclose(viewport.camera.direction, direction)
+    assert viewport.selection == selected
+    assert not viewport.pointer.buttons
+    viewport.set_view("top")
+    viewport.select(None)
+    click_world(viewport, (50, 30, 10))
+    assert viewport.selection and viewport.selection.kind == "face"
+
+
+def test_global_axes_stay_top_right_and_follow_camera(window):
+    viewport = window.viewport
+
+    def check_axes():
+        image = viewport.grabFramebuffer()  # flush Qt's deferred VTK render
+        widget = viewport.renderer.axes_widget
+        assert widget.GetEnabled()
+        assert not widget.GetInteractive()
+        left, bottom, right, top = widget.GetViewport()
+        assert .7 <= left < right <= 1
+        assert .7 <= bottom < top <= 1
+        axes_camera = widget.GetRenderer().GetActiveCamera()
+        assert np.allclose(axes_camera.GetDirectionOfProjection(), viewport.camera.direction)
+        assert np.allclose(axes_camera.GetViewUp(), viewport.camera.up)
+        return image.copy(int(image.width() * .75), 0, int(image.width() * .25), int(image.height() * .25))
+
+    viewport.set_view("top")
+    before = check_axes()
+    viewport.rotate(70, 40)
+    after = check_axes()
+    assert before != after
+    renderers = viewport.render_window.GetRenderers().GetNumberOfItems()
+    for index in (0, 1, 2):
+        old_widget = viewport.renderer.axes_widget
+        window.case_combo.setCurrentIndex(index)
+        assert not old_widget.GetEnabled()
+        assert viewport.render_window.GetRenderers().GetNumberOfItems() == renderers
+        check_axes()
+    viewport.pan(30, 20)
+    viewport.zoom(.3)
+    check_axes()
+    window.resize(1000, 680)
+    QTest.qWait(100)
+    check_axes()
+    artifacts = os.environ.get("WATCAD_GUI_ARTIFACTS")
+    if artifacts:
+        window.grab().save(str(Path(artifacts) / "viewer-global-axes.png"))
