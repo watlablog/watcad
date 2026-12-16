@@ -2,20 +2,27 @@
 #include <pybind11/stl.h>
 
 #include <SmApiBrep.h>
+#include <SmApiCurves.h>
 #include <SmApiGeneral.h>
 #include <SmApiImportExport.h>
 #include <SmApiIntersectors.h>
 #include <SmApiPrimitives.h>
 #include <SmApiQueries.h>
 #include <SmAssertArray.h>
+#include <SmAttribute.h>
+#include <SmAxis2Placement.h>
+#include <SmBSplineCurve.h>
 #include <SmBrep.h>
 #include <SmCurve.h>
 #include <SmFace.h>
 #include <SmPointClass.h>
 #include <SmPoly.h>
 #include <SmRegion.h>
+#include <SmSurface.h>
+#include <SmLine.h>
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -233,12 +240,15 @@ BrepOwner read_brep(const std::string& path)
     check(status, "SmApiReadBrepFromFile");
     return result;
 }
+
+#include "modeler.inc"
 } // namespace
 
 PYBIND11_MODULE(_watcad_native, m)
 {
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
+    m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"));
     // The GIL remains held; the process-global API context is used serially.
     m.def("evaluate_case", [](int holes, const std::optional<std::string>& save_path) {
         auto body = create_plate(holes);

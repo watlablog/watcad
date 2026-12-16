@@ -66,12 +66,12 @@ def main(argv: list[str] | None = None) -> int:
     verification = commands.add_parser("verify", help="Create three plate cases, images, and an HTML report")
     verification.add_argument("--output", type=Path, default=Path(".local/m1"))
     viewer = commands.add_parser("view", help="Open the interactive plate viewer (requires the gui extra)")
-    viewer.add_argument("--holes", type=int, choices=(0, 1, 4), default=4)
+    viewer.add_argument("--holes", type=int, choices=(4,), default=4, help="Compatibility option: the editable four-hole sample")
     args = parser.parse_args(argv)
     try:
         if args.command == "view":
             # Keep Qt/VTK entirely optional for verification and --help.
-            cache = Path(".local/m2/.cache").resolve()
+            cache = Path(".local/m3/.cache").resolve()
             cache.mkdir(parents=True, exist_ok=True)
             os.environ.setdefault("XDG_CACHE_HOME", str(cache))
             os.environ.setdefault("MPLCONFIGDIR", str(cache / "matplotlib"))

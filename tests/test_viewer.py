@@ -13,9 +13,9 @@ pytest.importorskip("pyvistaqt", reason="Install the gui extra for desktop tests
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent, QNativeGestureEvent, QPointingDevice, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMainWindow
 
-from watcad.ui import ViewerWindow
+from watcad.viewport import Viewport
 from watcad.viewdata import Selection, prepare_cases
 from watcad.viewport import SELECTED_COLOR
 
@@ -32,12 +32,18 @@ def cases():
 
 @pytest.fixture
 def window(app, cases):
-    window = ViewerWindow(cases)
+    window = QMainWindow()
+    window.resize(1000, 720)
+    window.viewport = Viewport(window)
+    window.setCentralWidget(window.viewport)
+    window.viewport.set_data(cases[4]["display"])
+    window.viewport.set_view("iso")
     window.show()
     QTest.qWait(150)
     app.processEvents()
     window.viewport.redraw()
     yield window
+    window.viewport.dispose()
     window.close()
     app.processEvents()
 
@@ -63,7 +69,6 @@ def test_real_render_top_face_and_holes(window):
     assert np.all(viewport.surface.cell_data["colors"][mask] == SELECTED_COLOR)
     top_triangles = viewport.data.points[viewport.data.triangles[mask]]
     assert np.allclose(top_triangles[:, :, 2], 10)
-    assert window.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == selected
     for x, y in ((10, 10), (10, 50), (90, 10), (90, 50)):
         assert viewport.pick_surface(*viewport.qt_position((x, y, 10))) is None
     click_world(viewport, (10, 10, 10))
@@ -95,7 +100,7 @@ def test_cylinder_edge_selection_and_hidden_edge(window):
     normals = viewport.data.normals[viewport.data.face_ids == hit.index]
     assert np.allclose(normals[:, 2], 0, atol=1e-6)
     viewport.set_view("top")
-    window.mode_combo.setCurrentIndex(1)
+    viewport.mode = "edge"
     hit = viewport.pick(*viewport.qt_position((13, 10, 10)))
     assert hit and hit.kind == "edge"
     viewport.select(hit)
@@ -117,30 +122,18 @@ def test_cylinder_edge_selection_and_hidden_edge(window):
     assert viewport.pick(*viewport.qt_position(edge.mean(axis=0))) is None
 
 
-def test_switch_tree_selection_and_stale_reference(window):
+def test_switch_invalidates_selection_and_keeps_camera(window, cases):
     viewport = window.viewport
     viewport.select(Selection(viewport.generation, "face", 0))
     stale = viewport.selection
     camera = tuple(viewport.camera_position)
-    window.case_combo.setCurrentIndex(1)
-    assert window.holes == 1
+    viewport.set_data(cases[1]["display"])
     assert viewport.selection is None
-    assert window.tree.currentItem() is None
     assert not viewport.select(stale)
     assert tuple(viewport.camera_position) == camera
-    assert window.properties["volume"].text() == f"{window.cases[1]['snapshot']['metrics']['volume']:,.6f}"
-    item = window.items[("edge", 0)]
-    window.tree.setCurrentItem(item)
-    assert viewport.selection == Selection(viewport.generation, "edge", 0)
-    assert viewport.mode == "edge"
-    window.case_combo.setCurrentIndex(0)
-    assert window.holes == 0
-    assert viewport.selection is None
+    viewport.set_data(cases[0]["display"])
     assert len(set(viewport.data.face_ids)) == 6
     assert len(viewport.renderer.lights) > 0
-    window.tree.setCurrentItem(window.items[("face", 0)])
-    QTest.keyClick(window.tree, Qt.Key.Key_Escape)
-    assert viewport.selection is None
 
 
 def mouse(viewport, kind, point, button, buttons, modifiers=Qt.KeyboardModifier.NoModifier):
@@ -175,7 +168,7 @@ def test_mouse_chords_camera_and_focus_reset(window):
     assert viewport.camera.parallel_projection
 
 
-def test_trackpad_mouse_wheel_escape_and_f3(window):
+def test_trackpad_mouse_wheel_and_escape(window):
     viewport = window.viewport
     direction = np.array(viewport.camera.direction)
     alt, left, none = Qt.KeyboardModifier.AltModifier, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
@@ -201,8 +194,6 @@ def test_trackpad_mouse_wheel_escape_and_f3(window):
     viewport.select(Selection(viewport.generation, "face", 0))
     QTest.keyClick(viewport.interactor, Qt.Key.Key_Escape)
     assert viewport.selection is None
-    QTest.keyClick(viewport.interactor, Qt.Key.Key_F3)
-    assert not window.tree_dock.isVisible()
 
 
 @pytest.mark.parametrize("button", [Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton])
@@ -310,7 +301,7 @@ def test_plain_left_drag_rotates_and_click_still_selects(window, on_shape):
     assert viewport.selection and viewport.selection.kind == "face"
 
 
-def test_global_axes_stay_top_right_and_follow_camera(window):
+def test_global_axes_stay_top_right_and_follow_camera(window, cases):
     viewport = window.viewport
 
     def check_axes():
@@ -334,7 +325,7 @@ def test_global_axes_stay_top_right_and_follow_camera(window):
     renderers = viewport.render_window.GetRenderers().GetNumberOfItems()
     for index in (0, 1, 2):
         old_widget = viewport.renderer.axes_widget
-        window.case_combo.setCurrentIndex(index)
+        viewport.set_data(cases[(0, 1, 4)[index]]["display"])
         assert not old_widget.GetEnabled()
         assert viewport.render_window.GetRenderers().GetNumberOfItems() == renderers
         check_axes()

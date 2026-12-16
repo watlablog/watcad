@@ -154,7 +154,7 @@ class Viewport(QtInteractor):
         self.camera.position = np.array(self.camera.position) + offset
         self.camera.focal_point = self.rotation_center.copy()
         self.redraw()
-        self.message.emit("回転中心を画面中央に設定しました")
+        self.message.emit("Rotation center moved to the center of the view.")
 
     def pick(self, x, y):
         if self.data is None:

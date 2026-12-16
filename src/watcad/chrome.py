@@ -1,0 +1,117 @@
+"""Compact tool icons and a transparent specification tree over the scene."""
+
+from PySide6.QtCore import QByteArray, QPoint, QRect, QTimer, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
+
+
+def tool_icon(name):
+    shapes = {
+        "Sketch": '<path d="M5 7h20v19H5z" fill="#faf2ba"/><path d="m11 23 13-17 3 3-13 17-4 1z" fill="#df934b"/>',
+        "Rectangle": '<path d="M5 8h22v17H5z" fill="none"/><path d="M5 21h4v4" fill="none"/>',
+        "Circle": '<circle cx="16" cy="16" r="11" fill="none"/><path d="M13 16h6m-3-3v6"/>',
+        "Profile": '<path d="M4 24 9 6 22 8 28 20 17 27z" fill="none"/>',
+        "Axis": '<path d="M16 3v5m0 3v10m0 3v5M3 16h5m3 0h10m3 0h5" fill="none"/>',
+        "Pad": '<path d="m5 12 8-7 15 5v14l-8 5-15-5z" fill="#e8bd69"/><path d="m5 12 15 5 8-7m-8 7v12" fill="none"/>',
+        "Pocket": '<path d="m4 11 9-6 15 5v15l-8 4-16-5z" fill="#d2c5a2"/><path d="m9 13 6-4 7 3-6 4z" fill="#345c7b"/>',
+        "Shaft": '<path d="M9 8q14-8 14 7v9q-9 8-14 0z" fill="#e8bd69"/><path d="M16 2v28M3 15q0-10 8-11" fill="none"/>',
+        "Groove": '<path d="M8 6q15-5 16 2v18q-8 6-16 0z" fill="#d2c5a2"/><path d="M8 14q9 5 16 0v5q-8 5-16 0z" fill="#345c7b"/>',
+        "Exit": '<path d="M5 5h14v22H5z" fill="#eddfb8"/><path d="M13 16h15m-6-6 6 6-6 6" fill="none"/>',
+        "Select": '<path d="m7 3 19 17-10 1-5 9z" fill="#faf2ba"/>',
+        "Cancel": '<path d="m7 7 18 18m0-18L7 25" stroke="#b74739" stroke-width="4"/>',
+    }
+    body = shapes.get(name, '<path d="M5 5h22v22H5z" fill="#c9d6e1"/>')
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g stroke="#273a4a" stroke-width="1.7" stroke-linejoin="round">{body}</g></svg>'
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(QByteArray(svg.encode())).render(painter)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class TreeTextDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)
+        style = option.widget.style() if option.widget else QApplication.style()
+        rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, option.widget)
+        text, option.text = option.text, ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)
+        path = QPainterPath()
+        baseline = rect.y() + (rect.height() - option.fontMetrics.height()) / 2 + option.fontMetrics.ascent()
+        path.addText(rect.x(), baseline, option.font, text)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.strokePath(path, QPen(QColor("#24374a"), 2))
+        color = "#fff2b6" if option.state & QStyle.StateFlag.State_Selected else "#edf3fa"
+        painter.fillPath(path, QColor(color))
+        painter.restore()
+
+
+class SpecificationTree(QTreeWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setHeaderHidden(True)
+        self.setItemDelegate(TreeTextDelegate(self))
+        self.setFrameShape(QTreeWidget.Shape.NoFrame)
+        self.setIndentation(19)
+        self.setAutoFillBackground(False)
+        self.viewport().setAutoFillBackground(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setStyleSheet("""
+            QTreeWidget { background: transparent; color: #edf3fa; border: none; font-size: 13px; }
+            QTreeWidget::item { min-height: 23px; padding-right: 5px; }
+            QTreeWidget::item:selected { background: rgba(71, 119, 169, 145); color: #fff2b6; }
+            QTreeWidget::item:hover { background: rgba(92, 134, 175, 65); }
+            QTreeWidget::branch { background: transparent; }
+            QScrollBar:vertical { background: rgba(20, 35, 54, 80); width: 8px; }
+            QScrollBar::handle:vertical { background: #a4b8ca; min-height: 20px; }
+        """)
+        self.expanded.connect(self.schedule_mask)
+        self.collapsed.connect(self.schedule_mask)
+
+    def schedule_mask(self):
+        QTimer.singleShot(0, self.update_mask)
+
+    def update_mask(self):
+        # Only rows and scrollbars receive input. Empty transparent space
+        # belongs to the underlying OpenGL widget, including its drag gestures.
+        region = QRegion()
+        iterator = self.invisibleRootItem()
+        def visit(parent, depth):
+            nonlocal region
+            for index in range(parent.childCount()):
+                item = parent.child(index)
+                rect = self.visualItemRect(item)
+                if rect.isValid():
+                    width = min(self.width(), depth * 19 + self.fontMetrics().horizontalAdvance(item.text(0)) + 48)
+                    region |= QRegion(QRect(0, rect.y(), width, rect.height()))
+                if item.isExpanded():
+                    visit(item, depth + 1)
+        visit(iterator, 1)
+        if self.verticalScrollBar().isVisible():
+            bar = self.verticalScrollBar()
+            region |= QRegion(QRect(bar.mapTo(self, QPoint()), bar.size()))
+        self.setMask(region)
+
+    def drawBranches(self, painter, rect, index):
+        if self.model().hasChildren(index):
+            x, y = rect.right() - 9, rect.center().y()
+            path = QPainterPath()
+            if self.isExpanded(index):
+                path.moveTo(x - 4, y - 2); path.lineTo(x + 4, y - 2); path.lineTo(x, y + 3)
+            else:
+                path.moveTo(x - 2, y - 4); path.lineTo(x + 3, y); path.lineTo(x - 2, y + 4)
+            path.closeSubpath()
+            painter.fillPath(path, QColor("#dce7f1"))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.schedule_mask()
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self.schedule_mask()

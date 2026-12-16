@@ -1,0 +1,215 @@
+// Included inside bridge.cpp's private namespace. No native handles escape.
+Point add(Point a, Point b) { for (int i = 0; i < 3; ++i) a[i] += b[i]; return a; }
+Point sub(Point a, Point b) { for (int i = 0; i < 3; ++i) a[i] -= b[i]; return a; }
+Point mul(Point a, double s) { for (double& v : a) v *= s; return a; }
+double dot(Point a, Point b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+Point cross(Point a, Point b) { return {a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]}; }
+Point unit(Point a) { const double s = std::sqrt(dot(a,a)); if (s < 1e-12) throw std::runtime_error("Invalid axis."); return mul(a,1/s); }
+SmPoint3d pt(Point p) { return {p[0],p[1],p[2]}; }
+SmVector3d vec(Point p) { return {p[0],p[1],p[2]}; }
+struct Frame { Point o,u,v; Point n() const { return cross(u,v); } };
+Point world(const Frame& f, double x, double y) { return add(f.o,add(mul(f.u,x),mul(f.v,y))); }
+py::dict frame_dict(const Frame& f) { py::dict d; d["o"]=f.o; d["u"]=f.u; d["v"]=f.v; return d; }
+Frame plane_frame(Point p, Point n)
+{
+    n=unit(n); const Point seed=std::abs(n[0])<.9 ? Point{1,0,0}:Point{0,1,0};
+    const Point u=unit(sub(seed,mul(n,dot(seed,n))));
+    return {mul(n,dot(p,n)),u,cross(n,u)};
+}
+
+py::list face_metadata(SmBrep* body, const py::dict& data)
+{
+    SmTArray<SmFace*> faces; check(SmApiGetFaces(body,faces),"SmApiGetFaces");
+    const auto ids=data["triangle_face_ids"].cast<std::vector<int>>();
+    const auto normals=data["face_normals"].cast<std::vector<Point>>();
+    py::list result;
+    for (ULONG i=0;i<faces.GetSize();++i)
+    {
+        auto* face=faces[i]; py::dict item; item["index"]=i;
+        auto* tag=static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
+        item["feature"]=tag ? tag->m_lPrimaryID : 0;
+        item["role"]=tag ? tag->m_lSecondaryID : 0;
+        SmPoint3d p; SmVector3d normal;
+        const bool planar=bool(face->GetSurface()->IsPlanar(1e-6,&p,&normal));
+        item["planar"]=planar;
+        if (planar)
+        {
+            Point n=xyz(normal);
+            for (size_t j=0;j<ids.size();++j) if(ids[j]==static_cast<int>(i)) { n=normals[j]; break; }
+            item["frame"]=frame_dict(plane_frame(xyz(p),n));
+        }
+        result.append(item);
+    }
+    return result;
+}
+
+Frame resolve_frame(const py::dict& support, SmBrep* body)
+{
+    if (support.contains("plane"))
+    {
+        const auto name=support["plane"].cast<std::string>();
+        if(name=="XY") return {{0,0,0},{1,0,0},{0,1,0}};
+        if(name=="YZ") return {{0,0,0},{0,1,0},{0,0,1}};
+        if(name=="ZX") return {{0,0,0},{0,0,1},{1,0,0}};
+        throw std::runtime_error("Unknown reference plane.");
+    }
+    if (!body) throw std::runtime_error("Sketch support is missing. Select its face again.");
+    const long source=support["feature"].cast<long>(), role=support["role"].cast<long>();
+    auto metadata=face_metadata(body,mesh(body));
+    py::dict match; int count=0;
+    for (auto value:metadata)
+    {
+        auto face=py::cast<py::dict>(value);
+        if(face["feature"].cast<long>()==source && face["role"].cast<long>()==role)
+        {
+            if(!face["planar"].cast<bool>()) throw std::runtime_error("Select a planar face for the sketch.");
+            match=face["frame"].cast<py::dict>(); ++count;
+        }
+    }
+    if(count!=1) throw std::runtime_error("Sketch support is missing or ambiguous. Select its face again.");
+    return {match["o"].cast<Point>(),match["u"].cast<Point>(),match["v"].cast<Point>()};
+}
+
+// Tag semantic cap/edge roles before Boolean operations. SMLib copies tags on
+// topology copy/split. Resolving a split role requires exactly one face.
+void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entities, bool linear, double distance)
+{
+    auto metadata=face_metadata(tool,mesh(tool));
+    SmTArray<SmFace*> faces; check(SmApiGetFaces(tool,faces),"SmApiGetFaces");
+    for (ULONG i=0;i<faces.GetSize();++i)
+    {
+        auto item=metadata[i].cast<py::dict>(); long role=0;
+        if(item["planar"].cast<bool>())
+        {
+            const auto frame=item["frame"].cast<py::dict>();
+            const Point p=frame["o"].cast<Point>();
+            const Point n=cross(frame["u"].cast<Point>(),frame["v"].cast<Point>());
+            if(linear && std::abs(dot(n,f.n()))>1-1e-6)
+                role=std::abs(dot(sub(p,f.o),f.n()))<1e-5 ? 1 : 2;
+            else
+            {
+                // Planar walls are identified by their stable profile entity
+                // and edge ordinal, not by a tessellator's face enumeration.
+                for(auto value:entities)
+                {
+                    auto e=py::cast<py::dict>(value);
+                    if(e["kind"].cast<std::string>()=="circle") continue;
+                    auto points=e["points"].cast<std::vector<std::array<double,2>>>();
+                    for(size_t j=0;j<points.size();++j)
+                    {
+                        const auto a=world(f,points[j][0],points[j][1]);
+                        const auto b=world(f,points[(j+1)%points.size()][0],points[(j+1)%points.size()][1]);
+                        if(std::abs(dot(sub(a,p),n))<1e-5 && std::abs(dot(sub(b,p),n))<1e-5)
+                            role=100+e["id"].cast<long>()*1000+static_cast<long>(j);
+                    }
+                }
+            }
+            // Partial-revolution caps lie in the source sketch plane.
+            if(!linear && role==0 && std::abs(dot(n,f.n()))>1-1e-6)
+                role=dot(n,f.n())>0 ? 1 : 2;
+        }
+        if(auto* old=faces[i]->FindAttribute(SM_AI_TAG)) faces[i]->RemoveAttribute(old);
+        faces[i]->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
+    }
+    (void)distance;
+}
+
+py::dict evaluate_document(const py::list& features, const py::list& sketches)
+{
+    BrepOwner body; py::dict frames, last_metrics;
+    for(auto value:features)
+    {
+        auto feature=py::cast<py::dict>(value);
+        const auto kind=feature["kind"].cast<std::string>();
+        const long id=feature["id"].cast<long>();
+        const auto sketch=feature["sketch"].cast<py::dict>();
+        const Frame f=resolve_frame(sketch["support"].cast<py::dict>(),body.get());
+        frames[sketch["id"]]=frame_dict(f);
+        auto entities=sketch["entities"].cast<py::list>();
+        SmTArray<SmCurve*> curves; std::vector<std::unique_ptr<SmCurve>> owners;
+        for(auto entity:entities)
+        {
+            auto e=py::cast<py::dict>(entity);
+            if(e["kind"].cast<std::string>()=="circle")
+            {
+                auto center=e["center"].cast<std::array<double,2>>();
+                SmBSplineCurve* raw=nullptr;
+                check(SmApiCreateCircle(SmPoint3d(center[0],center[1],0),e["radius"].cast<double>(),raw),"SmApiCreateCircle");
+                owners.emplace_back(raw);
+                check(SmApiTransform(raw,SmAxis2Placement(pt(f.o),vec(f.u),vec(f.v))),"SmApiTransform");
+                curves.Add(raw);
+            }
+            else
+            {
+                auto points=e["points"].cast<std::vector<std::array<double,2>>>();
+                for(size_t i=0;i<points.size();++i)
+                {
+                    SmLine* raw=nullptr; const auto a=points[i],b=points[(i+1)%points.size()];
+                    check(SmApiCreateLineSegment(pt(world(f,a[0],a[1])),pt(world(f,b[0],b[1])),raw),"SmApiCreateLineSegment");
+                    owners.emplace_back(raw); curves.Add(raw);
+                }
+            }
+        }
+        if(curves.GetSize()==0) throw std::runtime_error("Draw a closed profile before creating a feature.");
+        const bool linear=kind=="Pad" || kind=="Pocket";
+        const bool subtract=kind=="Pocket" || kind=="Groove";
+        if(subtract && !body) throw std::runtime_error("This tool requires an existing solid.");
+        const double sign=feature["reverse"].cast<bool>() ? -1:1;
+        double distance=feature["length"].cast<double>();
+        Point direction=mul(f.n(),sign*(subtract ? -1:1));
+        if(linear && feature["through_all"].cast<bool>())
+        {
+            if(!body || !subtract) throw std::runtime_error("Through All requires a Pocket in a solid.");
+            SmPoint3d low,high; check(SmApiBrepBoundingBox(body.get(),TRUE,low,high),"SmApiBrepBoundingBox");
+            distance=0;
+            for(int mask=0;mask<8;++mask)
+            {
+                Point p={mask&1?high.x:low.x,mask&2?high.y:low.y,mask&4?high.z:low.z};
+                distance=std::max(distance,dot(sub(p,f.o),direction));
+            }
+            distance+=1;
+        }
+        SmBrep* raw=nullptr; SmStatus status;
+        if(linear) status=SmApiCreateLinearSweep(curves,vec(direction),distance,TRUE,raw);
+        else
+        {
+            auto axis=feature["axis"].cast<std::array<std::array<double,2>,2>>();
+            const Point a=world(f,axis[0][0],axis[0][1]),b=world(f,axis[1][0],axis[1][1]);
+            // Negative angles are normalized to their positive complement by
+            // this kernel. Reverse the axis instead, keeping the sweep extent.
+            status=SmApiCreateRotationalSweep(curves,pt(a),vec(mul(unit(sub(b,a)),sign)),feature["angle"].cast<double>(),TRUE,raw);
+        }
+        BrepOwner tool(raw); check(status,"Profile sweep");
+        tag_tool(tool.get(),id,f,entities,linear,distance);
+        const double before=body ? last_metrics["volume"].cast<double>():0;
+        if(!body) body=std::move(tool);
+        else
+        {
+            SmBrep* result=nullptr;
+            status=subtract ? SmApiBooleanDifference(body.get(),tool.get(),result):SmApiBooleanUnion(body.get(),tool.get(),result);
+            if(status==SM_SUCCESS) tool.release();
+            check(status,"Feature Boolean");
+            if(result!=body.get()) throw std::runtime_error("Unexpected Boolean ownership.");
+        }
+        auto metrics=measure(body.get());
+        last_metrics=metrics;
+        if(!metrics["valid"].cast<bool>() || !metrics["manifold"].cast<bool>() || metrics["solid_count"].cast<long>()!=1 || metrics["volume"].cast<double>()<=1e-9)
+            throw std::runtime_error("The operation must leave one valid connected solid.");
+        const double after=metrics["volume"].cast<double>();
+        if((subtract && after>=before-1e-8) || (!subtract && after<=before+1e-8))
+            throw std::runtime_error(subtract ? "The profile removes no material.":"The profile adds no material.");
+    }
+    for(auto value:sketches)
+    {
+        auto sketch=py::cast<py::dict>(value);
+        if(!frames.contains(sketch["id"])) frames[sketch["id"]]=frame_dict(resolve_frame(sketch["support"].cast<py::dict>(),body.get()));
+    }
+    py::dict result; result["frames"]=frames;
+    if(body)
+    {
+        result["metrics"]=last_metrics; result["mesh"]=mesh(body.get());
+        result["faces"]=face_metadata(body.get(),result["mesh"].cast<py::dict>());
+    }
+    else { result["metrics"]=py::none(); result["mesh"]=py::none(); result["faces"]=py::list(); }
+    return result;
+}

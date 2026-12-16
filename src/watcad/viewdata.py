@@ -36,7 +36,7 @@ class DisplayData:
                 or data.face_ids.shape != (len(data.triangles),)
                 or data.normals.shape != (len(data.triangles), 3)
                 or any(e.ndim != 2 or e.shape[1] != 3 or len(e) < 2 for e in data.edges)):
-            raise ValueError("表示データの面・稜線対応が不正です")
+            raise ValueError("Invalid display face or edge mapping.")
         return data
 
     def accepts(self, selection: Selection, generation: int) -> bool:
