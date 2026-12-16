@@ -91,21 +91,28 @@ class CADViewport(Viewport):
         actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -4)
         self.overlays.append(actor)
 
-    def draw_sketch(self, frame, entities, axis=None, selected=-1, pending=(), spacing=1.):
+    def sketch_points(self, points, color="white", size=8):
+        if len(points):
+            self.overlays.append(self.add_mesh(pv.PolyData(to_world(self.sketch_frame,points)),color=color,
+                                 point_size=size,lighting=False,pickable=False,reset_camera=False,render=False))
+
+    def draw_sketch(self, frame, entities, axis=None, selected=-1, pending=(), spacing=1., colors=None):
         self.clear_overlays()
         if self.sketch_frame is not None:
             size = max(40, min(200, self.camera.parallel_scale * 2))
             segments = []
             # Keep the displayed grid anchored at H=V=0. Thin out subpixel
             # grids at wide zooms without changing the actual snap increment.
-            step = spacing * max(1, np.ceil(2 * size / spacing / 200))
+            interval = spacing or size * 4
+            step = interval * max(1, np.ceil(2 * size / interval / 200))
             extent = np.ceil(size / step) * step
-            for value in np.arange(-extent, extent + step / 2, step):
+            for value in np.arange(-extent, extent + step / 2, step) if spacing else ():
                 for pair in ([[value, -size], [value, size]], [[-size, value], [size, value]]):
                     segments.extend(to_world(frame, pair))
-            points = np.asarray(segments)
-            lines = np.column_stack((np.full(len(points) // 2, 2), np.arange(len(points)).reshape(-1, 2)))
-            self.overlays.append(self.add_mesh(pv.PolyData(points, lines=lines.ravel()), color="#91a5bb",
+            if segments:
+                points = np.asarray(segments)
+                lines = np.column_stack((np.full(len(points) // 2, 2), np.arange(len(points)).reshape(-1, 2)))
+                self.overlays.append(self.add_mesh(pv.PolyData(points, lines=lines.ravel()), color="#91a5bb",
                                                opacity=.13, line_width=1, lighting=False, pickable=False,
                                                reset_camera=False, render=False))
             self.polyline(to_world(frame, [[-size, 0], [size, 0]]), "#e69b7d", 1, .8)
@@ -114,7 +121,8 @@ class CADViewport(Viewport):
                                  ["H","V","O"], show_points=False, text_color="white", font_size=12,
                                  shape_opacity=0, always_visible=True, reset_camera=False, render=False))
         for index, entity in enumerate(entities):
-            self.polyline(to_world(frame, outline(entity)), "#ffffff" if index == selected else "#ffd36b", 3)
+            color = colors.get(entity.get("id"), "white") if colors is not None else "#ffffff" if index == selected else "#ffd36b"
+            self.polyline(to_world(frame, outline(entity)), color, 3)
             if index == selected and self.sketch_frame is not None:
                 handles = [entity["center"], [entity["center"][0]+entity["radius"], entity["center"][1]]] if entity["kind"] == "circle" else entity["points"]
                 self.overlays.append(self.add_mesh(pv.PolyData(to_world(frame, handles)), color="white",

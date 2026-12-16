@@ -16,7 +16,9 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import QToolButton
 
 from watcad.document import PartDocument, rectangle
-from watcad.panels import SketchPanel, FeaturePanel
+from watcad.panels import FeaturePanel
+from watcad.sketchui import SketchEditor
+from watcad import sketch as sk
 from watcad.ui import ViewerWindow
 from watcad.viewdata import Selection
 
@@ -78,7 +80,7 @@ def test_sketch_support_both_orders_and_cancel(window,select_first):
         window.start_sketch()
         assert "Select a plane" in window.statusBar().currentMessage()
         window.tree.setCurrentItem(window.items[("plane","XY")])
-    assert isinstance(window.panel,SketchPanel)
+    assert isinstance(window.panel,SketchEditor)
     assert window.viewport.sketch_frame["o"] == [0,0,0]
     assert window.workbench.text().strip() == "Sketcher"
     original=window.history.document.clone()
@@ -118,9 +120,8 @@ def test_new_part_numeric_sketch_pad_and_instruction(window):
     window.start_sketch()
     window.set_sketch_tool("rectangle")
     assert "first corner" in window.statusBar().currentMessage()
-    window.panel.width_input.setValue(20); window.panel.height_input.setValue(10)
-    window.panel.numeric_apply()
-    assert len(window.panel.sketch["entities"]) == 1
+    numeric_rectangle(window,[0,0],20,10)
+    assert len(window.panel.sketch["entities"]) == 4
     window.panel.undo()
     assert not window.panel.sketch["entities"]
     window.panel.redo()
@@ -142,7 +143,7 @@ def test_planar_face_support_and_cylindrical_rejection(window):
     assert window.panel is None and window.state == "AwaitSupport"
     top=next(f for f in window.history.snapshot["faces"] if f["planar"] and f["role"] == 2)
     window.viewport.select(Selection(window.viewport.generation,"face",top["index"]))
-    assert isinstance(window.panel,SketchPanel)
+    assert isinstance(window.panel,SketchEditor)
     assert window.panel.sketch["support"] == {"feature":top["feature"],"role":2}
 
 
@@ -165,6 +166,25 @@ def click_sketch(window, point):
     from watcad.cadview import to_world
     screen=window.viewport.qt_position(to_world(window.viewport.sketch_frame,[point])[0])
     QTest.mouseClick(window.viewport,Qt.MouseButton.LeftButton,pos=QPoint(round(screen[0]),round(screen[1])))
+    wait_sketch(window)
+
+
+def wait_sketch(window):
+    deadline=time.monotonic()+12
+    while isinstance(window.panel,SketchEditor) and window.panel.solving and time.monotonic()<deadline:
+        QTest.qWait(20)
+    assert not window.panel.solving, window.statusBar().currentMessage()
+    QApplication.processEvents()
+
+
+def numeric_rectangle(window,origin,width,height):
+    window.panel.pending=[origin]
+    window.panel.numeric()
+    overlay=window.panel.input
+    overlay.fields["Width (mm)"].setValue(width)
+    overlay.fields["Height (mm)"].setValue(height)
+    overlay.accept()
+    wait_sketch(window)
 
 
 def test_mouse_sketch_tools_and_handle_edit(window):
@@ -181,10 +201,10 @@ def test_mouse_sketch_tools_and_handle_edit(window):
     for point in ([-60,-5],[-50,-5],[-55,5]):
         click_sketch(window,point)
     QTest.keyClick(window.viewport,Qt.Key.Key_Return)
-    assert [e["kind"] for e in window.panel.sketch["entities"]] == ["rectangle","circle","profile"]
+    assert [e["kind"] for e in window.panel.sketch["entities"]] == ["line"]*4+["circle"]+["line"]*2
     window.set_sketch_tool("axis")
     click_sketch(window,[-10,-20]); click_sketch(window,[10,-20])
-    assert window.panel.sketch["axis"] == [[-10,-20],[10,-20]]
+    assert window.panel.sketch["entities"][-1]["construction"]
     original=deepcopy(window.panel.sketch)
     window.set_sketch_tool("Select")
     start=window.viewport.qt_position(to_world(window.viewport.sketch_frame,[[10,5]])[0])
@@ -193,13 +213,14 @@ def test_mouse_sketch_tools_and_handle_edit(window):
                                        (QEvent.Type.MouseMove,end,Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton),
                                        (QEvent.Type.MouseButtonRelease,end,Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton)):
         QApplication.sendEvent(window.viewport,QMouseEvent(kind,QPointF(*position),QPointF(*position),button,buttons,Qt.KeyboardModifier.NoModifier))
-    assert window.panel.sketch["entities"][0]["points"][2] == [20,10]
+    wait_sketch(window)
+    top_right=sk.materialize(window.panel.sketch)[1]["points"][1]
+    assert np.allclose(top_right,[20,10],atol=1e-6)
     window.panel.undo()
     assert window.panel.sketch == original
     if os.environ.get("WATCAD_GUI_ARTIFACTS"):
         path=Path(os.environ["WATCAD_GUI_ARTIFACTS"])
         window.grab().save(str(path/"sketcher.png"))
-        window.panel.grab().save(str(path/"sketch-definition.png"))
     window.cancel_command()
     assert not window.history.document.sketches
 
@@ -210,10 +231,7 @@ def test_shaft_and_groove_from_gui(window):
     for kind,x,y,width,height in (("Shaft",0,0,10,5),("Groove",4,4,2,2)):
         window.tree.setCurrentItem(window.items[("plane","ZX")]); window.start_sketch()
         window.set_sketch_tool("rectangle")
-        panel=window.panel
-        panel.h.setValue(x); panel.v.setValue(y)
-        panel.width_input.setValue(width); panel.height_input.setValue(height)
-        panel.numeric_apply()
+        numeric_rectangle(window,[x,y],width,height)
         window.finish_sketch(); wait_ready(window)
         sketch=window.history.document.sketches[-1]
         window.start_feature(kind)
@@ -241,14 +259,171 @@ def test_feature_flyout_opens_toward_model(window):
 def test_escape_cancels_feature_or_active_sketch_tool(window):
     original = window.history.document.clone()
     window.start_feature("Pad", original.features[0]["id"])
-    QTest.keyClick(window.panel, Qt.Key.Key_Escape)
+    QTest.keyClick(window.viewport if isinstance(window.panel, SketchEditor) else window.panel, Qt.Key.Key_Escape)
     assert window.panel is None and window.history.document == original
     window.tree.setCurrentItem(window.items[("plane", "XY")])
     window.start_sketch()
     window.set_sketch_tool("rectangle")
     click_sketch(window,[0,0])
-    QTest.keyClick(window.panel, Qt.Key.Key_Escape)
-    assert isinstance(window.panel,SketchPanel) and window.panel.tool.currentData() == "Select"
-    assert not window.pending and window.history.document == original
-    window.panel.cancel_requested.emit()
+    QTest.keyClick(window.viewport if isinstance(window.panel, SketchEditor) else window.panel, Qt.Key.Key_Escape)
+    assert isinstance(window.panel,SketchEditor) and window.panel.tool == "Select"
+    assert not window.panel.pending and window.history.document == original
+    window.cancel_command()
     assert window.panel is None
+
+
+def empty_sketch(window):
+    window.new_part(); wait_ready(window)
+    window.tree.setCurrentItem(window.items[("plane","XY")]); window.start_sketch()
+    return window.panel
+
+
+def test_canvas_dimensions_no_definition_window_and_atomic_failure(window):
+    from PySide6.QtWidgets import QDialog
+    editor=empty_sketch(window)
+    assert not any(isinstance(widget,QDialog) and widget.isVisible() for widget in QApplication.topLevelWidgets())
+    window.set_sketch_tool("rectangle")
+    numeric_rectangle(window,[0,0],20,10)
+    assert editor.session.result.dof==0
+    dimension=next(c for c in editor.sketch["constraints"] if c["kind"] == "length")
+    QTest.qWait(50)
+    rect=next(rect for rect,identifier in editor.label_hits if identifier==dimension["id"])
+    QTest.mouseDClick(window.viewport,Qt.MouseButton.LeftButton,pos=rect.center().toPoint())
+    assert editor.input is not None
+    assert not editor.input.isWindow()
+    next(iter(editor.input.fields.values())).setValue(35)
+    editor.input.accept(); wait_sketch(window)
+    assert np.linalg.norm(np.subtract(*sk.materialize(editor.sketch)[0]["points"])) == pytest.approx(35)
+    original=deepcopy(editor.sketch)
+    line=editor.sketch["entities"][0]
+    editor.selection[:]=[("p",line["p1"]),("p",line["p2"])]
+    window.set_sketch_tool("dx")
+    assert editor.input is not None
+    next(iter(editor.input.fields.values())).setValue(50)
+    editor.input.accept(); wait_sketch(window)
+    assert editor.sketch == original
+    assert "could not" in window.statusBar().currentMessage().lower()
+    assert editor.problem
+    editor.undo()
+    assert np.linalg.norm(np.subtract(*sk.materialize(editor.sketch)[0]["points"])) == pytest.approx(20)
+    editor.redo()
+    assert np.linalg.norm(np.subtract(*sk.materialize(editor.sketch)[0]["points"])) == pytest.approx(35)
+    if os.environ.get("WATCAD_GUI_ARTIFACTS"):
+        editor.escape(); window.grab().save(str(Path(os.environ["WATCAD_GUI_ARTIFACTS"])/"dimensions.png"))
+
+
+def test_mouse_multiselection_parallel_and_tool_first_symmetry(window):
+    editor=empty_sketch(window); editor.auto=False
+    window.set_sketch_tool("line")
+    for a,b in (([-20,10],[-5,10]),([5,20],[20,23])):
+        click_sketch(window,a); click_sketch(window,b)
+    window.set_sketch_tool("Select")
+    click_sketch(window,[-12,10])
+    from watcad.cadview import to_world
+    p=window.viewport.qt_position(to_world(window.viewport.sketch_frame,[[12,21.4]])[0])
+    QTest.mouseClick(window.viewport,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ShiftModifier,
+                     QPoint(round(p[0]),round(p[1])))
+    assert len(editor.selection)==2
+    window.set_sketch_tool("parallel"); wait_sketch(window)
+    a,b=sk.materialize(editor.sketch)
+    assert abs(sk._cross(sk._unit(a),sk._unit(b)))<1e-6
+    editor.escape()
+    window.set_sketch_tool("point")
+    click_sketch(window,[-10,-10]); click_sketch(window,[12,-12])
+    window.set_sketch_tool("symmetry")
+    click_sketch(window,[-10,-10]); click_sketch(window,[12,-12])
+    assert "symmetry axis" in window.statusBar().currentMessage()
+    click_sketch(window,[0,-25]); wait_sketch(window)
+    pts=[sk.position(editor.sketch,("p",e["point"])) for e in editor.sketch["entities"] if e["kind"] == "point"]
+    assert np.allclose(pts[0]*[-1,1],pts[1],atol=1e-6)
+
+
+def test_mouse_circle_trim_open_exit_and_cancel_pending_solve(window):
+    editor=empty_sketch(window)
+    window.set_sketch_tool("circle")
+    click_sketch(window,[0,0]); click_sketch(window,[10,0])
+    window.set_sketch_tool("axis")
+    click_sketch(window,[-20,0]); click_sketch(window,[20,0])
+    window.set_sketch_tool("trim")
+    editor.pointer("hover",0,10,False)
+    assert editor.preview is not None
+    click_sketch(window,[0,10])
+    assert editor.sketch["entities"][0]["kind"]=="arc"
+    editor.undo(); assert editor.sketch["entities"][0]["kind"]=="circle"
+    editor.redo(); assert editor.sketch["entities"][0]["kind"]=="arc"
+    window.finish_sketch(); wait_ready(window)
+    assert window.panel is None
+    sketch=window.history.document.sketches[0]
+    window.tree.setCurrentItem(window.items[("sketch",sketch["id"])])
+    window.start_feature("Pad"); window.evaluate_feature(True)
+    assert "gaps" in window.statusBar().currentMessage()
+    window.cancel_command()
+    window._open_sketch(None,sketch["id"])
+    original=window.history.document.clone()
+    candidate=deepcopy(window.panel.sketch)
+    sk.add_circle(candidate,[30,0],3)
+    window.panel.apply(candidate)
+    window.cancel_command(); QTest.qWait(100)
+    assert window.panel is None and window.history.document==original
+
+
+def test_numeric_coordinates_fix_unfix_and_reenter(window):
+    editor=empty_sketch(window)
+    window.set_sketch_tool("circle")
+    QTest.keyClick(window.viewport,Qt.Key.Key_N)
+    assert editor.input is not None
+    editor.input.fields["X (mm)"].setValue(10)
+    editor.input.fields["Y (mm)"].setValue(15)
+    editor.input.accept()
+    QTest.keyClick(window.viewport,Qt.Key.Key_N)
+    editor.input.fields["Diameter (mm)"].setValue(8)
+    editor.input.accept(); wait_sketch(window)
+    assert editor.session.result.dof==0
+    geometry=sk.materialize(editor.sketch)[0]
+    assert np.allclose(geometry["center"],[10,15]) and geometry["radius"]==4
+    snapshot=deepcopy(editor.sketch)
+    QTest.keyClick(window.viewport,Qt.Key.Key_N)
+    assert editor.input is not None
+    QTest.keyClick(next(iter(editor.input.fields.values())),Qt.Key.Key_Escape)
+    assert editor.input is None and editor.sketch==snapshot
+    window.finish_sketch(); wait_ready(window)
+    identifier=window.history.document.sketches[0]["id"]
+    window._open_sketch(None,identifier)
+    assert window.panel.sketch==snapshot
+    editor=window.panel; editor.selection[:]=[("c",c["id"]) for c in editor.sketch["constraints"]]
+    editor.delete(); wait_sketch(window)
+    assert editor.session.result.dof==3
+    ref=("e",editor.sketch["entities"][0]["id"])
+    editor.selection[:]=[ref]; window.set_sketch_tool("fix"); wait_sketch(window)
+    assert editor.session.result.dof==0
+    editor.selection[:]=[ref]; window.set_sketch_tool("fix"); wait_sketch(window)
+    assert editor.session.result.dof==3
+
+
+def test_arc_mouse_connection_and_keyboard_numeric_validation(window):
+    editor=empty_sketch(window)
+    window.set_sketch_tool("arc")
+    for xy in ([0,0],[10,0],[0,10]):
+        click_sketch(window,xy)
+    assert editor.sketch["entities"][0]["kind"]=="arc"
+    window.set_sketch_tool("line")
+    click_sketch(window,[0,10]); click_sketch(window,[10,0])
+    assert len(sk.closed_profiles(editor.sketch))==2
+    window.set_sketch_tool("rectangle")
+    click_sketch(window,[20,20])
+    QTest.keyClick(window.viewport,Qt.Key.Key_N)
+    width=editor.input.fields["Width (mm)"]
+    width.setFocus(); width.selectAll(); QTest.keyClicks(width,"12")
+    QTest.keyClick(width,Qt.Key.Key_Tab)
+    height=editor.input.fields["Height (mm)"]
+    height.selectAll(); QTest.keyClicks(height,"8")
+    QTest.keyClick(height,Qt.Key.Key_Return)
+    wait_sketch(window)
+    rectangle=sk.materialize(editor.sketch)[-4:]
+    assert np.linalg.norm(np.subtract(*rectangle[0]["points"]))==pytest.approx(12)
+    assert np.linalg.norm(np.subtract(*rectangle[1]["points"]))==pytest.approx(8)
+    window.set_sketch_tool("rectangle"); click_sketch(window,[40,40])
+    QTest.keyClick(window.viewport,Qt.Key.Key_N)
+    editor.input.fields["Width (mm)"].setValue(-5)
+    before=deepcopy(editor.sketch); editor.input.accept()
+    assert editor.sketch==before and "positive" in window.statusBar().currentMessage()

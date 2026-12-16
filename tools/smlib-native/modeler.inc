@@ -93,9 +93,11 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
                 for(auto value:entities)
                 {
                     auto e=py::cast<py::dict>(value);
-                    if(e["kind"].cast<std::string>()=="circle") continue;
+                    const auto curveKind=e["kind"].cast<std::string>();
+                    if(curveKind=="circle" || curveKind=="arc") continue;
                     auto points=e["points"].cast<std::vector<std::array<double,2>>>();
-                    for(size_t j=0;j<points.size();++j)
+                    const size_t count=curveKind=="line" ? 1:points.size();
+                    for(size_t j=0;j<count;++j)
                     {
                         const auto a=world(f,points[j][0],points[j][1]);
                         const auto b=world(f,points[(j+1)%points.size()][0],points[(j+1)%points.size()][1]);
@@ -139,10 +141,23 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
                 check(SmApiTransform(raw,SmAxis2Placement(pt(f.o),vec(f.u),vec(f.v))),"SmApiTransform");
                 curves.Add(raw);
             }
+            else if(e["kind"].cast<std::string>()=="arc")
+            {
+                const auto center=e["center"].cast<std::array<double,2>>();
+                double start=e["start"].cast<double>(), end=e["end"].cast<double>();
+                const bool reverse=e.contains("reverse") && e["reverse"].cast<bool>();
+                if(reverse) { const double old=start; start=-end; end=-old; }
+                SmBSplineCurve* raw=nullptr;
+                check(SmApiCreateArc(SmPoint3d(0,0,0),e["radius"].cast<double>(),start*180/3.14159265358979323846,end*180/3.14159265358979323846,raw),"SmApiCreateArc");
+                owners.emplace_back(raw);
+                check(SmApiTransform(raw,SmAxis2Placement(pt(world(f,center[0],center[1])),vec(f.u),vec(mul(f.v,reverse ? -1:1)))),"SmApiTransform");
+                curves.Add(raw);
+            }
             else
             {
                 auto points=e["points"].cast<std::vector<std::array<double,2>>>();
-                for(size_t i=0;i<points.size();++i)
+                const size_t count=e["kind"].cast<std::string>()=="line" ? 1:points.size();
+                for(size_t i=0;i<count;++i)
                 {
                     SmLine* raw=nullptr; const auto a=points[i],b=points[(i+1)%points.size()];
                     check(SmApiCreateLineSegment(pt(world(f,a[0],a[1])),pt(world(f,b[0],b[1])),raw),"SmApiCreateLineSegment");

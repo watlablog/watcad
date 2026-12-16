@@ -25,6 +25,9 @@ def profile(points):
 
 
 def outline(entity, samples=72):
+    if entity["kind"] in ("line", "arc", "point"):
+        from .sketch import samples as sample_curve
+        return sample_curve(entity, samples)
     if entity["kind"] == "circle":
         angles = np.linspace(0, 2 * math.pi, samples + 1)
         return np.array(entity["center"]) + entity["radius"] * np.column_stack((np.cos(angles), np.sin(angles)))
@@ -135,7 +138,15 @@ class PartDocument:
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate document identifiers.")
         for sketch in self.sketches:
-            validate_entities(sketch["entities"])
+            if sketch.get("version") == 2:
+                from .sketch import validate, constraint_residual, ANGLE_TOL, DIST_TOL
+                validate(sketch)
+                for c in sketch["constraints"]:
+                    tolerance = ANGLE_TOL if c["kind"] in ("parallel", "perpendicular", "angle") else DIST_TOL
+                    if np.max(np.abs(constraint_residual(sketch, c))) > tolerance:
+                        raise ValueError("Solve the sketch constraints before building the model.")
+            else:
+                validate_entities(sketch["entities"])
             if sketch["axis"] is not None:
                 axis = np.asarray(sketch["axis"], dtype=float)
                 if axis.shape != (2, 2) or not np.isfinite(axis).all() or np.linalg.norm(axis[1]-axis[0]) < TOL:
@@ -145,6 +156,18 @@ class PartDocument:
             if feature["kind"] not in KINDS:
                 raise ValueError("Unknown feature type.")
             sketch = self.sketch(feature["sketch_id"])
+            native_sketch = deepcopy(sketch)
+            if sketch.get("version") == 2:
+                from .sketch import closed_profiles
+                native_sketch["entities"] = closed_profiles(sketch)
+                axes = [e for e in sketch["entities"] if e["kind"] == "line" and e.get("axis") and e.get("construction")]
+                if not axes:
+                    axes = [e for e in sketch["entities"] if e["kind"] == "line" and e.get("construction")]
+                if feature["axis_mode"] == "construction" and len(axes)>1:
+                    raise ValueError("Keep one Construction Axis for this revolution sketch.")
+                if axes:
+                    from .sketch import curve
+                    native_sketch["axis"] = curve(sketch, ("e", axes[0]["id"]))["points"]
             support = sketch["support"]
             if "feature" in support and support["feature"] not in seen:
                 raise ValueError("Sketch support is missing or creates a dependency cycle.")
@@ -154,24 +177,34 @@ class PartDocument:
                 raise ValueError("Length must be a positive finite number.")
             if not math.isfinite(feature["angle"]) or not 0 < feature["angle"] <= 360:
                 raise ValueError("Angle must be greater than 0 and no greater than 360 degrees.")
-            axis = {"H": [[0., 0.], [1., 0.]], "V": [[0., 0.], [0., 1.]]}.get(feature["axis_mode"], sketch["axis"])
+            axis = {"H": [[0., 0.], [1., 0.]], "V": [[0., 0.], [0., 1.]]}.get(feature["axis_mode"], native_sketch["axis"])
             if feature["kind"] in ("Shaft", "Groove"):
                 if axis is None or not np.isfinite(axis).all() or np.linalg.norm(np.subtract(axis[1], axis[0])) < TOL:
                     raise ValueError("Select a valid sketch axis.")
                 normal = np.array([-(axis[1][1] - axis[0][1]), axis[1][0] - axis[0][0]], dtype=float)
                 normal /= np.linalg.norm(normal)
                 minimum, maximum = float("inf"), -float("inf")
-                for entity in sketch["entities"]:
+                for entity in native_sketch["entities"]:
                     if entity["kind"] == "circle":
                         d = np.dot(np.subtract(entity["center"], axis[0]), normal)
                         low, high = d - entity["radius"], d + entity["radius"]
+                    elif entity["kind"] == "arc":
+                        theta = math.atan2(normal[1], normal[0])
+                        angles = [entity["start"], entity["end"]]
+                        for a in (theta, theta + math.pi):
+                            a = (a - entity["start"]) % (2 * math.pi) + entity["start"]
+                            if a <= entity["end"]:
+                                angles.append(a)
+                        pts = np.array(entity["center"]) + entity["radius"] * np.column_stack((np.cos(angles), np.sin(angles)))
+                        values = (pts - axis[0]) @ normal
+                        low, high = values.min(), values.max()
                     else:
                         values = (np.asarray(entity["points"]) - axis[0]) @ normal
                         low, high = values.min(), values.max()
                     minimum, maximum = min(minimum, low), max(maximum, high)
                 if minimum < -TOL and maximum > TOL:
                     raise ValueError("The profile must stay on one side of the rotation axis.")
-            features.append({**feature, "sketch": deepcopy(sketch), "axis": axis or [[0, 0], [0, 1]]})
+            features.append({**feature, "sketch": native_sketch, "axis": axis or [[0, 0], [0, 1]]})
             seen.add(feature["id"])
         return features, deepcopy(self.sketches)
 
@@ -183,6 +216,17 @@ def sample_document():
     holes = document.add_sketch({"feature": pad["id"], "role": 2},
                                 [circle(x, y, 6) for x, y in ((10, 10), (10, 50), (90, 10), (90, 50))])
     document.add_feature("Pocket", holes["id"], through_all=True)
+    from .sketch import normalize, add_constraint, solve, ORIGIN
+    document.sketches = [normalize(s) for s in document.sketches]
+    base, holes = document.sketches
+    for e, value in zip(base["entities"][:2], (100, 60)):
+        add_constraint(base, "length", [("e", e["id"])], value)
+    for e in holes["entities"]:
+        center = e["center"]
+        for kind, value in zip(("dx", "dy"), holes["points"][center]):
+            add_constraint(holes, kind, [ORIGIN, ("p", center)], value)
+        add_constraint(holes, "diameter", [("e", e["id"])], 6)
+    document.sketches = [solve(s).sketch for s in document.sketches]
     return document
 
 

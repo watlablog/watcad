@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
 from .cadview import CADViewport, PLANES, to_world
 from .chrome import SpecificationTree, tool_icon
 from .document import History, KINDS, PartDocument, circle, outline, profile, rectangle, sample_document, validate_entities
-from .panels import FeaturePanel, SketchPanel
+from .panels import FeaturePanel
+from .sketchui import SketchEditor, CONSTRAINTS, DIMENSIONS
+from . import sketch as sk
 from .viewport import BODY_COLOR, SELECTED_COLOR
 from .worker import ModelingProcess
 
@@ -114,9 +116,38 @@ class ViewerWindow(QMainWindow):
         self.sketch_toolbar.setMovable(False)
         self.sketch_toolbar.setIconSize(QSize(26, 26))
         self.addToolBar(Qt.ToolBarArea.RightToolBarArea, self.sketch_toolbar)
-        for title, kind in (("Select / Edit", "Select"), ("Rectangle", "rectangle"), ("Circle", "circle"),
-                             ("Profile", "profile"), ("Construction Axis", "axis")):
-            self.sketch_toolbar.addAction(self._action(title, lambda k=kind: self.set_sketch_tool(k), icon=kind.title()))
+        self.sketch_toolbar.addAction(self._action("Select / Edit", lambda: self.set_sketch_tool("Select"), icon="Select"))
+        def sketch_palette(title, entries):
+            button = QToolButton(self)
+            button.setObjectName(title.replace(" ", "") + "Palette")
+            button.setText(title)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setIcon(tool_icon(title))
+            button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QMenu(button)
+            for key, label in entries:
+                menu.addAction(self._action(label, lambda k=key: self.set_sketch_tool(k), icon=key.title()))
+            button.setMenu(menu)
+            menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: menu.move(
+                button.mapToGlobal(QPoint(-menu.sizeHint().width(), 0)))))
+            self.sketch_toolbar.addWidget(button)
+        sketch_palette("Geometry", [("point", "Point"), ("line", "Line"), ("profile", "Profile"),
+                             ("rectangle", "Rectangle"), ("circle", "Circle"), ("arc", "Arc"), ("axis", "Construction Axis")])
+        sketch_palette("Constraints", list(CONSTRAINTS.items()))
+        sketch_palette("Dimension", list(DIMENSIONS.items()))
+        sketch_palette("Operations", [("trim", "Quick Trim")])
+        self.sketch_toolbar.addAction(self._action("Numeric Input (N)", lambda: self.panel.numeric() if isinstance(self.panel, SketchEditor) else None))
+        self.sketch_toolbar.addAction(self._action("Standard / Construction", lambda: self.panel.toggle_construction() if isinstance(self.panel, SketchEditor) else None, icon="Axis"))
+        settings = QToolButton(self); settings.setText("Settings"); settings.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        settings_menu = QMenu(settings)
+        for title, attribute in (("Grid", "grid"), ("Auto Constraints", "auto"), ("Show Constraints", "show_constraints")):
+            action = settings_menu.addAction(title); action.setCheckable(True); action.setChecked(True)
+            def toggle(checked, attribute=attribute):
+                if isinstance(self.panel, SketchEditor):
+                    setattr(self.panel, attribute, checked); self.panel.draw()
+            action.toggled.connect(toggle)
+        self.sketch_settings_menu = settings_menu
+        settings.setMenu(settings_menu); self.sketch_toolbar.addWidget(settings)
         self.sketch_toolbar.addSeparator()
         self.sketch_toolbar.addAction(self._action("Exit Sketcher", self.finish_sketch, icon="Exit"))
         self.sketch_toolbar.addAction(self._action("Cancel Sketch", self.cancel_command, icon="Cancel"))
@@ -126,7 +157,7 @@ class ViewerWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, view)
         view.addAction("Fit All", self.viewport.fit)
         for title, name in (("Isometric", "iso"), ("Top", "top"), ("Front", "front"), ("Right", "right")):
-            action = self._action(title, lambda n=name: self.viewport.set_view(n) if not isinstance(self.panel, SketchPanel) else None)
+            action = self._action(title, lambda n=name: self.viewport.set_view(n) if not isinstance(self.panel, SketchEditor) else None)
             view.addAction(action)
             menus["View"].addAction(action)
         view.addSeparator()
@@ -155,13 +186,29 @@ class ViewerWindow(QMainWindow):
     def eventFilter(self, obj, event):
         if obj is self.viewport and event.type() == QEvent.Type.Resize:
             QTimer.singleShot(0, self._layout_tree)
-        if obj is self.viewport and event.type() == QEvent.Type.KeyPress and isinstance(self.panel, SketchPanel) and not self.busy:
-            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.panel.tool.currentData() == "profile":
-                self._complete_profile()
-                return True
-            if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-                self.panel.delete()
-                return True
+        if obj is self.viewport and isinstance(self.panel, SketchEditor):
+            if event.type() == QEvent.Type.Resize:
+                self.panel.annotations.setGeometry(self.viewport.rect())
+            if event.type() == QEvent.Type.MouseButtonDblClick:
+                xy = self.viewport.plane_coordinates(event.position().x(), event.position().y())
+                ref = self.panel.hit(xy)
+                if ref and ref[0] == "c":
+                    self.panel.edit_dimension(ref[1]); return True
+            if event.type() == QEvent.Type.KeyPress and not self.busy:
+                if event.key() == Qt.Key.Key_Escape:
+                    self.panel.escape(); return True
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    self.panel.pending = []; self.panel.draw(); return True
+                if event.key() == Qt.Key.Key_N:
+                    self.panel.numeric(); return True
+                if event.text() and event.text() in "0123456789.-" and self.panel.tool not in CONSTRAINTS:
+                    self.panel.numeric()
+                    if self.panel.input:
+                        first = next(iter(self.panel.input.fields.values()))
+                        first.lineEdit().setText(event.text())
+                    return True
+                if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                    self.panel.delete(); return True
         return False
 
     def _set_busy(self, busy):
@@ -174,9 +221,9 @@ class ViewerWindow(QMainWindow):
         for action in self.feature_actions:
             action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and idle)
-        self.undo_action.setEnabled(available and (isinstance(self.panel, SketchPanel) or bool(self.history.undo_stack)))
-        self.redo_action.setEnabled(available and (isinstance(self.panel, SketchPanel) or bool(self.history.redo_stack)))
-        if self.panel:
+        self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or bool(self.history.undo_stack)))
+        self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or bool(self.history.redo_stack)))
+        if isinstance(self.panel, FeaturePanel):
             from PySide6.QtWidgets import QAbstractButton, QDoubleSpinBox, QPlainTextEdit
             for widget in self.panel.findChildren(QWidget):
                 if isinstance(widget, (QAbstractButton, QDoubleSpinBox, QPlainTextEdit, QComboBox)):
@@ -188,7 +235,7 @@ class ViewerWindow(QMainWindow):
         try:
             document.payload()
         except (ValueError, StopIteration) as error:
-            self._error(str(error) or "A sketch reference is missing.")
+            self._error(str(error) or "A sketch reference is missing.", getattr(error, "identifiers", ()))
             return
         self._set_busy(True)
         self.statusBar().showMessage(message)
@@ -200,15 +247,17 @@ class ViewerWindow(QMainWindow):
                 callback(snapshot)
         self.kernel.submit(document, completed)
 
-    def _error(self, message):
+    def _error(self, message, identifiers=()):
         if "SmStatus" in message or "SmApi" in message:
             os.makedirs(".local/m3", exist_ok=True)
             with open(".local/m3/modeling-errors.log", "a", encoding="utf-8") as stream:
                 stream.write(message + "\n")
             message = "The profile could not be built. Check its shape, direction and dimensions."
-        if self.panel:
+        if isinstance(self.panel, SketchEditor):
+            self.panel.show_error(message, identifiers)
+        elif self.panel:
             self.panel.error.setText(message)
-        if self.history and not isinstance(self.panel, SketchPanel):
+        if self.history and not isinstance(self.panel, SketchEditor):
             self.visible_snapshot = self.history.snapshot
             self.preview_active = False
             self.viewport.show_snapshot(self.history.snapshot)
@@ -272,13 +321,8 @@ class ViewerWindow(QMainWindow):
             return
         if self.state == "AwaitSupport":
             text = "Select a plane or a planar face for the sketch."
-        elif isinstance(self.panel, SketchPanel):
-            tool = self.panel.tool.currentData()
-            text = {"Select": "Select a sketch element. Drag a handle to edit it.",
-                    "rectangle": "Click the opposite corner, or enter Width and Height." if self.pending else "Click the first corner, or enter H and V.",
-                    "circle": "Click the radius point, or enter Diameter." if self.pending else "Click the circle center, or enter H and V.",
-                    "profile": "Click the next point. Click the start point or press Enter to close.",
-                    "axis": "Click the second axis point." if self.pending else "Click the first axis point."}[tool]
+        elif isinstance(self.panel, SketchEditor):
+            text = self.panel.prompt()
         elif isinstance(self.panel, FeaturePanel):
             kind = self.panel.feature["kind"]
             text = f"Select a sketch for {kind}." if self.panel.sketch.currentData() is None else (
@@ -299,7 +343,7 @@ class ViewerWindow(QMainWindow):
         self._prompt()
 
     def _tree_selected(self, item, previous):
-        if self._syncing or not self.history or not item or isinstance(self.panel, SketchPanel):
+        if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
         self.selected_key = key
@@ -311,7 +355,7 @@ class ViewerWindow(QMainWindow):
                 self.panel.sketch.setCurrentIndex(self.panel.sketch.findData(key[1]))
             else:
                 sketch = self.history.document.sketch(key[1])
-                self.viewport.draw_sketch(self.history.snapshot["frames"][key[1]], sketch["entities"], sketch["axis"])
+                self.viewport.draw_sketch(self.history.snapshot["frames"][key[1]], sk.materialize(sketch) if sketch.get("version") == 2 else sketch["entities"], sketch["axis"])
         elif key[0] == "feature" and self.viewport.data is not None:
             self.viewport.clear_overlays()
             ids = [face["index"] for face in self.visible_snapshot["faces"] if face["feature"] == key[1]]
@@ -407,181 +451,42 @@ class ViewerWindow(QMainWindow):
                 frame = faces[0]["frame"]
             sketch = self.draft_document.add_sketch(support, [])
         self._before_sketch_camera = (deepcopy(tuple(self.viewport.camera_position)), self.viewport.camera.parallel_scale)
-        self.panel = SketchPanel(sketch, self)
         self.state = "Sketcher"
         self.pending, self.hover, self.drag_target = [], None, None
-        self.panel.changed.connect(self._draw_draft)
-        self.panel.tool_changed.connect(self._sketch_tool_changed)
-        self.panel.finish_requested.connect(self.finish_sketch)
-        self.panel.cancel_requested.connect(self.cancel_command)
-        self.panel.escape_requested.connect(self.escape)
-        self.viewport.enter_sketch(frame, sketch["entities"], sketch["axis"])
+        display = sk.materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
+        self.viewport.enter_sketch(frame, display, sketch["axis"])
+        self.panel = SketchEditor(sketch, self)
+        for action, attribute in zip(self.sketch_settings_menu.actions(), ("grid", "auto", "show_constraints")):
+            setattr(self.panel, attribute, action.isChecked())
         self.part_toolbar.hide(); self.sketch_toolbar.show()
         self.workbench.setText("  Sketcher  ")
-        self._place_panel(self.panel)
         self._set_busy(False)
-        self._prompt()
+        self.panel.draw()
 
     def set_sketch_tool(self, tool):
-        if isinstance(self.panel, SketchPanel):
-            self.panel.tool.setCurrentIndex(self.panel.tool.findData(tool))
-            self._sketch_tool_changed()
-            self.viewport.setFocus()
-
-    def _sketch_tool_changed(self):
-        self.pending, self.hover, self.drag_target = [], None, None
-        self.panel.selected = -1
-        self.panel.elements.setCurrentRow(-1)
-        self._draw_draft()
+        if isinstance(self.panel, SketchEditor):
+            self.panel.set_tool(tool)
+            if self.panel.input is None:
+                self.viewport.setFocus()
 
     def _draw_draft(self):
-        if not isinstance(self.panel, SketchPanel):
-            return
-        sketch = self.panel.sketch
-        pending = self.pending + ([self.hover] if self.hover is not None and self.pending else [])
-        if self.pending and self.hover is not None:
-            a, b = np.array(self.pending[0]), np.array(self.hover)
-            if self.panel.tool.currentData() == "rectangle":
-                pending = [a, [b[0],a[1]], b, [a[0],b[1]], a]
-            elif self.panel.tool.currentData() == "circle" and np.linalg.norm(b-a) > 1e-5:
-                pending = outline(circle(*a, 2*np.linalg.norm(b-a)))
-        self.viewport.draw_sketch(self.viewport.sketch_frame, sketch["entities"], sketch["axis"], self.panel.selected, pending,
-                                   spacing=self.panel.spacing.value())
-        self._prompt()
-
-    def _handle_at(self, point):
-        panel = self.panel
-        cursor = np.array(self.viewport.qt_position(to_world(self.viewport.sketch_frame, [point])[0]))
-        for index, entity in enumerate(panel.sketch["entities"]):
-            handles = [entity["center"], [entity["center"][0]+entity["radius"],entity["center"][1]]] if entity["kind"] == "circle" else entity["points"]
-            for vertex, handle in enumerate(handles):
-                screen = self.viewport.qt_position(to_world(self.viewport.sketch_frame, [handle])[0])
-                if np.linalg.norm(cursor-screen) < 9:
-                    return index, vertex
-        for index, entity in enumerate(panel.sketch["entities"]):
-            points = np.array([self.viewport.qt_position(p) for p in to_world(self.viewport.sketch_frame, outline(entity))])
-            for a, b in zip(points[:-1], points[1:]):
-                delta = b - a
-                t = np.clip(np.dot(cursor-a,delta) / max(1e-12,np.dot(delta,delta)),0,1)
-                if np.linalg.norm(cursor-(a+t*delta)) < 8:
-                    return index, None
-        return None
+        if isinstance(self.panel, SketchEditor):
+            self.panel.draw()
 
     def _sketch_pointer(self, stage, h, v, dragged):
-        if not isinstance(self.panel, SketchPanel) or self.busy:
-            return
-        panel = self.panel
-        raw = [h, v]
-        if panel.snap.isChecked():
-            step = panel.spacing.value()
-            h, v = round(h/step)*step, round(v/step)*step
-            if panel.tool.currentData() != "Select":
-                candidates = self.pending[:1]
-                for entity in panel.sketch["entities"]:
-                    candidates += [entity["center"]] if entity["kind"] == "circle" else entity["points"]
-                candidates += panel.sketch["axis"] or []
-                cursor = np.array(self.viewport.qt_position(to_world(self.viewport.sketch_frame, [raw])[0]))
-                for candidate in candidates:
-                    target = self.viewport.qt_position(to_world(self.viewport.sketch_frame, [candidate])[0])
-                    if np.linalg.norm(cursor-target) < 8:
-                        h, v = candidate
-                        break
-        point = [h, v]
-        tool = panel.tool.currentData()
-        if stage == "press":
-            self._press_point = point
-            if tool == "Select":
-                self.drag_target = self._handle_at(raw)
-                self._drag_before = deepcopy(panel.sketch)
-                if self.drag_target:
-                    panel.elements.setCurrentRow(self.drag_target[0])
-                    if self.drag_target[1] is None:
-                        self.drag_target = None
-            return
-        if tool == "Select":
-            if self.drag_target and dragged:
-                index, vertex = self.drag_target
-                entity = panel.sketch["entities"][index]
-                if entity["kind"] == "circle":
-                    if vertex == 0:
-                        entity["center"] = point
-                    else:
-                        entity["radius"] = max(.0001, float(np.linalg.norm(np.array(point)-entity["center"])))
-                elif entity["kind"] == "rectangle":
-                    opposite = self._drag_before["entities"][index]["points"][(vertex+2)%4]
-                    try:
-                        replacement = rectangle(min(h,opposite[0]),min(v,opposite[1]),abs(h-opposite[0]),abs(v-opposite[1]))
-                        entity["points"] = replacement["points"]
-                    except ValueError:
-                        pass
-                else:
-                    entity["points"][vertex] = point
-                self._draw_draft()
-            if stage == "release" and self.drag_target:
-                try:
-                    validate_entities(panel.sketch["entities"])
-                    panel.record(self._drag_before)
-                except ValueError as error:
-                    panel.sketch = self._drag_before
-                    panel.refresh()
-                    panel.error.setText(str(error))
-                self.drag_target = None
-            return
-        if stage in ("hover", "move"):
-            self.hover = point
-            self._draw_draft()
-            return
-        if stage != "release":
-            return
-        if dragged and not self.pending and tool in ("rectangle", "circle", "axis"):
-            self.pending = [self._press_point]
-        if tool == "profile":
-            if len(self.pending) >= 3 and np.linalg.norm(np.array(point)-self.pending[0]) < max(.01, self.viewport.camera.parallel_scale*.025):
-                self._complete_profile()
-            else:
-                self.pending.append(point)
-        elif not self.pending:
-            self.pending = [point]
-            panel.h.setValue(h); panel.v.setValue(v)
-        else:
-            start = self.pending[0]
-            try:
-                if tool == "rectangle":
-                    entity = rectangle(min(start[0],h),min(start[1],v),abs(h-start[0]),abs(v-start[1]))
-                    panel.add_entity(entity)
-                elif tool == "circle":
-                    panel.add_entity(circle(*start,2*float(np.linalg.norm(np.array(point)-start))))
-                elif tool == "axis":
-                    if point == start:
-                        raise ValueError("An axis needs two different points.")
-                    previous = deepcopy(panel.sketch)
-                    panel.sketch["axis"] = [start,point]
-                    panel.record(previous)
-                self.pending, self.hover = [], None
-            except ValueError as error:
-                panel.error.setText(str(error))
-        self._draw_draft()
-
-    def _complete_profile(self):
-        if isinstance(self.panel, SketchPanel) and len(self.pending) >= 3:
-            try:
-                self.panel.add_entity(profile(self.pending))
-                self.pending, self.hover = [], None
-                self._draw_draft()
-            except ValueError as error:
-                self.panel.error.setText(str(error))
+        if isinstance(self.panel, SketchEditor) and not self.busy:
+            self.panel.pointer(stage, h, v, dragged)
 
     def finish_sketch(self):
-        if not isinstance(self.panel, SketchPanel) or self.busy:
+        if not isinstance(self.panel, SketchEditor) or self.busy or self.panel.solving:
             return
-        if self.pending:
+        if self.panel.pending:
             self._error("Finish or cancel the current profile before exiting Sketcher.")
             return
         panel = self.panel
         document = self.draft_document.clone()
         sketch = document.sketch(panel.sketch["id"])
         sketch.update(deepcopy(panel.sketch))
-        document.assign_entity_ids(sketch)
         if not sketch["entities"]:
             self.cancel_command()
             return
@@ -647,14 +552,16 @@ class ViewerWindow(QMainWindow):
 
     def _end_panel(self):
         panel, self.panel = self.panel, None
-        if isinstance(panel, SketchPanel):
+        if isinstance(panel, SketchEditor):
+            panel.shutdown()
             self.viewport.leave_sketch()
             camera, scale = self._before_sketch_camera
             self.viewport.camera_position = camera
             self.viewport.camera.parallel_scale = scale
             self.viewport.rotation_center = np.array(self.viewport.camera.focal_point)
-        if panel:
+        if isinstance(panel, FeaturePanel):
             panel.hide()
+        if panel:
             panel.deleteLater()
         self.pending, self.hover = [], None
         self.state = "Idle"
@@ -673,8 +580,8 @@ class ViewerWindow(QMainWindow):
         if self.busy:
             self.cancel_command()
             return
-        if isinstance(self.panel, SketchPanel):
-            self.set_sketch_tool("Select")
+        if isinstance(self.panel, SketchEditor):
+            self.panel.escape()
         elif self.panel or self.state == "AwaitSupport":
             self.cancel_command()
         else:
@@ -684,7 +591,7 @@ class ViewerWindow(QMainWindow):
     def undo(self):
         if self.busy or not self.history:
             return
-        if isinstance(self.panel, SketchPanel):
+        if isinstance(self.panel, SketchEditor):
             self.panel.undo()
         elif self.panel is None and self.history.undo():
             self._show_document()
@@ -692,14 +599,14 @@ class ViewerWindow(QMainWindow):
     def redo(self):
         if self.busy or not self.history:
             return
-        if isinstance(self.panel, SketchPanel):
+        if isinstance(self.panel, SketchEditor):
             self.panel.redo()
         elif self.panel is None and self.history.redo():
             self._show_document()
 
     def confirm_discard(self):
         dirty = bool(self.history and self.history.dirty)
-        dirty |= isinstance(self.panel, SketchPanel) and self.panel.sketch != self.draft_document.sketch(self.panel.sketch["id"])
+        dirty |= isinstance(self.panel, SketchEditor) and self.panel.sketch != self.panel.session.initial
         return not dirty or QMessageBox.question(self, "Discard changes?", "Changes are stored in memory only. Discard them?",
                                                   QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
                                                   QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Discard

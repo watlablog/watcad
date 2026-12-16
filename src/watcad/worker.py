@@ -1,6 +1,20 @@
 """A single isolated modeling process. The GUI never owns native handles."""
 
 import multiprocessing as mp
+from copy import deepcopy
+
+
+def _sketch_loop(connection):
+    from .sketch import solve
+    while True:
+        try:
+            request, (sketch, drag) = connection.recv()
+        except EOFError:
+            return
+        try:
+            connection.send((request, solve(sketch, drag), None))
+        except Exception as error:
+            connection.send((request, None, str(error)))
 
 
 def _modeling_loop(connection):
@@ -19,10 +33,10 @@ def _modeling_loop(connection):
 
 class ModelingProcess:
     """Polled by Qt; at most one running job and one replaceable queued job."""
-    def __init__(self):
+    def __init__(self, target=_modeling_loop):
         context = mp.get_context("spawn")
         self.connection, child = context.Pipe()
-        self.process = context.Process(target=_modeling_loop, args=(child,), daemon=True)
+        self.process = context.Process(target=target, args=(child,), daemon=True)
         self.process.start()
         child.close()
         self.counter = 0
@@ -72,3 +86,15 @@ class ModelingProcess:
         if self.process.is_alive():
             self.process.kill()
             self.process.join(timeout=1)
+
+
+class SketchProcess(ModelingProcess):
+    def __init__(self):
+        super().__init__(_sketch_loop)
+
+    def submit(self, sketch, callback, drag=None):
+        self.counter += 1
+        self.pending = (self.counter, (deepcopy(sketch), deepcopy(drag)))
+        self.callback = callback
+        self._send()
+        return self.counter
