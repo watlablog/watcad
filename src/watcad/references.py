@@ -1,7 +1,7 @@
 """Parametric sweep references and their world-space preview geometry.
 
-Document references carry identities only. Sketch geometry is expanded on the
-way to the worker. References to a solid are resolved at its history step.
+Linked references carry identities and are resolved at their history step.
+Isolated planes and axes instead store their last valid world coordinates.
 """
 
 from copy import deepcopy
@@ -18,6 +18,41 @@ PLANES = {
 LINEAR = ("Pad", "Pocket")
 DIST_TOL = 1e-5
 ANGLE_TOL = 1e-6
+
+
+def _vector(value):
+    try:
+        point = np.asarray(value, dtype=float)
+    except (TypeError, ValueError):
+        raise ValueError("An isolated reference needs finite 3D coordinates.") from None
+    if point.shape != (3,) or not np.isfinite(point).all():
+        raise ValueError("An isolated reference needs finite 3D coordinates.")
+    return point
+
+
+def fixed_frame(support):
+    """Return a fixed sketch frame, or None for a linked face."""
+    if "isolated" in support:
+        frame = support["isolated"]
+        if not isinstance(frame, dict) or "plane" in support or "feature" in support:
+            raise ValueError("Invalid isolated sketch plane.")
+        _vector(frame.get("o"))
+        axes = np.array([_vector(frame.get(key)) for key in ("u", "v")])
+        if not np.allclose(axes @ axes.T, np.eye(2), atol=ANGLE_TOL, rtol=0):
+            raise ValueError("The isolated sketch plane needs perpendicular unit axes.")
+        return frame
+    if "plane" in support:
+        if support["plane"] not in PLANES:
+            raise ValueError("Unknown reference plane.")
+        return PLANES[support["plane"]]
+    return None
+
+
+def object_name(document, item):
+    """Qualify the source of a line, face or edge in a multi-body part."""
+    if len(document.bodies) == 1:
+        return item["name"]
+    return document.body(item.get("body_id", 0))["name"] + " / " + item["name"]
 
 
 def _sketch(document, sid):
@@ -70,6 +105,8 @@ def reference_name(document, ref):
     if not ref:
         return "No selection"
     kind = ref["kind"]
+    if kind == "isolated":
+        return "Isolated"
     if kind == "global":
         return f'{ref["axis"]} Axis'
     if kind == "normal":
@@ -84,8 +121,12 @@ def reference_name(document, ref):
             eid = ref["entity_id"]
             axis = any(e["id"] == eid and e.get("axis") for e in sketch["entities"])
             label = f'{"Axis" if axis else "Line"}.{eid}'
-        return f'{sketch["name"]} / {label}'
-    names = {f["id"]: f["name"] for f in document.features}
+        return f'{object_name(document, sketch)} / {label}'
+
+    def feature_name(fid):
+        feature = next((f for f in document.features if f["id"] == fid), None)
+        return object_name(document, feature) if feature else "Missing"
+
     def face_label(role):
         # The native wall tag encodes the source curve and segment ordinal.
         if role >= 1100:
@@ -94,11 +135,11 @@ def reference_name(document, ref):
         return {1: "Start", 2: "End"}.get(role, f"Face {role}")
 
     if kind == "face":
-        return f'{names.get(ref["feature"], "Missing")} / {face_label(ref["role"])} face'
+        return f'{feature_name(ref["feature"])} / {face_label(ref["role"])} face'
     if kind == "edge":
         (a, r), (b, s) = ref["faces"]
-        first = names.get(a, "Missing")
-        second = "" if a == b else names.get(b, "Missing") + " / "
+        first = feature_name(a)
+        second = "" if a == b else feature_name(b) + " / "
         return f"Edge {first} / {face_label(r)} × {second}{face_label(s)}"
     return "Unknown reference"
 
@@ -131,7 +172,14 @@ def prepare_reference(document, feature, seen):
     if kind in ("normal", "plane", "face") and not linear:
         raise ValueError("A rotation axis must be a straight line.")
     dependencies = []
-    if kind == "global":
+    if kind == "isolated":
+        _vector(ref.get("o"))
+        direction = _vector(ref.get("d"))
+        size = np.linalg.norm(direction)
+        if not np.isfinite(size) or size < DIST_TOL:
+            raise ValueError("The isolated direction is undefined.")
+        ref["d"] = (direction / size).tolist()
+    elif kind == "global":
         if ref.get("axis") not in ("X", "Y", "Z"):
             raise ValueError("Select X, Y or Z Axis.")
     elif kind == "plane":
@@ -139,6 +187,8 @@ def prepare_reference(document, feature, seen):
             raise ValueError("Select a reference plane.")
     elif kind in ("sketch_axis", "line"):
         sketch = _sketch(document, ref.get("sketch_id"))
+        if sketch["id"] >= feature["id"]:
+            raise ValueError("This reference points forward in history or creates a cycle. Choose an earlier sketch.")
         if kind == "sketch_axis" and (linear or sketch["id"] != feature["sketch_id"]):
             raise ValueError("Choose an axis from the profile sketch.")
         ref["points"] = _local_points(sketch, ref)
@@ -159,9 +209,12 @@ def prepare_reference(document, feature, seen):
             ref["faces"] = sorted(map(list, faces))
             if ref["faces"][0] == ref["faces"][1]:
                 raise ValueError("This edge is ambiguous. Select another edge.")
+            owners = {f.get("body_id", 0) for f in document.features if f["id"] in dependencies}
+            if len(owners) > 1:
+                raise ValueError("Both faces of a straight edge must belong to the same body.")
     elif kind != "normal":
         raise ValueError("Unknown direction or axis reference.")
-    if any(fid not in seen for fid in dependencies):
+    if any(fid not in seen or fid >= feature["id"] for fid in dependencies):
         raise ValueError("The reference is missing or creates a dependency cycle. Choose an earlier feature.")
     return ref
 
@@ -181,6 +234,8 @@ def through_distance(bounds, frame, direction):
 
 def _line(snapshot, ref, frame):
     kind = ref["kind"]
+    if kind == "isolated":
+        return _vector(ref.get("o")), _vector(ref.get("d"))
     if kind == "global":
         return np.zeros(3), np.eye(3)["XYZ".index(ref["axis"])]
     if kind == "normal":

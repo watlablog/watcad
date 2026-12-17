@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QStyleOptionComboBox, QVBoxLayout,
 )
 
-from .references import default_axis, feature_reference, reference_name
+from .references import default_axis, feature_reference, object_name, reference_name
 
 
 def number(value=0, positive=False, maximum=1e6):
@@ -135,19 +135,21 @@ class FeaturePanel(QDialog):
         self.sketch.setAccessibleName("Profile")
         self.sketch.setToolTip("Click to select a sketch in 3D or use the arrow for a list.")
         self.sketch.addItem("Select a sketch…", None)
-        # Suppress profiles and auxiliary lines supported by this feature or
-        # its successors. The document validates the dependency on commit.
-        predecessors = set()
-        for other in document.features:
-            if other["id"] == feature["id"]:
-                break
-            predecessors.add(other["id"])
-        self._profiles = [s for s in document.sketches if "plane" in s["support"]
-                          or s["support"].get("feature") in predecessors]
-        for sketch in self._profiles:
-            self.sketch.addItem(sketch["name"], sketch["id"])
+        # The input profile belongs to the target body. Direction and axis
+        # picks may use any sketch that existed before this feature.
+        body_id = feature.get("body_id", 0)
+        self._line_sources = [s for s in document.sketches if s["id"] < feature["id"]]
+        for sketch in self._line_sources:
+            if sketch.get("body_id", 0) == body_id:
+                label = sketch["name"]
+                if "isolated" in sketch["support"]:
+                    label += " · Isolated plane"
+                self.sketch.addItem(label, sketch["id"])
         self.sketch.setCurrentIndex(max(0, self.sketch.findData(feature["sketch_id"])))
-        group("Profile").addRow("Selection", self.sketch)
+        profile = group("Profile")
+        self.body_label = QLabel(document.body(body_id)["name"])
+        profile.addRow("Target body", self.body_label)
+        profile.addRow("Selection", self.sketch)
 
         self.reverse = QPushButton("Reverse Direction")
         self.reverse.setAutoDefault(False)
@@ -310,7 +312,10 @@ class FeaturePanel(QDialog):
             if self._reference and not normal:
                 key = self._reference.get("axis", "geometry")
                 if key == "geometry":
-                    self.axis.setItemText(self.axis.findData(key), reference_name(self.document, self._reference))
+                    label = reference_name(self.document, self._reference)
+                    if self._reference["kind"] == "isolated":
+                        label += " " + self._target_name
+                    self.axis.setItemText(self.axis.findData(key), label)
             self.axis.setCurrentIndex(self.axis.findData(key))
             self.axis.setToolTip(self.axis.currentText() + " — Click to pick in 3D or right-click for options.")
 
@@ -354,10 +359,10 @@ class FeaturePanel(QDialog):
                     reason = "Select a profile with one construction axis." if key == "construction" else "Select a profile."
                 choice(menu, label, ref, reason)
         lines = menu.addMenu("Sketch Lines")
-        for sketch in self._profiles:
+        for sketch in self._line_sources:
             entities = [e for e in sketch["entities"] if e["kind"] == "line"]
             if entities:
-                sub = lines.addMenu(sketch["name"])
+                sub = lines.addMenu(object_name(self.document, sketch))
                 sub.setToolTipsVisible(True)
                 sub.aboutToShow.connect(lambda sub=sub: self._validate_lines(sub))
                 for line in entities:

@@ -6,7 +6,7 @@ import numpy as np
 import pyvista as pv
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import QMenu, QTreeWidgetItemIterator
+from PySide6.QtWidgets import QTreeWidgetItemIterator
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from .cadview import to_world
@@ -18,13 +18,13 @@ from .sketchcanvas import HOVER, NORMAL, SELECTED
 HIDDEN = "#a3b3c6"
 
 
-def _mesh(sketch, frame):
+def _mesh(sketch, frame, *, include_construction=False):
     """Batch all profile curves and isolated points into one pickable actor."""
     entities = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
     points, lines, vertices = [], [], []
     for entity in entities:
         # Explicit points are always construction geometry in the solver.
-        if entity.get("construction") and entity["kind"] != "point":
+        if not include_construction and entity.get("construction") and entity["kind"] != "point":
             continue
         curve = outline(entity, samples=144)
         start = len(points)
@@ -48,12 +48,12 @@ class SketchDisplay(QObject):
         self.items = {}
         self.visible = {}
         self.selected = self.hovered = None
+        self.multiple = set()
+        self.hidden_by_body = set()
         self._history = None
         self._states = {}
         self.picker = vtkCellPicker()
         self.picker.PickFromListOn()
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self._context_menu)
         self.tree.setMouseTracking(True)
         self.view.interactor.setMouseTracking(True)
         for widget in (self.tree, self.tree_view, self.view.interactor):
@@ -81,7 +81,7 @@ class SketchDisplay(QObject):
             self._states[id(document)] = visible
             # A commit after Undo discards the redo branch. IDs allocated on
             # that branch can be reused for entirely different sketches.
-            live = {id(doc) for doc, _ in history.undo_stack + history.redo_stack}
+            live = {id(entry[0]) for entry in history.undo_stack + history.redo_stack}
             live.add(id(document))
             self._states = {key: value for key, value in self._states.items() if key in live}
         return self._states[id(document)]
@@ -93,7 +93,10 @@ class SketchDisplay(QObject):
         self.actors.clear()
         self.picker.InitializePickList()
         self.selected = self.hovered = None
+        self.multiple.clear()
         self.visible = self._visibility()
+        self.hidden_by_body = {s["id"] for s in self.window.history.document.sketches
+                               if s.get("body_id", 0) in self.window.hidden_bodies}
         self.items = {}
         iterator = QTreeWidgetItemIterator(self.tree)
         while (item := iterator.value()) is not None:
@@ -109,7 +112,8 @@ class SketchDisplay(QObject):
 
     def _display(self, sketch):
         sid = sketch["id"]
-        if self.visible[sid] and sid in self.view.snapshot["frames"]:
+        hidden = sid in self.hidden_by_body
+        if not hidden and self.visible[sid] and sid in self.view.snapshot["frames"]:
             mesh = _mesh(sketch, self.view.snapshot["frames"][sid])
             if mesh is not None:
                 actor = self.view.add_mesh(mesh, color=NORMAL, line_width=2, point_size=7,
@@ -125,15 +129,19 @@ class SketchDisplay(QObject):
         self._style(sid)
         for item in self.items[sid]:
             state = "Visible" if self.visible[sid] else "Hidden"
+            if hidden:
+                state += " (body hidden)"
+            if "isolated" in sketch["support"]:
+                state += " · Isolated support"
             item.setToolTip(0, f"{state} — Space to toggle visibility. Double-click to edit.")
 
     def _style(self, sid):
         if sid is None:
             return
         color, width = NORMAL, 2
-        if not self.visible[sid]:
+        if not self.visible[sid] or sid in self.hidden_by_body:
             color = HIDDEN
-        elif sid == self.selected:
+        elif sid == self.selected or sid in self.multiple:
             color, width = SELECTED, 4
         elif sid == self.hovered:
             color, width = HOVER, 3
@@ -142,6 +150,23 @@ class SketchDisplay(QObject):
             prop.color, prop.line_width, prop.point_size = color, width, 5 + width
         for item in self.items[sid]:
             item.setForeground(0, QBrush(QColor(color)))
+
+    def highlight_dependency(self, sid):
+        """Preview even a consumed profile without changing its visibility or pick list."""
+        self.select(sid, from_tree=True)
+        history = self.window.history
+        sketch = history.document.sketch(sid)
+        # A parent can consist solely of the construction line used as an axis.
+        if sid in self.actors and not any(e.get("construction") for e in sketch["entities"]):
+            return
+        mesh = _mesh(sketch, history.snapshot["frames"][sid], include_construction=True)
+        if mesh is not None:
+            actor = self.view.add_mesh(mesh, color=SELECTED, line_width=4, point_size=8,
+                                       lighting=False, pickable=False, reset_camera=False, render=False)
+            actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+            actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -5)
+            self.view.overlays.append(actor)
+            self.view.redraw()
 
     def suspend(self):
         """Keep the Part Design actors out of the Sketcher view."""
@@ -182,16 +207,6 @@ class SketchDisplay(QObject):
         self._display(self.window.history.document.sketch(sid))
         self.view.redraw()
 
-    def _context_menu(self, pos):
-        sid = self._tree_id(pos)
-        if sid is None or self.window.state != "Idle" or self.window.busy:
-            return
-        menu = QMenu(self.tree)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        action = menu.addAction("Hide" if self.visible[sid] else "Show")
-        action.triggered.connect(lambda: self.toggle(sid))
-        menu.popup(self.tree_view.mapToGlobal(pos))
-
     def _tree_id(self, pos):
         item = self.tree.itemAt(pos)
         key = item.data(0, Qt.ItemDataRole.UserRole) if item else None
@@ -207,14 +222,15 @@ class SketchDisplay(QObject):
             self.view.render()
 
     def clear_selection(self):
+        self.select_multiple(set())
         previous, self.selected = self.selected, None
         self.hover(None)
         if previous is not None:
             self._style(previous)
             self.view.render()
-            self.tree.setCurrentItem(None)
 
     def select(self, sid, *, from_tree=False):
+        self.select_multiple(set())
         window = self.window
         if window.state == "FeatureDefinition":
             combo = window.panel.sketch
@@ -235,6 +251,9 @@ class SketchDisplay(QObject):
             window._syncing = False
         window.selected_support = None
         window.selected_key = ("sketch", sid)
+        if not from_tree:
+            window.part_tree.linked = True
+            window.delete_action.setEnabled(False)
         window.selection_label.setText(self.items[sid][0].text(0))
         previous, self.selected = self.selected, sid
         self._style(previous)
@@ -242,7 +261,16 @@ class SketchDisplay(QObject):
         self.view.render()
         window._prompt()
 
+    def select_multiple(self, ids):
+        changed = self.multiple ^ ids
+        self.multiple = ids
+        for sid in changed:
+            self._style(sid)
+        if changed:
+            self.view.render()
+
     def tree_selected(self, key):
+        self.select_multiple(set())
         if key[0] != "sketch":
             previous, self.selected = self.selected, None
             self._style(previous)
@@ -281,7 +309,10 @@ class SketchDisplay(QObject):
         if surface and np.dot(point - surface[1], view.camera.direction) > .05:
             return None
         picked = self.picker.GetActor()
-        return next((sid for sid, actor in self.actors.items() if actor == picked), None)
+        sid = next((sid for sid, actor in self.actors.items() if actor == picked), None)
+        if window.state == "FeatureDefinition" and sid is not None and window.panel.sketch.findData(sid) < 0:
+            return None
+        return sid
 
     def click(self, x, y):
         sid = self.pick(x, y)
@@ -310,7 +341,8 @@ class SketchDisplay(QObject):
                 self.hover(None)
             elif kind == QEvent.Type.MouseMove and not event.buttons():
                 if obj is self.tree_view:
-                    self.hover(self._tree_id(event.position().toPoint()))
+                    sid = self._tree_id(event.position().toPoint())
+                    self.hover(sid if sid is not None and panel.sketch.findData(sid) >= 0 else None)
                 elif obj is self.view.interactor:
                     self.hover(self.pick(event.position().x(), event.position().y()))
         elif (kind == QEvent.Type.MouseButtonDblClick and obj is self.view.interactor

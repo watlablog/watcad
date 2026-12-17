@@ -10,6 +10,11 @@ SmVector3d vec(Point p) { return {p[0],p[1],p[2]}; }
 struct Frame { Point o,u,v; Point n() const { return cross(u,v); } };
 Point world(const Frame& f, double x, double y) { return add(f.o,add(mul(f.u,x),mul(f.v,y))); }
 py::dict frame_dict(const Frame& f) { py::dict d; d["o"]=f.o; d["u"]=f.u; d["v"]=f.v; return d; }
+Frame read_frame(const py::dict& f)
+{
+    return {f["o"].cast<Point>(), f["u"].cast<Point>(), f["v"].cast<Point>()};
+}
+
 Frame plane_frame(Point p, Point n)
 {
     n=unit(n); const Point seed=std::abs(n[0])<.9 ? Point{1,0,0}:Point{0,1,0};
@@ -45,6 +50,15 @@ py::list face_metadata(SmBrep* body, const py::dict& data)
 
 Frame resolve_frame(const py::dict& support, SmBrep* body)
 {
+    if (support.contains("isolated"))
+    {
+        const auto f = read_frame(support["isolated"].cast<py::dict>());
+        if (!std::isfinite(dot(f.o, f.o) + dot(f.u, f.u) + dot(f.v, f.v)) ||
+            std::abs(dot(f.u, f.u)-1.) > 1e-6 || std::abs(dot(f.v, f.v)-1.) > 1e-6 ||
+            std::abs(dot(f.u, f.v)) > 1e-6)
+            throw std::runtime_error("Invalid isolated sketch plane.");
+        return f;
+    }
     if (support.contains("plane"))
     {
         const auto name=support["plane"].cast<std::string>();
@@ -69,7 +83,7 @@ Frame resolve_frame(const py::dict& support, SmBrep* body)
         }
     }
     if(count!=1) throw std::runtime_error("Sketch support is missing or ambiguous. Select its face again.");
-    return {match["o"].cast<Point>(),match["u"].cast<Point>(),match["v"].cast<Point>()};
+    return read_frame(match);
 }
 
 #include "references.inc"
@@ -134,21 +148,26 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
     }
 }
 
-py::dict evaluate_document(const py::list& features, const py::list& sketches)
+// Only this object's BRep can receive material or be cut. Other bodies
+// supply values (frames or axes) at the current point in part history.
+class BodyState
 {
-    BrepOwner body; py::dict frames, last_metrics;
-    for(auto value:features)
+    BrepOwner body;
+    py::dict last_metrics;
+
+public:
+    SmBrep* solid() const { return body.get(); }
+    py::object bounds() const { return last_metrics["bounds"]; }
+
+    void apply(const py::dict& feature, const Frame& f, Axis axis)
     {
-        auto feature=py::cast<py::dict>(value);
         const auto kind=feature["kind"].cast<std::string>();
         const long id=feature["id"].cast<long>();
         const auto sketch=feature["sketch"].cast<py::dict>();
-        const Frame f=sketch_frame(frames, sketch["id"], sketch["support"].cast<py::dict>(), body.get());
         auto entities=sketch["entities"].cast<py::list>();
         const bool linear = kind == "Pad" || kind == "Pocket";
         const bool subtract = kind == "Pocket" || kind == "Groove";
         if (subtract && !body) throw std::runtime_error("This tool requires an existing solid.");
-        Axis axis = resolve_axis(feature, linear, f, frames, body.get());
         const double sign = feature["reverse"].cast<bool>() ? -1. : 1.;
         double extent = feature[linear ? "length" : "angle"].cast<double>();
         bool off_plane = false;
@@ -246,20 +265,116 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
         if((subtract && after>=before-1e-8) || (!subtract && after<=before+1e-8))
             throw std::runtime_error(subtract ? "The profile removes no material.":"The profile adds no material.");
     }
-    for(auto value:sketches)
+
+    py::dict snapshot() const
     {
-        auto sketch=py::cast<py::dict>(value);
-        if(!frames.contains(sketch["id"])) frames[sketch["id"]]=frame_dict(resolve_frame(sketch["support"].cast<py::dict>(),body.get()));
+        py::dict result;
+        if (body)
+        {
+            SmTArray<SmEdge*> edges;
+            result["metrics"] = last_metrics;
+            result["mesh"] = mesh(body.get(), &edges);
+            result["faces"] = face_metadata(body.get(), result["mesh"].cast<py::dict>());
+            result["edge_refs"] = edge_refs(edges, result["faces"].cast<py::list>());
+        }
+        else
+        {
+            result["metrics"] = py::none();
+            result["mesh"] = py::none();
+            result["faces"] = py::list();
+            result["edge_refs"] = py::list();
+        }
+        return result;
     }
-    py::dict result; result["frames"]=frames;
-    if(body)
+};
+
+py::dict evaluate_document(const py::list& features, const py::list& sketches)
+{
+    // Document IDs are monotonic. Interleave all bodies, resolving each
+    // sketch once, even if its first consumer comes much later (or never).
+    struct Step { py::dict item; bool sketch; };
+    std::map<long, Step> history;
+    auto collect = [&](const py::list& items, bool sketch) {
+        for (auto value : items)
+        {
+            const auto item = py::cast<py::dict>(value);
+            if (!history.emplace(item["id"].cast<long>(), Step{item, sketch}).second)
+                throw std::runtime_error("Duplicate document identifiers.");
+        }
+    };
+    collect(sketches, true);
+    collect(features, false);
+
+    std::map<long, BodyState> bodies;
+    std::map<long, long> feature_owners, sketch_owners;
+    py::dict frames, resolved_refs, input_bounds;
+    auto source = [&](long feature) {
+        const auto it = feature_owners.find(feature);
+        if (it == feature_owners.end())
+            throw std::runtime_error("Choose an earlier feature. The referenced feature is missing or later in history.");
+        return bodies.at(it->second).solid();
+    };
+    for (const auto& [id, step] : history)
     {
-        SmTArray<SmEdge*> edges;
-        result["metrics"]=last_metrics;
-        result["mesh"]=mesh(body.get(), &edges);
-        result["faces"]=face_metadata(body.get(),result["mesh"].cast<py::dict>());
-        result["edge_refs"]=edge_refs(edges, result["faces"].cast<py::list>());
+        const auto& item = step.item;
+        const auto owner = item.contains("body_id") ? item["body_id"].cast<long>() : 0;
+        auto& target = bodies[owner];
+        try
+        {
+            if (step.sketch)
+            {
+                const auto support = item["support"].cast<py::dict>();
+                auto* solid = support.contains("feature") ? source(support["feature"].cast<long>()) : nullptr;
+                frames[py::int_(id)] = frame_dict(resolve_frame(support, solid));
+                sketch_owners.emplace(id, owner);
+                continue;
+            }
+
+            const auto sid = item["sketch"].cast<py::dict>()["id"].cast<long>();
+            if (!sketch_owners.count(sid) || sketch_owners.at(sid) != owner)
+                throw std::runtime_error("Choose an earlier profile sketch from this body.");
+            const auto f = sketch_frame(frames, py::int_(sid));
+            const auto kind = item["kind"].cast<std::string>();
+            const bool linear = kind == "Pad" || kind == "Pocket";
+            const char* field = linear ? "direction_ref" : "axis_ref";
+            SmBrep* solid = nullptr;
+            if (item.contains(field))
+            {
+                const auto ref = item[field].cast<py::dict>();
+                const auto type = ref["kind"].cast<std::string>();
+                if (type == "face")
+                    solid = source(ref["feature"].cast<long>());
+                else if (type == "edge")
+                {
+                    const auto faces = ref["faces"].cast<EdgeKey>();
+                    solid = source(faces[0][0]);
+                    if (solid != source(faces[1][0]))
+                        throw std::runtime_error("Both faces of the selected edge must belong to the same body.");
+                }
+            }
+            const auto axis = resolve_axis(item, linear, f, frames, solid);
+            // Store the unflipped reference so isolation preserves Reverse.
+            py::dict resolved;
+            resolved["o"] = axis.o;
+            resolved["d"] = axis.d;
+            resolved_refs[py::int_(id)] = resolved;
+            if (target.solid())
+                input_bounds[py::int_(id)] = target.bounds();
+            target.apply(item, f, axis);
+            feature_owners.emplace(id, owner);
+        }
+        catch (const std::exception& e)
+        {
+            const auto name = item.contains("name") ? item["name"].cast<std::string>() : std::to_string(id);
+            throw std::runtime_error(name + ": " + e.what());
+        }
     }
-    else { result["metrics"]=py::none(); result["mesh"]=py::none(); result["faces"]=py::list(); result["edge_refs"]=py::list(); }
+    py::dict result, snapshots;
+    for (const auto& [owner, body] : bodies)
+        snapshots[py::int_(owner)] = body.snapshot();
+    result["bodies"] = snapshots;
+    result["frames"] = frames;
+    result["resolved_refs"] = resolved_refs;
+    result["input_bounds"] = input_bounds;
     return result;
 }

@@ -1,7 +1,7 @@
 # watcad
 An AI-native, cross-platform 3D CAD system powered by NVIDIA SMLib, featuring parametric and direct modeling, Python automation, and conversational design with LLM.
 
-現在はmacOS Apple Silicon上で、SMLibのビルド・検証（M0/M1）、3D表示と選択（M2）、英語のCAD画面・基本フィーチャー（M3）、Sketcherの作図・寸法／幾何拘束・トリム（M4）、リアルタイムの作図支援と3D上のスケッチ選択（M5）、押し出し方向と回転軸の選択（M6）、ビュー操作・作図・3D編集の視覚ガイド（M7）を実装しています。
+現在はmacOS Apple Silicon上で、SMLibのビルド・検証（M0/M1）、3D表示と選択（M2）、英語のCAD画面・基本フィーチャー（M3）、Sketcherの作図・寸法／幾何拘束・トリム（M4）、リアルタイムの作図支援と3D上のスケッチ選択（M5）、押し出し方向と回転軸の選択（M6）、ビュー操作・作図・3D編集の視覚ガイド（M7）、複数Bodyの作図・依存関係の確認・ツリーからの削除（M8）を実装しています。
 
 ## CADワークベンチを開く
 
@@ -12,7 +12,7 @@ uv sync --locked --extra gui
 uv run --locked --extra gui python -m watcad.cli view
 ```
 
-M5以前の環境から更新する場合、初回は `uv sync --locked --extra gui --reinstall-package watcad` でネイティブ拡張も再ビルドしてください。
+M7以前の環境から更新する場合、初回は `uv sync --locked --extra gui --reinstall-package watcad` でネイティブ拡張も再ビルドしてください。
 
 GUIは英語です。起動時は編集可能な4穴プレートだけを表示します。左上に背景が透過した仕様ツリー、右側にPart Designのツール、下部に次の操作の案内と選択情報があります。右上のXYZ軸はビューの回転に追従します。
 
@@ -31,6 +31,27 @@ Part1
 ```
 
 この段階の部品データはメモリ内だけで保持します。履歴付きファイルの保存・読込は次回の対象です。変更がある状態でNew Partや終了を選ぶと、破棄確認を表示します。
+
+### Bodyを追加して作図先を切り替える
+
+1. `Insert > Body`、右側の `Insert Body` ボタン、またはツリーの `Part1` を右クリックして `Body` を選びます。空の `Body.2` が追加され、そのまま新しい作図先になります。
+2. 4穴プレートの上面でスケッチを作り、矩形を `Pad` で押し出します。作成先は定義画面の `Target body` で確認できます。プレートの厚さを変えると、上面を参照する矩形も移動します。
+3. 作図先を戻すには `PartBody` を右クリックして `Define In Work Object` を選びます。現在の作図先はツリーの下線と画面下の `Work object` で確認できます。他のBodyをクリックしたり、既存の加工をダブルクリックして再編集したりしても作図先は維持されます。
+4. Bodyを選んでSpaceを押すか、右クリックの `Hide` / `Show` で、その中の形状とスケッチをまとめて表示切替できます。非表示のBodyで編集を始めると再表示されます。`Properties` ではBody別に体積、重心、境界、検証結果を確認できます。
+
+加工の輪郭は作図先のBodyから選びます。他のBodyの平面フェイスはスケッチの支持面や押し出し方向に、直線エッジやスケッチ線は方向や回転軸に使えます。`PartBody → Body.2 → PartBody` の順で参照をつないでも、各入力が加工より先に作られていれば再計算できます。過去の加工を編集するときは後発の要素を参照できません。
+
+各Bodyは空、スケッチだけ、または連結したソリッド1個の状態を取れます。Body同士が重なっても個別に扱い、`Through All` は加工対象のBodyだけに適用します。Body間のブーリアン演算、Geometrical Set、履歴途中への挿入は対象外です。
+
+### 親子関係を確認して削除する
+
+- ツリーの項目を右クリックして `Parents/Children...` を開くと、親と子に加えて、支持面・輪郭・方向・回転軸などの参照理由が分かります。`Body order` は同じBody内の加工順です。クリックで強調し、ダブルクリックで関係をたどれます。
+- ツリーでスケッチ、加工、追加したBodyを選び、Delete、Backspace、右クリックの `Delete`、または `Edit > Delete` を使います。⌘（他のOSではCtrl）で個別選択、Shiftで範囲選択できます。`Part1`、基準平面、`PartBody` は保護されます。3Dで面を選択して連動表示された行は削除対象になりません。
+- 加工だけを削除すると入力スケッチは残り、最後の使用先がなくなると再表示されます。Bodyごと削除する場合は所属するスケッチと加工も一覧に含まれます。作図先のBodyを削除すると `PartBody` に戻ります。
+- 参照を失う場合は `Dependency errors` で1件ずつ対応します。`Isolate reference` は現在の支持面や方向・軸を部品座標で固定し、ツリーに◇を付けます。`Delete dependent element` はその要素を削除対象に加えます。輪郭や切削対象を失う加工は切り離せません。
+- `Reset choices` で選び直し、`Cancel` で変更を破棄できます。`Apply` で残る形状の再計算に成功すると、まとめて1回のUndo／Redoで扱えます。
+
+4穴サンプルで `Pocket.1` と `Pad.1` をそれぞれ削除する手順を[M8の検証記録](docs/m8-verification.md)にまとめています。
 
 ### スケッチからソリッドを作る
 

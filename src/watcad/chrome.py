@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleO
 
 def tool_icon(name):
     shapes = {
+        "Body": '<path d="M4 10 16 4 28 10 16 16Z" fill="#cdf3d0"/><path d="M4 10v13l12 6V16Z" fill="#6fbe99"/><path d="M16 16v13l12-6V10Z" fill="#399374"/><path d="M24 2v10M19 7h10" stroke="#f7fcff" stroke-width="4"/><path d="M24 2v10M19 7h10" stroke="#256187" stroke-width="2"/>',
         "Sketch": '<path d="M5 7h20v19H5z" fill="#faf2ba"/><path d="m11 23 13-17 3 3-13 17-4 1z" fill="#df934b"/>',
         "Rectangle": '<path d="M5 8h22v17H5z" fill="none"/><path d="M5 21h4v4" fill="none"/>',
         "Circle": '<circle cx="16" cy="16" r="11" fill="none"/><path d="M13 16h6m-3-3v6"/>',
@@ -59,7 +60,14 @@ class TreeTextDelegate(QStyledItemDelegate):
         tree = self.parent()
         if not selected and tree.preselected and index.data(Qt.ItemDataRole.UserRole) == tree.preselected:
             color = tree.preselection_color
-        painter.fillPath(path, brush or QColor(color))
+        if brush and not selected and tree.preselected != index.data(Qt.ItemDataRole.UserRole):
+            color = brush.color()
+        painter.fillPath(path, QColor(color))
+        # The outline delegate draws paths, so Qt does not draw font underlines.
+        if option.font.underline():
+            painter.setPen(QPen(QColor(color), 1.5))
+            painter.drawLine(rect.x(), round(baseline + 3),
+                             rect.x() + option.fontMetrics.horizontalAdvance(text), round(baseline + 3))
         painter.restore()
 
 
@@ -93,7 +101,8 @@ class SpecificationTree(QTreeWidget):
         self.viewport().update()
 
     def schedule_mask(self):
-        QTimer.singleShot(0, self.update_mask)
+        # The tree may be destroyed before the queued layout pass runs.
+        QTimer.singleShot(0, self, self.update_mask)
 
     def update_mask(self):
         # Only rows and scrollbars receive input. Empty transparent space

@@ -166,6 +166,7 @@ def test_sketch_line_as_axis_auto_selection_and_contact():
     profile = sk.normalize(doc.add_sketch({"plane": "XY"}, [rectangle(0, 0, 20, 10)]))
     doc.sketches = [profile]
     ref = {"kind": "line", "sketch_id": profile["id"], "entity_id": profile["entities"][0]["id"]}
+    external = line(doc, {"plane": "ZX"}, [3, 0], [3, 10])
     feature = doc.add_feature("Shaft", profile["id"], axis_ref=ref)
     solid(doc, 2000*math.pi)
     assert default_axis(profile) is None
@@ -178,7 +179,7 @@ def test_sketch_line_as_axis_auto_selection_and_contact():
     feature["axis_ref"] = None
     with pytest.raises(ValueError, match="rotation axis"):
         doc.payload()
-    feature["axis_ref"] = line(doc, {"plane": "ZX"}, [3, 0], [3, 10])
+    feature["axis_ref"] = external
     with pytest.raises(ValueError, match="projected"):
         doc.payload()
     legacy = deepcopy(feature)

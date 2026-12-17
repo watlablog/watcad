@@ -55,7 +55,7 @@ class Preselection(QObject):
         item = self.tree.itemAt(pos)
         if item is not None:
             key = item.data(0, Qt.ItemDataRole.UserRole)
-            if key[0] == "plane" or (self.window.state == "Idle" and key[0] in ("feature", "sketch")):
+            if key[0] == "plane" or (self.window.state == "Idle" and key[0] in ("feature", "sketch", "body")):
                 return key
 
     def _owner(self, key):
@@ -69,7 +69,7 @@ class Preselection(QObject):
                 (a, _), (b, _) = edge["faces"]
                 if a == b:
                     return ("feature", a)
-            return None
+            return ("body", snapshot["edge_body_ids"][index])
         return key
 
     def _message(self, key, owner):
@@ -77,8 +77,13 @@ class Preselection(QObject):
         row = self.window.items.get(owner)
         if kind == "plane":
             label = row.text(0)
+        elif kind == "body":
+            return row.text(0) + "  —  Right-click to define as work object or press Space to hide or show."
         elif kind in ("feature", "sketch"):
-            label = f"{row.text(0)} / PartBody / {self.window.history.document.name}"
+            parent = row.parent()
+            while parent.data(0, Qt.ItemDataRole.UserRole)[0] != "body":
+                parent = parent.parent()
+            label = f"{row.text(0)} / {parent.text(0)} / {self.window.history.document.name}"
             return label + "  —  Click to select or double-click to edit."
         else:
             label = f"{kind.title()} {index + 1}"
@@ -103,9 +108,10 @@ class Preselection(QObject):
         elif kind == "edge":
             if view.selection != Selection(view.generation, kind, index):
                 self.actor = view.edge_highlight(index, color, 4)
-        elif kind in ("face", "feature") and view.data is not None:
+        elif kind in ("face", "feature", "body") and view.data is not None:
+            field = "body_id" if kind == "body" else "feature"
             ids = [index] if kind == "face" else [
-                f["index"] for f in view.snapshot["faces"] if f["feature"] == index
+                f["index"] for f in view.snapshot["faces"] if f[field] == index
             ]
             # Tint the existing VTK cells to keep correct depth and occlusion.
             # Already selected faces stay orange, even on parent row rollover.

@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from .references import LINEAR, PLANES, check_profile_side, prepare_reference, resolve_geometry
+from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
 
 TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
@@ -102,11 +102,15 @@ class PartDocument:
     sketches: list[dict] = field(default_factory=list)
     features: list[dict] = field(default_factory=list)
     next_id: int = 1
+    bodies: list[dict] = field(default_factory=lambda: [{"id": 0, "name": "PartBody"}])
+    name_counters: dict[str, int] = field(default_factory=lambda: {"Body": 1})
 
     def clone(self):
         return deepcopy(self)
 
     def allocate(self):
+        # Document IDs are also the creation order across all bodies. Editing
+        # keeps that position, and deleting never renumbers surviving inputs.
         value = self.next_id
         self.next_id += 1
         return value
@@ -114,8 +118,24 @@ class PartDocument:
     def sketch(self, identifier):
         return next(s for s in self.sketches if s["id"] == identifier)
 
-    def add_sketch(self, support, entities, axis=None):
-        sketch = {"id": self.allocate(), "name": f"Sketch.{len(self.sketches) + 1}",
+    def body(self, identifier):
+        return next(b for b in self.bodies if b["id"] == identifier)
+
+    def _name(self, kind):
+        number = self.name_counters.get(kind, 0) + 1
+        names = {item["name"] for item in (*self.bodies, *self.features, *self.sketches)}
+        while f"{kind}.{number}" in names:
+            number += 1
+        self.name_counters[kind] = number
+        return f"{kind}.{number}"
+
+    def add_body(self):
+        body = {"id": self.allocate(), "name": self._name("Body")}
+        self.bodies.append(body)
+        return body
+
+    def add_sketch(self, support, entities, axis=None, *, body_id=0):
+        sketch = {"id": self.allocate(), "name": self._name("Sketch"), "body_id": body_id,
                   "support": deepcopy(support), "entities": deepcopy(entities), "axis": axis}
         self.assign_entity_ids(sketch)
         self.sketches.append(sketch)
@@ -126,8 +146,10 @@ class PartDocument:
             if "id" not in entity:
                 entity["id"] = self.allocate()
 
-    def add_feature(self, kind, sketch_id, **parameters):
-        feature = {"id": self.allocate(), "name": f"{kind}.{1 + sum(f['kind'] == kind for f in self.features)}",
+    def add_feature(self, kind, sketch_id, *, body_id=None, **parameters):
+        if body_id is None:
+            body_id = next((s.get("body_id", 0) for s in self.sketches if s["id"] == sketch_id), 0)
+        feature = {"id": self.allocate(), "name": self._name(kind), "body_id": body_id,
                    "kind": kind, "sketch_id": sketch_id, "length": 10., "angle": 360.,
                    "reverse": False, "through_all": False, "axis_mode": "V"}
         feature.update(parameters)
@@ -135,23 +157,32 @@ class PartDocument:
         return feature
 
     def before_feature(self, identifier):
-        """Roll back to a feature's input, dropping unsupported downstream sketches."""
-        index = next((i for i, f in enumerate(self.features) if f["id"] == identifier), len(self.features))
+        """Replay all bodies up to, but excluding, the edited feature."""
         previous = self.clone()
-        previous.features = previous.features[:index]
-        sources = {f["id"] for f in previous.features}
-        previous.sketches = [s for s in previous.sketches if "plane" in s["support"]
-                             or s["support"]["feature"] in sources]
+        previous.features = [f for f in previous.features if f["id"] < identifier]
+        previous.sketches = [s for s in previous.sketches if s["id"] < identifier]
+        previous.bodies = [b for b in previous.bodies if b["id"] < identifier]
         return previous
 
     def payload(self):
         seen = set()
-        ids = [s["id"] for s in self.sketches] + [f["id"] for f in self.features]
+        bodies = {b["id"] for b in self.bodies}
+        if 0 not in bodies:
+            raise ValueError("PartBody must exist.")
+        ids = [e["id"] for e in (*self.bodies, *self.sketches, *self.features)]
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate document identifiers.")
+        for item in (*self.sketches, *self.features):
+            owner = item.get("body_id", 0)
+            if owner not in bodies or owner >= item["id"]:
+                raise ValueError(f"{item['name']}: Select an existing earlier body.")
+        feature_ids = {f["id"] for f in self.features}
         for sketch in self.sketches:
-            if "plane" in sketch["support"] and sketch["support"]["plane"] not in PLANES:
-                raise ValueError("Unknown reference plane.")
+            support = sketch["support"]
+            if fixed_frame(support) is None:
+                source = support.get("feature")
+                if source not in feature_ids or source >= sketch["id"] or "role" not in support:
+                    raise ValueError(f"{sketch['name']}: Sketch support is missing or creates a dependency cycle.")
             if sketch.get("version") == 2:
                 from .sketch import validate, constraint_residual, ANGLE_TOL, DIST_TOL
                 validate(sketch)
@@ -166,13 +197,17 @@ class PartDocument:
                 if axis.shape != (2, 2) or not np.isfinite(axis).all() or np.linalg.norm(axis[1]-axis[0]) < TOL:
                     raise ValueError("An axis needs two finite, different points.")
         features = []
-        for feature in self.features:
+        for feature in sorted(self.features, key=lambda f: f["id"]):
             if feature["kind"] not in KINDS:
                 raise ValueError("Unknown feature type.")
             try:
                 sketch = self.sketch(feature["sketch_id"])
             except StopIteration:
                 raise ValueError("Select a valid profile sketch.") from None
+            if sketch["id"] >= feature["id"]:
+                raise ValueError("Choose an earlier profile sketch to avoid a dependency cycle.")
+            if sketch.get("body_id", 0) != feature.get("body_id", 0):
+                raise ValueError("Select a profile in the target body.")
             native_sketch = deepcopy(sketch)
             if sketch.get("version") == 2:
                 from .sketch import closed_profiles
@@ -197,10 +232,11 @@ class PartDocument:
                 if linear:
                     raise ValueError("The extrusion direction is parallel to the sketch plane.")
                 check_profile_side(native_sketch["entities"], *ref["points"])
-            elif "plane" in support and ref["kind"] not in ("face", "edge") and "feature" not in ref.get("support", {}):
-                frames = {sketch["id"]: PLANES[support["plane"]]}
+            elif (fixed_frame(support) is not None and ref["kind"] not in ("face", "edge")
+                  and ("support" not in ref or fixed_frame(ref["support"]) is not None)):
+                frames = {sketch["id"]: fixed_frame(support)}
                 if "support" in ref:
-                    frames[ref["sketch_id"]] = PLANES[ref["support"]["plane"]]
+                    frames[ref["sketch_id"]] = fixed_frame(ref["support"])
                 resolve_geometry({"frames": frames}, feature, ref, native_sketch["entities"])
             features.append({**feature, "sketch": native_sketch, field_name: ref,
                              "axis": ref["points"] if local else [[0, 0], [0, 1]]})
@@ -231,9 +267,18 @@ def sample_document():
 
 def evaluate(document):
     from . import _watcad_native
-    from .viewdata import DisplayData
+    from .viewdata import DisplayData, assemble_snapshot
     features, sketches = document.payload()
     snapshot = _watcad_native.evaluate_document(features, sketches)
+    native = snapshot["bodies"]
+    snapshot["bodies"] = {
+        b["id"]: native.get(b["id"], {"mesh": None, "metrics": None, "faces": [], "edge_refs": []})
+        for b in document.bodies
+    }
+    # Keep the original single-body interface. A sum of volumes would double
+    # count overlapping bodies and is not a volume of the part.
+    snapshot["metrics"] = snapshot["bodies"][0]["metrics"] if len(document.bodies) == 1 else None
+    snapshot = assemble_snapshot(snapshot)
     if snapshot["mesh"]:
         data = DisplayData.from_snapshot(snapshot)
         if (not np.isfinite(data.points).all() or not np.isfinite(data.normals).all()
@@ -250,30 +295,49 @@ class History:
         self.document, self.snapshot = document.clone(), snapshot
         self.initial = document.clone()
         self.undo_stack, self.redo_stack = [], []
+        self.active_body_id = 0
+        self.hidden_bodies = set()
         self.revision = 0
 
     @property
     def dirty(self):
         return self.document != self.initial
 
-    def commit(self, document, snapshot):
-        self.undo_stack.append((self.document, self.snapshot))
+    def _entry(self):
+        return self.document, self.snapshot, self.active_body_id, self.hidden_bodies.copy()
+
+    def commit(self, document, snapshot, *, activate=None):
+        bodies = {b["id"] for b in document.bodies}
+        if activate is not None and activate not in bodies:
+            raise ValueError("The requested work body does not exist.")
+        self.undo_stack.append(self._entry())
         self.document, self.snapshot = document.clone(), snapshot
+        if activate is not None:
+            self.active_body_id = activate
+        elif self.active_body_id not in bodies:
+            self.active_body_id = 0
+        self.hidden_bodies.intersection_update(bodies)
         self.redo_stack.clear()
         self.revision += 1
 
-    def undo(self):
-        if not self.undo_stack:
+    def _restore(self, source, destination):
+        if not source:
             return False
-        self.redo_stack.append((self.document, self.snapshot))
-        self.document, self.snapshot = self.undo_stack.pop()
+        destination.append(self._entry())
+        old_ids = {b["id"] for b in self.document.bodies}
+        self.document, self.snapshot, active, hidden = source.pop()
+        new_ids = {b["id"] for b in self.document.bodies}
+        # Restore the work object when crossing a body insertion/deletion.
+        # Ordinary feature edits leave the user's view choices alone.
+        if old_ids != new_ids:
+            self.active_body_id = active
+            self.hidden_bodies.intersection_update(new_ids)
+            self.hidden_bodies.update(hidden - old_ids)
         self.revision += 1
         return True
 
+    def undo(self):
+        return self._restore(self.undo_stack, self.redo_stack)
+
     def redo(self):
-        if not self.redo_stack:
-            return False
-        self.undo_stack.append((self.document, self.snapshot))
-        self.document, self.snapshot = self.redo_stack.pop()
-        self.revision += 1
-        return True
+        return self._restore(self.redo_stack, self.undo_stack)

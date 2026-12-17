@@ -9,18 +9,11 @@ constexpr double kDistanceTol = 1e-5;
 constexpr double kAngleTol = 1e-6;
 constexpr double kPi = 3.14159265358979323846;
 
-Frame read_frame(const py::dict& f)
+Frame sketch_frame(const py::dict& frames, py::handle id)
 {
-    return {f["o"].cast<Point>(), f["u"].cast<Point>(), f["v"].cast<Point>()};
-}
-
-Frame sketch_frame(const py::dict& frames, py::handle id, const py::dict& support, SmBrep* body)
-{
-    if (frames.contains(id))
-        return read_frame(frames[id].cast<py::dict>());
-    const auto f = resolve_frame(support, body);
-    frames[id] = frame_dict(f);
-    return f;
+    if (!frames.contains(id))
+        throw std::runtime_error("The referenced sketch is missing or later in history.");
+    return read_frame(frames[id].cast<py::dict>());
 }
 
 // The two uniquely tagged planar faces identify a straight BRep edge.
@@ -121,6 +114,12 @@ Axis resolve_axis(const py::dict& feature, bool linear, const Frame& f,
         return linear ? Axis{f.o, f.n()} : local_line(f, feature["axis"].cast<PlaneLine>());
     const auto ref = feature[field].cast<py::dict>();
     const auto kind = ref["kind"].cast<std::string>();
+    if (kind == "isolated")
+    {
+        const auto origin = ref["o"].cast<Point>();
+        if (!std::isfinite(dot(origin, origin))) throw std::runtime_error("Invalid isolated axis origin.");
+        return {origin, unit(ref["d"].cast<Point>())};
+    }
     if (linear && kind == "normal") return {f.o, f.n()};
     if (kind == "global")
     {
@@ -138,7 +137,7 @@ Axis resolve_axis(const py::dict& feature, bool linear, const Frame& f,
         return resolve_edge(body, ref["faces"].cast<EdgeKey>());
     if (kind == "line" || kind == "sketch_axis")
     {
-        const auto ref_frame = sketch_frame(frames, ref["sketch_id"], ref["support"].cast<py::dict>(), body);
+        const auto ref_frame = sketch_frame(frames, ref["sketch_id"]);
         return local_line(ref_frame, ref["points"].cast<PlaneLine>());
     }
     throw std::runtime_error("Select a valid direction or axis.");

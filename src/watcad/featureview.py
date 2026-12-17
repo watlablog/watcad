@@ -141,25 +141,29 @@ class FeatureView(QWidget):
 
         self.reference = panel.reference()
         sid = panel.sketch.currentData()
-        snapshot = win.reference_snapshot or win.visible_snapshot
+        # Pick indices refer to the filtered display mesh. Measurements and
+        # saved links still use the full part, including hidden references.
+        inputs = win.reference_snapshot or win.visible_snapshot
+        snapshot = win.visible_snapshot if self.selecting else inputs
         self.snapshot = snapshot
-        frames = snapshot["frames"]
+        frames = inputs["frames"]
         selected = self.reference or {}
         if selected.get("kind") == "edge":
             self.selected_path = next((np.asarray(edge["points"]) for edge in snapshot.get("edge_refs", ())
                                        if edge and selected["faces"] == edge["faces"]), None)
         elif selected.get("kind") == "plane":
             self.selected_path = _datum(selected["plane"])
-        elif selected.get("kind") == "face" and snapshot is win.visible_snapshot and self.view.data:
-            matches = [f["index"] for f in snapshot["faces"] if f["feature"] == selected["feature"]
+        elif selected.get("kind") == "face" and self.view.data:
+            matches = [f["index"] for f in win.visible_snapshot["faces"] if f["feature"] == selected["feature"]
                        and f["role"] == selected["role"] and f["planar"]]
             if len(matches) == 1:
                 self.selected_face = self._face_points(matches[0])
         for sketch in win.history.document.sketches:
             key = sketch["id"]
-            if key not in frames:
+            if key >= panel.feature["id"] or key not in frames:
                 continue
-            shown = key == sid or win.sketch_display.visible.get(key)
+            shown = key == sid or (win.sketch_display.visible.get(key)
+                                   and sketch.get("body_id", 0) not in win.hidden_bodies)
             if key != sid and not (self.selecting and shown) and key != selected.get("sketch_id"):
                 continue
             entities = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
@@ -186,8 +190,15 @@ class FeatureView(QWidget):
             extent = panel.length.value() if linear else panel.angle.value()
             if panel.feature["kind"] == "Pocket" and panel.through_all.isChecked():
                 self.dimension_text = "Through All"
-                if snapshot["metrics"]:
-                    extent = through_distance(snapshot["metrics"]["bounds"], frames[sid], geometry[1])
+                # Re-editing uses the pre-cut stock, even if later features
+                # have changed its bounds or enlarged another body.
+                bounds = win.history.snapshot.get("input_bounds", {}).get(panel.feature["id"])
+                if bounds is None:
+                    metrics = inputs["bodies"][panel.feature.get("body_id", 0)]["metrics"]
+                    if metrics:
+                        bounds = metrics["bounds"]
+                if bounds is not None:
+                    extent = through_distance(bounds, frames[sid], geometry[1])
             else:
                 value = f"{extent:.6f}".rstrip("0").rstrip(".")
                 self.dimension_text = value + (" mm" if linear else "°")

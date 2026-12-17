@@ -6,6 +6,34 @@ from typing import Literal
 import numpy as np
 
 
+def assemble_snapshot(snapshot, hidden=()):
+    """Flatten visible meshes for VTK only. Each body keeps its own BRep result.
+
+    Face and edge indices are local to this view generation. Reference lookup
+    always uses feature/role IDs or the original body data, even when hidden.
+    """
+    faces, edges, edge_owners = [], [], []
+    mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals", "edges")}
+    for body_id, result in snapshot["bodies"].items():
+        part = result["mesh"]
+        if body_id in hidden or not part:
+            continue
+        vertex_offset = len(mesh["points"])
+        face_offset = len(faces)
+        if len(part["edges"]) != len(result["edge_refs"]):
+            raise ValueError("Incomplete body edge metadata.")
+        faces.extend({**f, "body_id": body_id, "index": f["index"] + face_offset} for f in result["faces"])
+        edges.extend(result["edge_refs"])
+        edge_owners.extend([body_id] * len(part["edges"]))
+        for key in ("points", "face_normals", "edges"):
+            mesh[key].extend(part[key])
+        mesh["triangles"].extend((np.asarray(part["triangles"]) + vertex_offset).tolist()
+                                 if vertex_offset else part["triangles"])
+        mesh["triangle_face_ids"].extend(i + face_offset for i in part["triangle_face_ids"])
+    return {**snapshot, "mesh": mesh if faces else None, "faces": faces, "edge_refs": edges,
+            "edge_body_ids": edge_owners}
+
+
 @dataclass(frozen=True)
 class Selection:
     generation: int
