@@ -69,7 +69,7 @@ def curve(sketch, ref):
         return {"kind": "line", "points": [[0., 0.], [0., 1.]], "construction": True}
     e = deepcopy(entity(sketch, ref))
     if e["kind"] == "line":
-        e["points"] = [list(position(sketch, ("p", e[k]))) for k in ("p1", "p2")]
+        e["points"] = [position(sketch, ("p", e[k])).tolist() for k in ("p1", "p2")]
     elif e["kind"] in ("circle", "arc"):
         e["center"] = list(sketch["points"][e["center"]])
     elif e["kind"] == "point":
@@ -116,12 +116,22 @@ def add_line(sketch, a, b, construction=False, auto=True):
     return ("e", identifier)
 
 
-def add_rectangle(sketch, a, b, dimensions=False):
+def add_rectangle(sketch, a, b, dimensions=False, auto=True):
     x, y = a; xx, yy = b
     if min(abs(xx-x), abs(yy-y)) < EPS:
         raise SketchError("Width and height must be positive.")
     corners = [[x,y], [xx,y], [xx,yy], [x,yy]]
-    refs = [add_line(sketch, corners[i], corners[(i+1)%4], auto=True) for i in range(4)]
+    targets = connection_targets(sketch) if auto else ()
+    refs = [add_line(sketch, corners[i], corners[(i+1)%4], auto=False) for i in range(4)]
+    # The rectangle itself always stays closed and orthogonal. Attach each
+    # corner to an existing point at most once, independently of its two edges.
+    for i, ref in enumerate(refs):
+        corner = endpoints(sketch, ref)[0]
+        add_constraint(sketch, ("horizontal", "vertical")[i % 2], [ref])
+        add_constraint(sketch, "coincident", [endpoints(sketch, refs[i-1])[1], corner])
+        match = next((r for r in targets if math.dist(position(sketch, r), corners[i]) < DIST_TOL), None)
+        if match is not None:
+            add_constraint(sketch, "coincident", [corner, match])
     if dimensions:
         add_constraint(sketch, "length", [refs[0]], abs(xx-x))
         add_constraint(sketch, "length", [refs[1]], abs(yy-y))
@@ -209,6 +219,29 @@ def _signed_distance(p, line):
     return _cross(_unit(line), np.subtract(p, line["points"][0]))
 
 
+def midpoint(e):
+    if e["kind"] == "line":
+        return np.mean(e["points"], axis=0)
+    angle = (e["start"] + e["end"]) / 2
+    return np.array(e["center"]) + e["radius"] * np.array([math.cos(angle), math.sin(angle)])
+
+
+def _tangent_contacts(sketch, constraint):
+    a, b = (curve(sketch, r) for r in constraint["refs"])
+    if a["kind"] == "line" or b["kind"] == "line":
+        line, circ = (a, b) if a["kind"] == "line" else (b, a)
+        center, origin = np.array(circ["center"]), np.array(line["points"][0])
+        u = _unit(line)
+        return [(circ, origin + np.dot(center-origin, u)*u)]
+    delta = np.subtract(b["center"], a["center"])
+    distance = np.linalg.norm(delta)
+    if distance < DIST_TOL:
+        return []
+    u = delta/distance
+    sides = (1, -1) if constraint["branch"] == "external" else (constraint["side"],)*2
+    return [(e, np.array(e["center"])+side*e["radius"]*u) for e, side in zip((a, b), sides)]
+
+
 def _geometry_values(sketch, ref):
     if is_point(sketch, ref):
         return position(sketch, ref)
@@ -225,6 +258,8 @@ def constraint_residual(sketch, c):
     value = c.get("value", 0.)
     if kind == "fix":
         return np.subtract(_geometry_values(sketch, refs[0]), c["fixed"])
+    if kind == "midpoint":
+        return items[0] - midpoint(items[1])
     if kind in ("dx", "dy"):
         return [items[1][int(kind == "dy")] - items[0][int(kind == "dy")] - value]
     if kind in ("radius", "diameter"):
@@ -300,6 +335,8 @@ def add_constraint(sketch, kind, refs, value=None, label=None):
     valid = True
     if kind in ("horizontal", "vertical", "length"):
         valid = kinds == ["line"]
+    elif kind == "midpoint":
+        valid = pts[0] and kinds[1] in ("line", "arc")
     elif kind in ("radius", "diameter"):
         valid = kinds[0] in round_kinds
     elif kind in ("parallel", "perpendicular", "angle"):
@@ -442,19 +479,9 @@ def solve(sketch, drag=None, timeout=2.):
                     if e["kind"] == "arc" and not _on(e,p):
                         return SolveResult(deepcopy(sketch),False,problem=[c["id"]],message="The coincident point lies outside the arc. Adjust its sweep first.")
             if c["kind"] == "tangent":
-                a,b=[curve(result,r) for r in c["refs"]]
-                if a["kind"] == "line" or b["kind"] == "line":
-                    line,circ=(a,b) if a["kind"] == "line" else (b,a)
-                    center=np.array(circ["center"]); u=_unit(line)
-                    contact=np.array(line["points"][0])+np.dot(center-line["points"][0],u)*u
-                    contacts=[(circ,contact)]
-                else:
-                    delta=np.subtract(b["center"],a["center"]); d=np.linalg.norm(delta)
-                    if d<DIST_TOL:
-                        return SolveResult(deepcopy(sketch),False,problem=[c["id"]],message="Identical circles do not define a tangent contact.")
-                    u=delta/d
-                    side_a,side_b=(1,-1) if c["branch"] == "external" else (c["side"],c["side"])
-                    contacts=[(a,np.array(a["center"])+side_a*a["radius"]*u),(b,np.array(b["center"])+side_b*b["radius"]*u)]
+                contacts = _tangent_contacts(result, c)
+                if not contacts:
+                    return SolveResult(deepcopy(sketch),False,problem=[c["id"]],message="Identical circles do not define a tangent contact.")
                 if any(e["kind"] == "arc" and not _on(e,p) for e,p in contacts):
                     return SolveResult(deepcopy(sketch),False,problem=[c["id"]],message="The tangent contact lies outside the arc. Adjust its sweep first.")
         # Diagnose the persistent system, excluding the temporary mouse target.
@@ -534,16 +561,27 @@ def _on(e, p):
 def intersections(a,b):
     """Finite analytic intersections. Coincident supports have no trim cuts."""
     if a["kind"] == b["kind"] == "line":
-        p,q = np.array(a["points"]); r,s = np.array(b["points"])
-        den = _cross(q-p,s-r)
+        (x, y), (xx, yy) = a["points"]
+        (u, v), (uu, vv) = b["points"]
+        first, second, offset = (xx-x, yy-y), (uu-u, vv-v), (u-x, v-y)
+        den = _cross(first, second)
         if abs(den) < 1e-12:
             return []
-        candidates = [p + _cross(r-p,s-r)/den*(q-p)]
+        t, s = _cross(offset, second)/den, _cross(offset, first)/den
+        if -DIST_TOL <= t <= 1+DIST_TOL and -DIST_TOL <= s <= 1+DIST_TOL:
+            return [np.array([x+t*first[0], y+t*first[1]])]
+        return []
     elif a["kind"] == "line" or b["kind"] == "line":
         line,circ = (a,b) if a["kind"] == "line" else (b,a)
-        p,q = np.array(line["points"]); d = q-p; f = p-circ["center"]
-        roots = np.roots([np.dot(d,d),2*np.dot(f,d),np.dot(f,f)-circ["radius"]**2])
-        candidates = [p+float(t.real)*d for t in roots if abs(t.imag) < 1e-9]
+        p = np.array(line["points"][0])
+        u = _unit(line)
+        foot = p + np.dot(circ["center"]-p, u)*u
+        distance = math.dist(foot, circ["center"])
+        radius = circ["radius"]
+        if distance > radius + DIST_TOL:
+            return []
+        offset = math.sqrt(max(0., (radius-distance)*(radius+distance)))
+        candidates = [foot - offset*u, foot + offset*u]
     else:
         ca,cb = np.array(a["center"]),np.array(b["center"])
         d = np.linalg.norm(cb-ca); ra,rb = a["radius"],b["radius"]
@@ -559,6 +597,35 @@ def intersections(a,b):
     return unique
 
 
+def _trim_cuts(sketch, e):
+    """Unique interior cuts with the reference that should own each new endpoint."""
+    cuts = []
+    for other in materialize(sketch):
+        if other["id"] == e["id"] or other["kind"] == "point":
+            continue
+        ref = ("e", other["id"])
+        for p in intersections(e, other):
+            t = _parameter(e, p)
+            if e["kind"] != "circle" and not e.get("start", 0.)+DIST_TOL < t < e.get("end", 1.)-DIST_TOL:
+                continue
+            target = next((r for r in endpoints(sketch, ref)
+                           if math.dist(position(sketch, r), p) < DIST_TOL), ref)
+            cuts.append((t, p, target))
+    unique = []
+    for cut in sorted(cuts, key=lambda c: c[0]):
+        if unique and math.dist(cut[1], unique[-1][1]) < DIST_TOL:
+            # An existing shared endpoint is more specific than its support.
+            if unique[-1][2][0] == "e":
+                unique[-1] = cut
+        else:
+            unique.append(cut)
+    return unique
+
+
+def trim_intersections(sketch, ref):
+    return [p.tolist() for _, p, _ in _trim_cuts(sketch, curve(sketch, ref))]
+
+
 def trim(sketch, ref, xy):
     """Return a candidate, removed preview curve and removed constraint IDs."""
     candidate = deepcopy(sketch)
@@ -566,19 +633,11 @@ def trim(sketch, ref, xy):
     e = curve(candidate,ref)
     if e["kind"] not in ("line","circle","arc"):
         raise SketchError("Select a line, circle or arc to trim.")
-    cuts = []
-    for other in materialize(candidate):
-        if other["id"] != e["id"] and other["kind"] != "point":
-            cuts += [_parameter(e,p) for p in intersections(e,other)]
+    contacts = _trim_cuts(candidate, e)
+    cuts = [t for t, _, _ in contacts]
     lo,hi = (0.,1.) if e["kind"] == "line" else (e.get("start",0.),e.get("end",TAU))
-    cuts = sorted({round(t,10) for t in cuts if lo+DIST_TOL < t < hi-DIST_TOL})
     clicked = _parameter(e,xy)
     if e["kind"] == "circle":
-        # Include the angle-zero intersection; it is not a circle endpoint.
-        for other in materialize(candidate):
-            if other["id"] != e["id"] and other["kind"] != "point":
-                cuts += [_parameter(e,p) for p in intersections(e,other)]
-        cuts = sorted({round(t%TAU,10) for t in cuts})
         if len(cuts) < 2:
             left,right = 0.,TAU; intervals=[]
         else:
@@ -586,6 +645,7 @@ def trim(sketch, ref, xy):
             right = min((t for t in cuts if t > clicked),default=cuts[0]+TAU)
             intervals = [(right,left+TAU)]
     else:
+        clicked = min(hi-2e-9, max(lo, clicked))
         bounds = [lo]+cuts+[hi]
         left = max(t for t in bounds if t <= clicked+1e-9)
         right = min((t for t in bounds if t > clicked+1e-9),default=hi)
@@ -622,6 +682,14 @@ def trim(sketch, ref, xy):
             match=next((new_ref for new in replacements for new_ref in endpoints(candidate,("e",new["id"]))
                         if np.linalg.norm(position(candidate,new_ref)-p)<DIST_TOL),None)
             endpoint_map[old_ref]=match
+    pieces = [("e", replacement["id"]) for replacement in replacements]
+    links = []
+    for piece in pieces:
+        for endpoint in endpoints(candidate, piece):
+            p = position(candidate, endpoint)
+            target = next((r for _, cut, r in contacts if math.dist(p, cut) < DIST_TOL), None)
+            if target is not None:
+                links.append([endpoint, target])
     removed_ids=[]; kept=[]
     for c in candidate["constraints"]:
         endpoint_refs=[tuple(r) for r in c["refs"] if tuple(r) in endpoint_map]
@@ -635,7 +703,29 @@ def trim(sketch, ref, xy):
         references_original = any(r[1] == ref[1] and r[0] in ("e","start","end") or r[0] == "p" and r[1] in old_points-retained_points for r in c["refs"])
         if not references_original:
             kept.append(c); continue
-        safe = replacements and c["kind"] in {"horizontal","vertical","parallel","perpendicular","angle","radius","diameter","concentric","equal","tangent"}
+        # Contacts belong to the particular surviving piece containing them.
+        # Trimming both sides of a crossing upgrades a point-on-curve link to
+        # one shared pair of endpoints while preserving its constraint ID.
+        if pieces and ref in c["refs"] and c["kind"] in ("coincident", "tangent"):
+            other = next(r for r in c["refs"] if r != ref)
+            contact = None
+            if c["kind"] == "tangent":
+                tangent = _tangent_contacts(sketch, c)
+                if tangent:
+                    contact = tangent[0][1]
+            elif is_point(candidate, other):
+                link = next((pair for pair in links if pair[1] == other), None)
+                if link:
+                    links.remove(link)
+                    kept.append({**c, "refs": link})
+                    continue
+                contact = position(candidate, other)
+            if contact is not None:
+                owner = next((r for r in pieces if _on(curve(candidate, r), contact)), None)
+                if owner is not None:
+                    kept.append({**c, "refs": [owner if r == ref else r for r in c["refs"]]})
+                    continue
+        safe = replacements and c["kind"] in {"horizontal","vertical","parallel","perpendicular","angle","radius","diameter","concentric","equal"}
         if safe and not (c["kind"] == "equal" and e["kind"] == "line"):
             for replacement in replacements:
                 copied=deepcopy(c)
@@ -646,6 +736,8 @@ def trim(sketch, ref, xy):
         else:
             removed_ids.append(c["id"])
     candidate["constraints"] = kept
+    for link in links:
+        add_constraint(candidate, "coincident", link)
     prune_points(candidate)
     return candidate,removed,removed_ids
 

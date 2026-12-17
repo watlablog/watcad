@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (
 
 from .cadview import CADViewport, PLANES, to_world
 from .chrome import SpecificationTree, tool_icon
-from .document import History, KINDS, PartDocument, circle, outline, profile, rectangle, sample_document, validate_entities
+from .document import History, KINDS, PartDocument, sample_document
 from .panels import FeaturePanel
-from .sketchui import SketchEditor, CONSTRAINTS, DIMENSIONS
-from . import sketch as sk
+from .sketchui import SketchEditor, CONSTRAINTS
+from .sketchtools import SketchTools
+from .sketchdisplay import SketchDisplay
 from .viewport import BODY_COLOR, SELECTED_COLOR
 from .worker import ModelingProcess
 
@@ -36,9 +37,6 @@ class ViewerWindow(QMainWindow):
         self.preview_active = False
         self.selected_support = None
         self.selected_key = None
-        self.pending = []
-        self.hover = None
-        self.drag_target = None
         self._syncing = False
         self.viewport = CADViewport(self)
         self.setCentralWidget(self.viewport)
@@ -55,6 +53,7 @@ class ViewerWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.selection_label)
         self.statusBar().addPermanentWidget(QLabel("  mm | Parallel  "))
         self._make_chrome()
+        self.sketch_display = SketchDisplay(self)
         self.kernel = ModelingProcess()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.kernel.poll)
@@ -116,41 +115,8 @@ class ViewerWindow(QMainWindow):
         self.sketch_toolbar.setMovable(False)
         self.sketch_toolbar.setIconSize(QSize(26, 26))
         self.addToolBar(Qt.ToolBarArea.RightToolBarArea, self.sketch_toolbar)
-        self.sketch_toolbar.addAction(self._action("Select / Edit", lambda: self.set_sketch_tool("Select"), icon="Select"))
-        def sketch_palette(title, entries):
-            button = QToolButton(self)
-            button.setObjectName(title.replace(" ", "") + "Palette")
-            button.setText(title)
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-            button.setIcon(tool_icon(title))
-            button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            menu = QMenu(button)
-            for key, label in entries:
-                menu.addAction(self._action(label, lambda k=key: self.set_sketch_tool(k), icon=key.title()))
-            button.setMenu(menu)
-            menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: menu.move(
-                button.mapToGlobal(QPoint(-menu.sizeHint().width(), 0)))))
-            self.sketch_toolbar.addWidget(button)
-        sketch_palette("Geometry", [("point", "Point"), ("line", "Line"), ("profile", "Profile"),
-                             ("rectangle", "Rectangle"), ("circle", "Circle"), ("arc", "Arc"), ("axis", "Construction Axis")])
-        sketch_palette("Constraints", list(CONSTRAINTS.items()))
-        sketch_palette("Dimension", list(DIMENSIONS.items()))
-        sketch_palette("Operations", [("trim", "Quick Trim")])
-        self.sketch_toolbar.addAction(self._action("Numeric Input (N)", lambda: self.panel.numeric() if isinstance(self.panel, SketchEditor) else None))
-        self.sketch_toolbar.addAction(self._action("Standard / Construction", lambda: self.panel.toggle_construction() if isinstance(self.panel, SketchEditor) else None, icon="Axis"))
-        settings = QToolButton(self); settings.setText("Settings"); settings.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        settings_menu = QMenu(settings)
-        for title, attribute in (("Grid", "grid"), ("Auto Constraints", "auto"), ("Show Constraints", "show_constraints")):
-            action = settings_menu.addAction(title); action.setCheckable(True); action.setChecked(True)
-            def toggle(checked, attribute=attribute):
-                if isinstance(self.panel, SketchEditor):
-                    setattr(self.panel, attribute, checked); self.panel.draw()
-            action.toggled.connect(toggle)
-        self.sketch_settings_menu = settings_menu
-        settings.setMenu(settings_menu); self.sketch_toolbar.addWidget(settings)
-        self.sketch_toolbar.addSeparator()
-        self.sketch_toolbar.addAction(self._action("Exit Sketcher", self.finish_sketch, icon="Exit"))
-        self.sketch_toolbar.addAction(self._action("Cancel Sketch", self.cancel_command, icon="Cancel"))
+        self.sketch_tools = SketchTools(self)
+        self.sketch_settings_menu = self.sketch_tools.settings
         self.sketch_toolbar.hide()
         view = QToolBar("View", self)
         view.setMovable(False)
@@ -187,9 +153,13 @@ class ViewerWindow(QMainWindow):
         if obj is self.viewport and event.type() == QEvent.Type.Resize:
             QTimer.singleShot(0, self._layout_tree)
         if obj is self.viewport and isinstance(self.panel, SketchEditor):
+            if self.busy and event.type() == QEvent.Type.MouseButtonDblClick:
+                return True
             if event.type() == QEvent.Type.Resize:
                 self.panel.annotations.setGeometry(self.viewport.rect())
-            if event.type() == QEvent.Type.MouseButtonDblClick:
+            if event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and event.key() == Qt.Key.Key_Shift:
+                self.panel.shift_changed(event.type() == QEvent.Type.KeyPress)
+            if event.type() == QEvent.Type.MouseButtonDblClick and self.panel.tool == "Select" and not self.panel.solving:
                 xy = self.viewport.plane_coordinates(event.position().x(), event.position().y())
                 ref = self.panel.hit(xy)
                 if ref and ref[0] == "c":
@@ -198,14 +168,11 @@ class ViewerWindow(QMainWindow):
                 if event.key() == Qt.Key.Key_Escape:
                     self.panel.escape(); return True
                 if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                    self.panel.pending = []; self.panel.draw(); return True
+                    self.panel.end_profile(); return True
                 if event.key() == Qt.Key.Key_N:
                     self.panel.numeric(); return True
                 if event.text() and event.text() in "0123456789.-" and self.panel.tool not in CONSTRAINTS:
-                    self.panel.numeric()
-                    if self.panel.input:
-                        first = next(iter(self.panel.input.fields.values()))
-                        first.lineEdit().setText(event.text())
+                    self.panel.type_number(event.text())
                     return True
                 if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
                     self.panel.delete(); return True
@@ -221,6 +188,7 @@ class ViewerWindow(QMainWindow):
         for action in self.feature_actions:
             action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and idle)
+        self.sketch_toolbar.setEnabled(not busy)
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or bool(self.history.redo_stack)))
         if isinstance(self.panel, FeaturePanel):
@@ -261,6 +229,7 @@ class ViewerWindow(QMainWindow):
             self.visible_snapshot = self.history.snapshot
             self.preview_active = False
             self.viewport.show_snapshot(self.history.snapshot)
+            self.sketch_display.refresh()
         self.statusBar().showMessage(message)
 
     def _reset(self, document):
@@ -312,6 +281,7 @@ class ViewerWindow(QMainWindow):
         root.setExpanded(True); body.setExpanded(True)
         self._syncing = False
         self._layout_tree()
+        self.sketch_display.refresh()
         self.setWindowTitle(f"WATCAD — {document.name}{' *' if self.history.dirty else ''}")
         self._set_busy(False)
         self._prompt()
@@ -328,6 +298,8 @@ class ViewerWindow(QMainWindow):
             text = f"Select a sketch for {kind}." if self.panel.sketch.currentData() is None else (
                 "Set the angle and axis, then choose Preview or OK." if kind in ("Shaft", "Groove") else
                 "Set the length and direction, then choose Preview or OK.")
+        elif self.selected_key and self.selected_key[0] == "sketch":
+            text = "Choose a feature, double-click to edit, or press Space to hide or show the sketch."
         else:
             text = "Select an object or choose a tool."
         self.statusBar().showMessage(text)
@@ -346,16 +318,12 @@ class ViewerWindow(QMainWindow):
         if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
+        if self.sketch_display.tree_selected(key):
+            return
         self.selected_key = key
         self.selected_support = None
         if key[0] == "plane":
             self._plane_selected(key[1])
-        elif key[0] == "sketch":
-            if isinstance(self.panel, FeaturePanel):
-                self.panel.sketch.setCurrentIndex(self.panel.sketch.findData(key[1]))
-            else:
-                sketch = self.history.document.sketch(key[1])
-                self.viewport.draw_sketch(self.history.snapshot["frames"][key[1]], sk.materialize(sketch) if sketch.get("version") == 2 else sketch["entities"], sketch["axis"])
         elif key[0] == "feature" and self.viewport.data is not None:
             self.viewport.clear_overlays()
             ids = [face["index"] for face in self.visible_snapshot["faces"] if face["feature"] == key[1]]
@@ -382,6 +350,7 @@ class ViewerWindow(QMainWindow):
     def _selection_changed(self, selection):
         if self._syncing or not self.history:
             return
+        self.sketch_display.clear_selection()
         self.selected_support = self.selected_key = None
         if selection is not None:
             self.selection_label.setText(f"{selection.kind.title()} {selection.index + 1}")
@@ -452,36 +421,39 @@ class ViewerWindow(QMainWindow):
             sketch = self.draft_document.add_sketch(support, [])
         self._before_sketch_camera = (deepcopy(tuple(self.viewport.camera_position)), self.viewport.camera.parallel_scale)
         self.state = "Sketcher"
-        self.pending, self.hover, self.drag_target = [], None, None
-        display = sk.materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
-        self.viewport.enter_sketch(frame, display, sketch["axis"])
+        self.sketch_display.suspend()
+        self.viewport.enter_sketch(frame)
         self.panel = SketchEditor(sketch, self)
-        for action, attribute in zip(self.sketch_settings_menu.actions(), ("grid", "auto", "show_constraints")):
-            setattr(self.panel, attribute, action.isChecked())
+        self.sketch_tools.restore_settings(self.panel)
         self.part_toolbar.hide(); self.sketch_toolbar.show()
         self.workbench.setText("  Sketcher  ")
         self._set_busy(False)
         self.panel.draw()
+        if identifier is not None:
+            self.panel.ensure_visible()
+        self.viewport.setFocus()
 
-    def set_sketch_tool(self, tool):
+    def set_sketch_tool(self, tool, repeat=False):
         if isinstance(self.panel, SketchEditor):
-            self.panel.set_tool(tool)
+            self.panel.set_tool(tool, repeat)
             if self.panel.input is None:
                 self.viewport.setFocus()
-
-    def _draw_draft(self):
-        if isinstance(self.panel, SketchEditor):
-            self.panel.draw()
 
     def _sketch_pointer(self, stage, h, v, dragged):
         if isinstance(self.panel, SketchEditor) and not self.busy:
             self.panel.pointer(stage, h, v, dragged)
 
     def finish_sketch(self):
-        if not isinstance(self.panel, SketchEditor) or self.busy or self.panel.solving:
+        if not isinstance(self.panel, SketchEditor) or self.busy:
+            return
+        if self.panel.solving:
+            self.panel.defer(self.finish_sketch)
+            return
+        if self.panel.input or self.panel.dimensions.active:
+            self._error("Finish the current input or press Esc to cancel it.")
             return
         if self.panel.pending:
-            self._error("Finish or cancel the current profile before exiting Sketcher.")
+            self._error("Finish the current geometry or press Esc before exiting Sketcher.")
             return
         panel = self.panel
         document = self.draft_document.clone()
@@ -494,6 +466,7 @@ class ViewerWindow(QMainWindow):
             self._end_panel()
             self.history.commit(document, snapshot)
             self._show_document()
+            self.sketch_display.after_exit(sketch["id"])
         self._evaluate(document, committed, "Updating sketch and dependent features…")
 
     def start_feature(self, kind, identifier=None):
@@ -511,6 +484,8 @@ class ViewerWindow(QMainWindow):
         self.panel.sketch.currentIndexChanged.connect(self._prompt)
         self.panel.parameters_changed.connect(self._feature_parameters_changed)
         self.state = "FeatureDefinition"
+        self.panel.sketch.currentIndexChanged.connect(self.sketch_display.feature_selection_changed)
+        self.sketch_display.feature_selection_changed()
         self._place_panel(self.panel)
         self._set_busy(False)
         self._prompt()
@@ -532,6 +507,7 @@ class ViewerWindow(QMainWindow):
                     self.visible_snapshot = snapshot
                     self.preview_active = True
                     self.viewport.show_snapshot(snapshot)
+                    self.sketch_display.refresh()
                     if self.viewport.data is not None:
                         self.viewport.surface.cell_data["colors"] = np.tile(SELECTED_COLOR, (len(self.viewport.data.triangles),1))
                         self.viewport.redraw()
@@ -546,6 +522,7 @@ class ViewerWindow(QMainWindow):
             self.preview_active = False
             self.visible_snapshot = self.history.snapshot
             self.viewport.show_snapshot(self.visible_snapshot)
+            self.sketch_display.refresh()
         if self.panel:
             self.panel.error.clear()
         self._prompt()
@@ -563,7 +540,6 @@ class ViewerWindow(QMainWindow):
             panel.hide()
         if panel:
             panel.deleteLater()
-        self.pending, self.hover = [], None
         self.state = "Idle"
         self.sketch_toolbar.hide(); self.part_toolbar.show()
         self.workbench.setText("  Part Design  ")

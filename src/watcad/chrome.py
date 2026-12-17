@@ -53,8 +53,9 @@ class TreeTextDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.strokePath(path, QPen(QColor("#24374a"), 2))
+        brush = index.data(Qt.ItemDataRole.ForegroundRole)
         color = "#fff2b6" if option.state & QStyle.StateFlag.State_Selected else "#edf3fa"
-        painter.fillPath(path, QColor(color))
+        painter.fillPath(path, brush or QColor(color))
         painter.restore()
 
 

@@ -178,7 +178,7 @@ def wait_sketch(window):
 
 
 def numeric_rectangle(window,origin,width,height):
-    window.panel.pending=[origin]
+    click_sketch(window,origin)
     window.panel.numeric()
     overlay=window.panel.input
     overlay.fields["Width (mm)"].setValue(width)
@@ -298,6 +298,8 @@ def test_canvas_dimensions_no_definition_window_and_atomic_failure(window):
     line=editor.sketch["entities"][0]
     editor.selection[:]=[("p",line["p1"]),("p",line["p2"])]
     window.set_sketch_tool("dx")
+    assert editor.dimensions.active and editor.input is None
+    editor.numeric()
     assert editor.input is not None
     next(iter(editor.input.fields.values())).setValue(50)
     editor.input.accept(); wait_sketch(window)
@@ -314,7 +316,7 @@ def test_canvas_dimensions_no_definition_window_and_atomic_failure(window):
 
 def test_mouse_multiselection_parallel_and_tool_first_symmetry(window):
     editor=empty_sketch(window); editor.auto=False
-    window.set_sketch_tool("line")
+    window.set_sketch_tool("line", repeat=True)
     for a,b in (([-20,10],[-5,10]),([5,20],[20,23])):
         click_sketch(window,a); click_sketch(window,b)
     window.set_sketch_tool("Select")
@@ -328,7 +330,7 @@ def test_mouse_multiselection_parallel_and_tool_first_symmetry(window):
     a,b=sk.materialize(editor.sketch)
     assert abs(sk._cross(sk._unit(a),sk._unit(b)))<1e-6
     editor.escape()
-    window.set_sketch_tool("point")
+    window.set_sketch_tool("point", repeat=True)
     click_sketch(window,[-10,-10]); click_sketch(window,[12,-12])
     window.set_sketch_tool("symmetry")
     click_sketch(window,[-10,-10]); click_sketch(window,[12,-12])
@@ -382,6 +384,7 @@ def test_numeric_coordinates_fix_unfix_and_reenter(window):
     geometry=sk.materialize(editor.sketch)[0]
     assert np.allclose(geometry["center"],[10,15]) and geometry["radius"]==4
     snapshot=deepcopy(editor.sketch)
+    window.set_sketch_tool("circle")
     QTest.keyClick(window.viewport,Qt.Key.Key_N)
     assert editor.input is not None
     QTest.keyClick(next(iter(editor.input.fields.values())),Qt.Key.Key_Escape)
@@ -427,3 +430,201 @@ def test_arc_mouse_connection_and_keyboard_numeric_validation(window):
     editor.input.fields["Width (mm)"].setValue(-5)
     before=deepcopy(editor.sketch); editor.input.accept()
     assert editor.sketch==before and "positive" in window.statusBar().currentMessage()
+
+
+def cursor(editor, xy):
+    return QPoint(*map(round, editor.screen(xy)))
+
+
+def move_sketch(editor, xy, pressed=False):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    p = QPointF(*editor.screen(xy))
+    buttons = Qt.MouseButton.LeftButton if pressed else Qt.MouseButton.NoButton
+    QApplication.sendEvent(editor.view, QMouseEvent(QEvent.Type.MouseMove, p, p,
+                           Qt.MouseButton.NoButton, buttons, Qt.KeyboardModifier.NoModifier))
+    QApplication.processEvents()
+
+
+def test_live_rectangle_press_drag_click_and_cache(window):
+    editor = empty_sketch(window)
+    button = window.findChild(QToolButton, "RectanglePalette")
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert button.isChecked() and editor.tool == "rectangle"
+    view = window.viewport
+    start, end = [-30, -20], [15, 10]
+    before = editor.annotations.grab().toImage()
+    cache = editor.annotations.background.cacheKey()
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=cursor(editor, start))
+    assert editor.pending == [start] and not editor.sketch["entities"]
+    anchored = editor.annotations.grab().toImage()
+    assert anchored != before
+    move_sketch(editor, end, pressed=True)
+    assert editor.hover == end and editor.annotations.grab().toImage() != anchored
+    assert editor.annotations.background.cacheKey() == cache
+    if os.environ.get("WATCAD_GUI_ARTIFACTS"):
+        window.grab().save(str(Path(os.environ["WATCAD_GUI_ARTIFACTS"])/"live-rectangle.png"))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=cursor(editor, end))
+    assert editor.provisional or len(editor.sketch["entities"]) == 4
+    wait_sketch(window)
+    assert editor.tool == "Select" and len(editor.selection) == 4
+    assert sk.materialize(editor.sketch)[1]["points"][1] == end
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    click_sketch(window, [30, 10])
+    move_sketch(editor, [50, 30])
+    assert editor.hover == [50, 30] and editor.pending == [[30, 10]]
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert not editor.pending and editor.tool == "Select" and len(editor.sketch["entities"]) == 4
+
+
+def test_live_repeat_flyout_and_shift_bypass(window):
+    editor = empty_sketch(window)
+    button = window.findChild(QToolButton, "LinePalette")
+    action = next(a for a in button.menu().actions() if a.text() == "Point")
+    action.trigger()
+    assert button.key == "point" and editor.tool == "point"
+    editor.escape()
+    QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
+    assert editor.tool == "point" and editor.repeat and button.property("repeat")
+    move_sketch(editor, [.4, .3])
+    assert editor.pick.kind == "origin" and editor.hover == [0, 0]
+    QTest.keyPress(editor.view, Qt.Key.Key_Shift)
+    assert not editor.pick.kind and editor.hover == pytest.approx([.4, .3])
+    QTest.keyRelease(editor.view, Qt.Key.Key_Shift)
+    assert editor.pick.kind == "origin"
+    for pos in ([5, 5], [10, 10]):
+        click_sketch(window, pos)
+        assert editor.repeat and editor.tool == "point"
+    QTest.keyClick(editor.view, Qt.Key.Key_Escape)
+    assert editor.tool == "Select" and not button.isChecked()
+    assert len(editor.sketch["entities"]) == 2
+
+
+def test_live_fast_profile_clicks_and_exit_during_solve(window):
+    editor = empty_sketch(window)
+    editor.set_tool("profile")
+    for xy in ([-30,-20], [30,-20], [30,20], [-30,20], [-30,-20]):
+        for stage in ("press", "release"):
+            editor.pointer(stage, *xy, False)
+    assert editor.solving and editor.queue
+    window.finish_sketch()
+    deadline = time.monotonic() + 15
+    while window.panel and time.monotonic() < deadline:
+        QTest.qWait(20)
+    assert window.panel is None, window.statusBar().currentMessage()
+    sketch = window.history.document.sketches[0]
+    assert len(sketch["entities"]) == 4 and len(sk.closed_profiles(sketch)) == 4
+    assert window.selected_key == ("sketch", sketch["id"])
+    window.start_feature("Pad")
+    window.evaluate_feature(True)
+    wait_ready(window)
+    assert window.history.snapshot["metrics"]["volume"] == pytest.approx(24000)
+
+
+def test_live_dimension_placement_selection_and_settings(window):
+    editor = empty_sketch(window)
+    editor.set_tool("line")
+    click_sketch(window, [-20, -5])
+    click_sketch(window, [20, 15])
+    editor.set_tool("dimension")
+    assert editor.dimensions.active and editor.input is None
+    # Centering the label on the V axis must not start an angle dimension.
+    move_sketch(editor, [0, -23])
+    assert editor.dimensions.preview["kind"] == "length"
+    assert not editor.sketch["constraints"]
+    click_sketch(window, [0, -23])
+    c = editor.sketch["constraints"][-1]
+    assert c["kind"] == "length" and c["label"] == pytest.approx([0, -23], abs=.2)
+    assert editor.tool == "Select" and not editor.dimensions.active
+    actions = {a.data(): a for a in window.sketch_settings_menu.actions()}
+    actions["show_constraints"].setChecked(False)
+    editor.annotations.grab()
+    assert editor.label_hits
+    actions["show_dimensions"].setChecked(False)
+    editor.annotations.grab()
+    assert editor.label_hits == []
+    actions["show_dimensions"].setChecked(True)
+    window.set_sketch_tool("dimension")
+    click_sketch(window, [-20, -5])
+    click_sketch(window, [20, 15])
+    move_sketch(editor, [0, 28])
+    assert editor.dimensions.preview["kind"] == "dx"
+    move_sketch(editor, [-28, 5])
+    assert editor.dimensions.preview["kind"] == "dy"
+    move_sketch(editor, [-1, 2])
+    assert editor.dimensions.preview["kind"] == "distance"
+    QTest.keyClick(editor.view, Qt.Key.Key_Escape)
+    assert not editor.dimensions.active and len(editor.sketch["constraints"]) == 1
+
+
+def test_live_trim_and_camera_alignment(window):
+    editor = empty_sketch(window)
+    editor.set_tool("circle")
+    click_sketch(window, [0, 0])
+    click_sketch(window, [25, 0])
+    editor.set_tool("axis")
+    click_sketch(window, [-40, 0])
+    click_sketch(window, [40, 0])
+    editor.set_tool("trim")
+    view = window.viewport
+    view.fit()
+    view.zoom(.2)
+    view.pan(45, -18)
+    QApplication.processEvents()
+    editor.update_transform()
+    assert view.plane_coordinates(*editor.screen([0,25])) == pytest.approx((0,25))
+    move_sketch(editor, [0,25])
+    assert editor.preview["kind"] == "arc" and len(editor.cuts) == 2
+    if os.environ.get("WATCAD_GUI_ARTIFACTS"):
+        window.grab().save(str(Path(os.environ["WATCAD_GUI_ARTIFACTS"])/"live-trim.png"))
+    click_sketch(window, [0,25])
+    assert editor.tool == "Select" and editor.sketch["entities"][0]["kind"] == "arc"
+    assert not editor.cuts and editor.preview is None
+    editor.undo()
+    assert editor.sketch["entities"][0]["kind"] == "circle"
+
+
+def test_live_typed_width_respects_preview_quadrant_and_dimension_drag(window):
+    editor = empty_sketch(window)
+    editor.set_tool("rectangle")
+    click_sketch(window, [10, 10])
+    move_sketch(editor, [-25, -10])
+    QTest.keyClick(editor.view, Qt.Key.Key_4)
+    fields = editor.input.fields
+    width = fields["Width (mm)"]
+    QTest.keyClicks(width, "0")
+    QTest.keyClick(width, Qt.Key.Key_Tab)
+    height = fields["Height (mm)"]
+    assert height.value() == 20
+    QTest.keyClick(height, Qt.Key.Key_Return)
+    wait_sketch(window)
+    assert sk.materialize(editor.sketch)[1]["points"][1] == pytest.approx([-30, -10])
+    editor.annotations.grab()
+    length = next(c for c in editor.sketch["constraints"] if c.get("value") == 40)
+    rect = next(rect for rect, cid in editor.label_hits if cid == length["id"])
+    dest = [-30, 36]
+    QTest.mousePress(editor.view, Qt.MouseButton.LeftButton, pos=rect.center().toPoint())
+    move_sketch(editor, dest, pressed=True)
+    QTest.mouseRelease(editor.view, Qt.MouseButton.LeftButton, pos=cursor(editor, dest))
+    changed = next(c for c in editor.sketch["constraints"] if c["id"] == length["id"])
+    assert changed["label"] == pytest.approx(dest, abs=.2)
+    editor.undo()
+    assert all("label" not in c for c in editor.sketch["constraints"])
+    editor.redo()
+    assert changed in editor.sketch["constraints"]
+
+
+def test_live_profile_escape_keeps_submitted_segments(window):
+    editor = empty_sketch(window)
+    editor.set_tool("profile")
+    for xy in ([0,0], [40,0], [40,20]):
+        for stage in ("press", "release"):
+            editor.pointer(stage, *xy, False)
+    editor.pointer("hover", 0, 20, False)
+    editor.escape()
+    wait_sketch(window)
+    assert editor.tool == "Select" and not editor.pending
+    assert len(editor.sketch["entities"]) == 2
+    assert len(editor.session.undo_stack) == 2
+    editor.undo()
+    assert len(editor.sketch["entities"]) == 1
