@@ -323,42 +323,57 @@ def constraint_residual(sketch, c):
     raise SketchError(f"Unknown constraint: {kind}.")
 
 
-def add_constraint(sketch, kind, refs, value=None, label=None):
-    refs = [tuple(r) for r in refs]
-    one = {"horizontal", "vertical", "fix", "length", "radius", "diameter"}
-    expected = 1 if kind in one else 3 if kind == "symmetry" else 2
-    if len(refs) != expected:
-        raise SketchError(f"Select {expected} element(s) for {kind}.")
-    pts = [is_point(sketch,r) for r in refs]
-    kinds = ["point" if p else curve(sketch,r)["kind"] for r,p in zip(refs,pts)]
-    round_kinds = {"circle", "arc"}
-    valid = True
-    if kind in ("horizontal", "vertical", "length"):
-        valid = kinds == ["line"]
-    elif kind == "midpoint":
-        valid = pts[0] and kinds[1] in ("line", "arc")
-    elif kind in ("radius", "diameter"):
-        valid = kinds[0] in round_kinds
-    elif kind in ("parallel", "perpendicular", "angle"):
-        valid = kinds == ["line", "line"]
-    elif kind in ("dx", "dy"):
-        valid = all(pts)
-    elif kind == "concentric":
-        valid = all(k in round_kinds for k in kinds)
-    elif kind == "equal":
-        valid = kinds == ["line", "line"] or all(k in round_kinds for k in kinds)
-    elif kind == "coincident":
-        valid = all(pts) or any(pts) or kinds == ["line","line"] or kinds == ["circle","circle"]
-    elif kind == "distance":
-        valid = all(pts) or (any(pts) and "line" in kinds) or kinds == ["line","line"]
-    elif kind == "tangent":
-        valid = not any(pts) and any(k in round_kinds for k in kinds) and all(k in round_kinds | {"line"} for k in kinds)
-    elif kind == "symmetry":
-        valid = kinds[2] == "line" and (all(pts[:2]) or kinds[0] == kinds[1] and kinds[0] in round_kinds | {"line"})
-    if not valid:
-        raise SketchError(f"Unsupported selection for {kind}. Select compatible points or curves.")
+# Each row describes one possible order of selections. Match a prefix while
+# hovering, and the entire row when actually adding the constraint.
+_POINT = ("point",)
+_LINE = ("line",)
+_ROUND = ("circle", "arc")
+_CURVE = _LINE + _ROUND
+_ALL = _POINT + _CURVE
+_SELECTIONS = {
+    "fix": [(_ALL,)],
+    "horizontal": [(_LINE,)], "vertical": [(_LINE,)], "length": [(_LINE,)],
+    "midpoint": [(_POINT, ("line", "arc"))],
+    "radius": [(_ROUND,)], "diameter": [(_ROUND,)],
+    "parallel": [(_LINE, _LINE)], "perpendicular": [(_LINE, _LINE)], "angle": [(_LINE, _LINE)],
+    "dx": [(_POINT, _POINT)], "dy": [(_POINT, _POINT)],
+    "concentric": [(_ROUND, _ROUND)],
+    "equal": [(_LINE, _LINE), (_ROUND, _ROUND)],
+    "coincident": [(_POINT, _ALL), (_CURVE, _POINT), (_LINE, _LINE), (("circle",), ("circle",))],
+    "distance": [(_POINT + _LINE, _POINT + _LINE)],
+    "tangent": [(_LINE, _ROUND), (_ROUND, _CURVE)],
+    "symmetry": [((k,), (k,), _LINE) for k in _ALL],
+}
+
+
+def constraint_count(kind):
+    return len(_SELECTIONS[kind][0])
+
+
+def check_selection(sketch, kind, refs, *, partial=False):
+    """Check reference types without creating a constraint, allocating an ID or solving."""
+    required = constraint_count(kind)
+    if len(refs) > required or (not partial and len(refs) != required):
+        raise SketchError(f"Select {required} element(s) for {kind}.")
     if len(set(refs)) != len(refs):
         raise SketchError("Select different elements.")
+    kinds = ["point" if is_point(sketch, r) else curve(sketch, r)["kind"] for r in refs]
+    rows = _SELECTIONS[kind]
+    for index, item in enumerate(kinds):
+        matches = [row for row in rows if item in row[index]]
+        if not matches:
+            if kind == "symmetry" and index == 2:
+                raise SketchError("Select a straight line as the symmetry axis.")
+            options = [k for k in _ALL if any(k in row[index] for row in rows)]
+            names = ["an arc" if name == "arc" else f"a {name}" for name in options]
+            raise SketchError("Select " + " or ".join(names) + ".")
+        rows = matches
+    return kinds
+
+
+def add_constraint(sketch, kind, refs, value=None, label=None):
+    refs = [tuple(r) for r in refs]
+    kinds = check_selection(sketch, kind, refs)
     dimensions = {"length", "distance", "radius", "diameter", "dx", "dy", "angle"}
     if kind in dimensions and (value is None or not math.isfinite(value) or kind in {"length","radius","diameter"} and value <= EPS or kind == "distance" and value < 0):
         raise SketchError("Enter a valid finite dimension.")
@@ -369,7 +384,7 @@ def add_constraint(sketch, kind, refs, value=None, label=None):
         c["label"] = list(label)
     if kind == "fix":
         c["fixed"] = list(_geometry_values(sketch,refs[0]))
-    if kind == "distance" and not all(pts):
+    if kind == "distance" and kinds != ["point", "point"]:
         d = constraint_residual(sketch, {**c,"value":0})[-1]
         c["side"] = 1 if d >= 0 else -1
     if kind == "tangent":

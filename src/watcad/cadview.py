@@ -26,6 +26,7 @@ class CADViewport(Viewport):
         self.sketch_editor = None
         self.sketch_display = None
         self.feature_view = None
+        self.preselection = None
         self.sketch_modifiers = Qt.KeyboardModifier.NoModifier
         self.overlays = []
         self.datums = {}
@@ -35,6 +36,9 @@ class CADViewport(Viewport):
         self.snapshot = None
 
     def show_snapshot(self, snapshot):
+        self.cancel_navigation()
+        if self.preselection:
+            self.preselection.clear()
         self.snapshot = snapshot
         self.overlays = []
         self.datums = {}
@@ -59,9 +63,13 @@ class CADViewport(Viewport):
         self.redraw()
 
     def select(self, selection):
+        if self.preselection:
+            self.preselection.clear()
+        self.clear_overlays()
         if self.data is None:
             self.selection = None
             self.selection_changed.emit(None)
+            self.redraw()
             return selection is None
         return super().select(selection)
 
@@ -69,6 +77,9 @@ class CADViewport(Viewport):
         return super().pick_surface(x, y) if self.data is not None else None
 
     def fit(self):
+        self.cancel_navigation()
+        if self.preselection:
+            self.preselection.clear()
         bounds = self.surface.bounds if self.data is not None else (-30, 30, -30, 30, -30, 30)
         if self.sketch_editor is not None:
             self.sketch_editor.fit()
@@ -99,7 +110,7 @@ class CADViewport(Viewport):
     def enter_sketch(self, frame):
         self.clear_overlays()
         self.sketch_frame = frame
-        self.pointer.cancel()
+        self.cancel_navigation()
         if self.body_actor:
             self.body_actor.prop.opacity = .2
             self.edge_actor.prop.opacity = .3
@@ -120,13 +131,17 @@ class CADViewport(Viewport):
 
     def leave_sketch(self):
         self.sketch_editor = None
-        self.unsetCursor()
+        self.set_tool_cursor(None)
         self.sketch_frame = None
         self._left_start = None
         self.clear_overlays()
 
+    @property
+    def rotation_enabled(self):
+        return self.sketch_frame is None
+
     def rotate(self, dx, dy):
-        if self.sketch_frame is None:
+        if self.rotation_enabled:
             super().rotate(dx, dy)
 
     def plane_coordinates(self, x, y):
@@ -151,44 +166,47 @@ class CADViewport(Viewport):
             return None
         return next((name for name, actor in self.datums.items() if actor == picker.GetActor()), None)
 
+    def select_at(self, x, y):
+        if self.feature_view is not None:
+            if not self.feature_view.click(x, y):
+                self.sketch_display.click(x, y)
+        elif self.preselection is not None:
+            self.preselection.click(x, y)
+        else:
+            super().select_at(x, y)
+
     def eventFilter(self, obj, event):
         if not hasattr(self, "pointer") or obj is not self.interactor:
             return False
         kind = event.type()
         press, move, release = QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease
         if self.sketch_frame is not None:
+            if kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.UngrabMouse):
+                self._left_start = None
             if kind in (press, move, release, QEvent.Type.MouseButtonDblClick):
                 self.sketch_modifiers = event.modifiers()
-            if kind in (press, QEvent.Type.MouseButtonDblClick) and event.button() == Qt.MouseButton.LeftButton and not self.pointer.buttons:
+            # The button that began sketching owns its release. A second
+            # button cannot finish a line or start a competing camera gesture.
+            if self._left_start is not None:
+                if kind in (press, QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.NativeGesture):
+                    return True
+                if kind == release and event.button() != Qt.MouseButton.LeftButton:
+                    return True
+                if kind in (move, release):
+                    self._left_moved |= (event.position() - self._left_start).manhattanLength() >= 4
+                    if kind == release:
+                        self._left_start = None
+                    self.sketch_pointer.emit("move" if kind == move else "release",
+                                             *self.plane_coordinates(event.position().x(), event.position().y()), self._left_moved)
+                    return True
+            if (kind in (press, QEvent.Type.MouseButtonDblClick)
+                    and event.button() == Qt.MouseButton.LeftButton and not self.pointer.buttons):
                 self.setFocus()
+                self.cancel_navigation()
                 self._left_start = event.position()
                 self._left_moved = False
                 self.sketch_pointer.emit("press", *self.plane_coordinates(event.position().x(), event.position().y()), False)
                 return True
-            if kind in (move, release) and self._left_start is not None:
-                self._left_moved |= (event.position() - self._left_start).manhattanLength() >= 4
-                self.sketch_pointer.emit("move" if kind == move else "release",
-                                         *self.plane_coordinates(event.position().x(), event.position().y()), self._left_moved)
-                if kind == release:
-                    self._left_start = None
-                return True
-            if kind == move and not self.pointer.buttons:
+            if kind == move and not self.pointer.buttons and not self.navigating:
                 self.sketch_pointer.emit("hover", *self.plane_coordinates(event.position().x(), event.position().y()), False)
-        if kind == release and event.button() == Qt.MouseButton.LeftButton and self.sketch_frame is None:
-            x, y = event.position().x(), event.position().y()
-            action = self.pointer.release("left", x, y)
-            if action == "select":
-                if self.feature_view is not None and self.feature_view.click(x, y):
-                    return True
-                if self.sketch_display is not None and self.sketch_display.click(x, y):
-                    return True
-                if self.feature_view is not None:
-                    return True
-                datum = self.pick_datum(x, y)
-                if datum:
-                    self.select(None)
-                    self.plane_selected.emit(datum)
-                else:
-                    self.select(self.pick(x, y))
-            return True
         return super().eventFilter(obj, event)

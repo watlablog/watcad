@@ -1,0 +1,192 @@
+"""One hit test for rollover and click in Part Design and support selection."""
+
+import numpy as np
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QColor
+
+from .sketchcanvas import HOVER
+from .viewdata import Selection
+from .viewport import BODY_COLOR
+
+
+UNAVAILABLE = "#8592a0"
+
+
+def support_error(snapshot, face):
+    if not face["planar"]:
+        return "This face is curved. Select a planar face or a reference plane."
+    key = face["feature"], face["role"]
+    if min(key) <= 0 or sum((f["feature"], f["role"]) == key for f in snapshot["faces"]) != 1:
+        return "Sketch support is ambiguous. Select a different face."
+    return ""
+
+
+class Preselection(QObject):
+    """Transient display state only. Never change selection on a mouse move."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.view = window.viewport
+        self.tree = window.tree
+        self.sketches = window.sketch_display
+        self.hovered = self.cells = self.actor = self.plane = None
+        self.error = ""
+        for widget in (self.view.interactor, self.tree.viewport()):
+            widget.installEventFilter(self)
+
+    def _active(self):
+        return (self.window.state in ("Idle", "AwaitSupport") and self.window.history
+                and not self.window.busy and not self.view.navigating)
+
+    def _pick(self, x, y):
+        # Sketch, datum and body pickers all reject geometry behind the solid.
+        sid = self.sketches.pick(x, y)
+        if sid is not None:
+            return ("sketch", sid)
+        plane = self.view.pick_datum(x, y)
+        if plane:
+            return ("plane", plane)
+        hit = self.view.pick(x, y)
+        if hit:
+            return hit.kind, hit.index
+
+    def _tree_pick(self, pos):
+        item = self.tree.itemAt(pos)
+        if item is not None:
+            key = item.data(0, Qt.ItemDataRole.UserRole)
+            if key[0] == "plane" or (self.window.state == "Idle" and key[0] in ("feature", "sketch")):
+                return key
+
+    def _owner(self, key):
+        kind, index = key
+        snapshot = self.view.snapshot
+        if kind == "face":
+            return ("feature", snapshot["faces"][index]["feature"])
+        if kind == "edge":
+            edge = snapshot["edge_refs"][index]
+            if edge:
+                (a, _), (b, _) = edge["faces"]
+                if a == b:
+                    return ("feature", a)
+            return None
+        return key
+
+    def _message(self, key, owner):
+        kind, index = key
+        row = self.window.items.get(owner)
+        if kind == "plane":
+            label = row.text(0)
+        elif kind in ("feature", "sketch"):
+            label = f"{row.text(0)} / PartBody / {self.window.history.document.name}"
+            return label + "  —  Click to select or double-click to edit."
+        else:
+            label = f"{kind.title()} {index + 1}"
+            if row:
+                label += " / " + row.text(0)
+        if self.window.state == "AwaitSupport":
+            return label + "  —  Click to sketch on this plane."
+        return label + "  —  Click to select."
+
+    def _highlight(self, key, color):
+        kind, index = key
+        view = self.view
+        if kind == "sketch":
+            self.sketches.hover(index, render=False)
+        elif kind == "plane" and self.window.selected_key != key:
+            datum = view.datums[index]
+            prop = datum.prop
+            self.plane = prop.color, prop.opacity, prop.line_width
+            prop.color, prop.opacity, prop.line_width = color, 1., 3
+            self.actor = view.add_mesh(datum.mapper.dataset, name="preselected_plane", color=color, opacity=.16,
+                                       lighting=False, pickable=False, reset_camera=False, render=False)
+        elif kind == "edge":
+            if view.selection != Selection(view.generation, kind, index):
+                self.actor = view.edge_highlight(index, color, 4)
+        elif kind in ("face", "feature") and view.data is not None:
+            ids = [index] if kind == "face" else [
+                f["index"] for f in view.snapshot["faces"] if f["feature"] == index
+            ]
+            # Tint the existing VTK cells to keep correct depth and occlusion.
+            # Already selected faces stay orange, even on parent row rollover.
+            colors = view.surface.cell_data["colors"]
+            mask = np.isin(view.data.face_ids, ids) & np.all(colors == BODY_COLOR, axis=1)
+            self.cells = np.flatnonzero(mask)
+            colors[self.cells] = QColor(color).getRgb()[:3]
+
+    def clear(self, *, render=True):
+        if self.hovered is None:
+            return
+        kind, index = self.hovered
+        view = self.view
+        if self.generation == view.generation:
+            if self.cells is not None:
+                view.surface.cell_data["colors"][self.cells] = BODY_COLOR
+            if self.actor is not None:
+                view.remove_actor(self.actor, reset_camera=False, render=False)
+            if self.plane is not None:
+                prop = view.datums[index].prop
+                prop.color, prop.opacity, prop.line_width = self.plane
+            if kind == "sketch":
+                self.sketches.hover(None, render=False)
+        if self.error:
+            view.set_tool_cursor(None)
+        self.error = ""
+        self.hovered = self.cells = self.actor = self.plane = None
+        self.tree.set_preselection(None)
+        self.window.hint(self, None)
+        if render:
+            view.render()
+
+    def _hover(self, key):
+        if self.hovered == key:
+            return
+        self.clear(render=key is None)
+        if key is None:
+            return
+        self.hovered = key
+        self.generation = self.view.generation
+        if self.window.state == "AwaitSupport" and key[0] == "face":
+            self.error = support_error(self.view.snapshot, self.view.snapshot["faces"][key[1]])
+        if self.error:
+            self.view.set_tool_cursor(Qt.CursorShape.ForbiddenCursor)
+        color = UNAVAILABLE if self.error else HOVER
+        owner = self._owner(key)
+        self.tree.set_preselection(owner, "#bdcad7" if self.error else color)
+        self._highlight(key, color)
+        self.window.hint(self, self.error or self._message(key, owner))
+        self.view.render()
+
+    def click(self, x, y):
+        if not self._active():
+            return True
+        key = self._pick(x, y)
+        self.clear()
+        if not key:
+            self.view.select(None)
+        elif key[0] == "sketch":
+            self.sketches.select(key[1])
+        elif key[0] == "plane":
+            self.view.select(None)
+            self.view.plane_selected.emit(key[1])
+        elif (self.window.state == "AwaitSupport" and key[0] == "face" and
+              support_error(self.view.snapshot, self.view.snapshot["faces"][key[1]])):
+            self._hover(key)
+        else:
+            self.view.select(Selection(self.view.generation, *key))
+        return True
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.Leave,
+                    QEvent.Type.Wheel, QEvent.Type.NativeGesture, QEvent.Type.FocusOut,
+                    QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
+            self.clear()
+        elif kind == QEvent.Type.MouseMove:
+            if event.buttons() or self.view.pointer.buttons or not self._active():
+                self.clear()
+            elif obj is self.tree.viewport():
+                self._hover(self._tree_pick(event.position().toPoint()))
+            else:
+                self._hover(self._pick(event.position().x(), event.position().y()))
+        return False

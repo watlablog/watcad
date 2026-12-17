@@ -191,6 +191,11 @@ class FeaturePanel(QDialog):
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.setStyleSheet("color: #b43628")
         layout.addWidget(self.error)
+        self.preview_status = QLabel("Preview active")
+        self.preview_status.setStyleSheet(
+            "background: #ffdfaa; color: #723907; font-weight: 600; border-radius: 3px; padding: 0 6px;")
+        self.preview_status.hide()
+        layout.addWidget(self.preview_status, 0, Qt.AlignmentFlag.AlignLeft)
         row = QHBoxLayout()
         self.ok = QPushButton("OK")
         self.preview = QPushButton("Preview")
@@ -257,6 +262,10 @@ class FeaturePanel(QDialog):
         if busy:
             self.axis.menu.hide()
         self._sync_enabled()
+
+    def set_preview(self, active):
+        self.preview_status.setVisible(active)
+        self.error.setVisible(not active)
 
     def set_validation_error(self, message):
         self._validation_error = message or ""

@@ -701,3 +701,136 @@ def test_feature_global_axis_create_and_reopen(window):
     assert not window.panel.preview.isEnabled()
     window.cancel_command()
     assert feature["axis_ref"] == ref
+
+
+def test_navigation_preserves_sketch_and_respects_left_button_owner(window):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    editor = empty_sketch(window)
+    editor.set_tool("rectangle")
+    view = window.viewport
+    start = QPoint(*map(round, editor.screen([-15, -10])))
+    end = QPoint(*map(round, editor.screen([20, 12])))
+    left, middle = Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton
+    QTest.mousePress(view, left, pos=start)
+    QTest.mousePress(view, middle, pos=start)
+    QTest.mouseRelease(view, middle, pos=start)
+    assert view._left_start is not None and not view.navigating
+    QTest.mouseRelease(view, left, pos=start)
+    pending = deepcopy(editor.pending)
+    assert pending and not editor.sketch["entities"]
+    QTest.mousePress(view, middle, pos=end)
+    assert view.navigation.mode == "pan" and editor.pick is None
+    assert window.statusBar().currentMessage().startswith("Pan")
+    pos = QPointF(end + QPoint(23, 16))
+    QApplication.sendEvent(view, QMouseEvent(QEvent.Type.MouseMove, pos, pos, Qt.MouseButton.NoButton,
+                                             middle, Qt.KeyboardModifier.NoModifier))
+    QTest.mouseRelease(view, middle, pos=pos.toPoint())
+    assert not view.navigating and editor.pending == pending and not editor.sketch["entities"]
+    assert np.allclose(editor.raw, view.plane_coordinates(pos.x(), pos.y()))
+    assert view.cursor().shape() == Qt.CursorShape.CrossCursor
+    assert "opposite corner" in window.statusBar().currentMessage()
+    QTest.mousePress(view, middle, pos=end)
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert not view.navigating and editor.pending == pending
+    QTest.mouseRelease(view, middle, pos=end)
+    assert view.navigation.isHidden()
+    QTest.mouseClick(view, left, pos=end)
+    wait_sketch(window)
+    assert len(editor.sketch["entities"]) == 4
+
+
+def test_temporary_hint_restores_current_prompt_and_never_clears_new_error(window):
+    bar = window.statusBar()
+    original = bar.currentMessage()
+    window.hint(window.tree, "Pick a face")
+    window.hint(window.viewport, "Pan")
+    window.hint(window.tree, None)
+    assert bar.currentMessage() == "Pan"
+    window.hint(window.viewport, None)
+    assert bar.currentMessage() == original
+    window.hint(window.tree, "Pick a face")
+    bar.showMessage("The feature could not be built.")
+    window.hint(window.tree, None)
+    assert bar.currentMessage() == "The feature could not be built."
+
+
+def test_support_pick_keeps_face_mode_and_filters_unrelated_rows(window):
+    window.mode_combo.setCurrentIndex(1)
+    window.start_sketch()
+    assert window.mode_combo.currentData() == window.viewport.mode == "face"
+    item = window.items[("feature", window.history.document.features[0]["id"])]
+    window.tree.setCurrentItem(item)
+    window._edit_item(item)
+    assert window.tree.currentItem() is None and window.panel is None
+    assert window.state == "AwaitSupport" and window.selected_key is None
+    window.escape()
+    assert window.mode_combo.currentData() == window.viewport.mode == "edge"
+    window.tree.setCurrentItem(window.items[("plane", "YZ")])
+    assert window.viewport.overlays
+    window.escape()
+    assert not window.viewport.overlays and not window.selected_support
+
+
+@pytest.mark.parametrize("start,end,area", [
+    ([42, 52], [61, 66], 19 * 8),  # Overhangs one side of the 100 x 60 plate.
+    ([95, 54], [106, 64], 5 * 6),  # Straddles the corner without touching a hole.
+])
+def test_pocket_rectangle_across_plate_edge(window, monkeypatch, start, end, area):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    view = window.viewport
+    initial = window.history.snapshot["metrics"]["volume"]
+    view.set_view("top")
+    top = QPoint(*map(round, view.qt_position([50, 30, 10])))
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=top)
+    window.start_sketch()
+    window.set_sketch_tool("rectangle")
+    click_sketch(window, start)
+    click_sketch(window, end)
+    window.finish_sketch()
+    wait_ready(window)
+    sid = window.history.document.sketches[-1]["id"]
+    assert window.selected_key == ("sketch", sid)
+
+    # Hiding a modeless panel can synchronously send events to the viewport.
+    hide = FeaturePanel.hide
+    results = []
+
+    def hide_with_move(panel):
+        pos = QPointF(top)
+        none = Qt.MouseButton.NoButton
+        move = QMouseEvent(QEvent.Type.MouseMove, pos, pos, none, none, Qt.KeyboardModifier.NoModifier)
+        try:
+            results.append(window.sketch_display.eventFilter(view, move))
+        except AttributeError as exc:
+            results.append(str(exc))
+        hide(panel)
+
+    monkeypatch.setattr(FeaturePanel, "hide", hide_with_move)
+    window.start_feature("Pocket")
+    assert window.panel.sketch.currentData() == sid
+    window.panel.length.setValue(4)
+    window.panel.preview.click()
+    wait_ready(window)
+    assert window.preview_active, window.statusBar().currentMessage()
+    assert window.visible_snapshot["metrics"]["volume"] == pytest.approx(initial - area * 4)
+    window.panel.ok.click()
+    wait_ready(window)
+    assert window.state == "Idle" and window.panel is None
+    assert window.history.snapshot["metrics"]["volume"] == pytest.approx(initial - area * 4)
+    window.start_feature("Pocket", window.history.document.features[-1]["id"])
+    window.panel.through_all.click()
+    window.panel.preview.click()
+    wait_ready(window)
+    assert window.visible_snapshot["metrics"]["volume"] == pytest.approx(initial - area * 10)
+    window.panel.cancel.click()
+    wait_ready(window)
+    assert window.history.snapshot["metrics"]["volume"] == pytest.approx(initial - area * 4)
+    assert results == [False, False]
+    window.undo()
+    assert window.history.snapshot["metrics"]["volume"] == pytest.approx(initial)
+    window.redo()
+    assert window.history.snapshot["metrics"]["volume"] == pytest.approx(initial - area * 4)

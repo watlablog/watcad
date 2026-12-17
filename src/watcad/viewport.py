@@ -8,12 +8,13 @@ os.environ["QT_API"] = "pyside6"
 
 import numpy as np
 import pyvista as pv
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 
 from .navigation import PointerState
+from .navigationoverlay import NavigationOverlay
 from .viewdata import DisplayData, Selection
 
 BODY_COLOR = np.array([174, 194, 208], dtype=np.uint8)
@@ -23,12 +24,19 @@ AXES_VIEWPORT = (.78, .78, .98, .98)
 
 class Viewport(QtInteractor):
     selection_changed = Signal(object)
-    message = Signal(str)
+    navigation_changed = Signal(bool)
+    navigation_mode_changed = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent, auto_update=False, multi_samples=0)
         self.set_background("#243340")
         self.enable_parallel_projection()
+        self.navigation = NavigationOverlay(self)
+        self.navigation_position = None
+        self._tool_cursor = None
+        self._pulse = QTimer(self)
+        self._pulse.setSingleShot(True)
+        self._pulse.timeout.connect(self._sync_navigation)
         self.pointer = PointerState()
         self.mode = "face"
         self.generation = 0
@@ -47,8 +55,54 @@ class Viewport(QtInteractor):
         self.boundary_picker = vtkCellPicker()
         self.boundary_picker.PickFromListOn()
 
-    def set_data(self, data: DisplayData):
+    @property
+    def navigating(self):
+        return self.navigation.mode in ("pan", "rotate", "zoom")
+
+    def set_tool_cursor(self, cursor):
+        """Remember the active tool while the camera temporarily owns the cursor."""
+        if cursor == self._tool_cursor:
+            return
+        self._tool_cursor = cursor
+        if not self.navigating:
+            self._apply_cursor()
+
+    def _apply_cursor(self):
+        cursor = self.navigation.cursor_for(self.navigation.mode) if self.navigating else self._tool_cursor
+        if cursor is None:
+            self.interactor.unsetCursor()
+        else:
+            self.interactor.setCursor(cursor)
+
+    def _sync_navigation(self, mode=None, timeout=0):
+        if mode is None:
+            mode = self.pointer.mode
+            if mode == "rotate" and not self.rotation_enabled:
+                mode = None
+        if timeout:
+            self._pulse.start(timeout)
+        else:
+            self._pulse.stop()
+        if mode == self.navigation.mode:
+            return
+        was_active = self.navigating
+        self.navigation.display(mode)
+        if was_active != self.navigating:
+            self.navigation_changed.emit(self.navigating)
+        self._apply_cursor()
+        self.navigation_mode_changed.emit(mode or "")
+
+    @property
+    def rotation_enabled(self):
+        return True
+
+    def cancel_navigation(self):
         self.pointer.cancel()
+        self.navigation_position = None
+        self._sync_navigation()
+
+    def set_data(self, data: DisplayData):
+        self.cancel_navigation()
         self.generation += 1
         self.selection = None
         self.data = data
@@ -103,17 +157,20 @@ class Viewport(QtInteractor):
             if selection.kind == "face":
                 colors[self.data.face_ids == selection.index] = SELECTED_COLOR
             else:
-                edge = self.data.edges[selection.index]
-                line = pv.PolyData(edge.copy(), lines=np.r_[len(edge), np.arange(len(edge))])
-                self.highlight_actor = self.add_mesh(
-                    line, color=SELECTED_COLOR / 255., line_width=5, lighting=False,
-                    pickable=False, reset_camera=False, render=False)
-                self.highlight_actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-                self.highlight_actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -3)
+                self.highlight_actor = self.edge_highlight(selection.index, SELECTED_COLOR / 255., 5)
         self.surface.cell_data["colors"] = colors
         self.selection_changed.emit(selection)
         self.redraw()
         return True
+
+    def edge_highlight(self, index, color, width):
+        edge = self.data.edges[index]
+        line = pv.PolyData(edge.copy(), lines=np.r_[len(edge), np.arange(len(edge))])
+        actor = self.add_mesh(line, color=color, line_width=width, lighting=False,
+                              pickable=False, reset_camera=False, render=False)
+        actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -3)
+        return actor
 
     def display_position(self, point):
         self.renderer.SetWorldPoint(*point, 1.)
@@ -154,7 +211,7 @@ class Viewport(QtInteractor):
         self.camera.position = np.array(self.camera.position) + offset
         self.camera.focal_point = self.rotation_center.copy()
         self.redraw()
-        self.message.emit("Rotation center moved to the center of the view.")
+        self._sync_navigation("pivot", 400)
 
     def pick(self, x, y, mode=None):
         if self.data is None:
@@ -183,12 +240,13 @@ class Viewport(QtInteractor):
         return Selection(self.generation, "edge", int(edge_index))
 
     def set_view(self, name):
-        self.pointer.cancel()
+        self.cancel_navigation()
         {"iso": self.view_isometric, "top": self.view_xy,
          "front": self.view_xz, "right": self.view_yz}[name]()
         self.fit()
 
     def fit(self):
+        self.cancel_navigation()
         self.reset_camera(render=False)
         self.camera.parallel_projection = True
         self.rotation_center = np.array(self.camera.focal_point)
@@ -198,6 +256,9 @@ class Viewport(QtInteractor):
         if not self._disposed:
             self.renderer.ResetCameraClippingRange()
             self.render()
+            if self.navigation.mode == "rotate":
+                # The circular guide is stationary. Only the projected triad moves.
+                self.navigation.update(self.width() // 2 - 22, self.height() // 2 - 22, 44, 44)
 
     def pan(self, dx, dy):
         camera = self.camera
@@ -239,10 +300,15 @@ class Viewport(QtInteractor):
         camera.OrthogonalizeViewUp()
         self.redraw()
 
+    def select_at(self, x, y):
+        self.select(self.pick(x, y))
+
     def eventFilter(self, obj, event):
         if not hasattr(self, "pointer") or obj is not self.interactor:
             return False
         kind = event.type()
+        if kind == QEvent.Type.Resize and self.navigation.mode:
+            self.navigation.setGeometry(self.rect())
         buttons = {Qt.MouseButton.LeftButton: "left", Qt.MouseButton.MiddleButton: "middle",
                    Qt.MouseButton.RightButton: "right"}
         # Qt maps physical Control to Meta on macOS by default, and Command
@@ -254,57 +320,80 @@ class Viewport(QtInteractor):
             self.interactor.setFocus()
             button = buttons.get(event.button())
             if button:
+                self.navigation_position = event.position()
                 self.pointer.press(button, event.position().x(), event.position().y(),
                                    alt=bool(event.modifiers() & Qt.KeyboardModifier.AltModifier),
                                    ctrl=bool(event.modifiers() & control))
+                self._sync_navigation()
             return True
         if kind == QEvent.Type.MouseMove:
-            action = self.pointer.move(event.position().x(), event.position().y(),
-                                       ctrl=bool(event.modifiers() & control))
-            if action:
-                name, dx, dy = action
-                if name == "zoom":
-                    self.zoom(-dy * .01)
-                else:
-                    getattr(self, name)(dx, dy)
+            self.navigation_position = event.position()
+            if self.pointer.buttons:
+                action = self.pointer.move(event.position().x(), event.position().y(),
+                                           ctrl=bool(event.modifiers() & control))
+                self._sync_navigation()
+                if action:
+                    name, dx, dy = action
+                    if name == "zoom":
+                        self.zoom(-dy * .01)
+                    else:
+                        getattr(self, name)(dx, dy)
             return True
         if kind == QEvent.Type.MouseButtonRelease:
+            self.navigation_position = event.position()
             x, y = event.position().x(), event.position().y()
             action = self.pointer.release(buttons.get(event.button()), x, y)
-            if action == "select":
-                self.select(self.pick(x, y))
-            elif action == "pivot":
+            if action == "pivot":
                 self.set_rotation_center(x, y)
+            else:
+                self._sync_navigation()
+                if action == "select":
+                    self.select_at(x, y)
             return True
         if kind == QEvent.Type.Wheel:
+            self.navigation_position = event.position()
             delta = event.pixelDelta()
-            if not delta.isNull() or event.phase() != Qt.ScrollPhase.NoScrollPhase:
+            if not delta.isNull():
+                self._sync_navigation("pan", 250)
                 self.pan(delta.x(), delta.y())
-            else:
+            elif event.phase() == Qt.ScrollPhase.NoScrollPhase and event.angleDelta().y():
+                self._sync_navigation("zoom", 250)
                 self.zoom(event.angleDelta().y() / 120 * .15)
+            if event.phase() == Qt.ScrollPhase.ScrollEnd:
+                self._sync_navigation()
             return True
         if kind == QEvent.Type.NativeGesture:
+            self.navigation_position = event.position()
             if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self._sync_navigation("zoom", 250)
                 self.zoom(math.log(max(.01, 1 + event.value())))
-            # Consume interleaved rotation events: orbit uses Option+drag.
+            elif event.gestureType() == Qt.NativeGestureType.EndNativeGesture:
+                self._sync_navigation()
             return True
+        if kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and "middle" in self.pointer.buttons:
+            ctrl_key = Qt.Key.Key_Meta if control == Qt.KeyboardModifier.MetaModifier else Qt.Key.Key_Control
+            if event.key() == ctrl_key:
+                self.pointer.ctrl = kind == QEvent.Type.KeyPress
+                self.pointer.had_ctrl_middle |= self.pointer.ctrl
+                self._sync_navigation()
+                return True
         if kind == QEvent.Type.KeyPress:
             if event.key() == Qt.Key.Key_Escape:
-                self.pointer.cancel()
+                self.cancel_navigation()
                 self.select(None)
                 return True
             # Consume VTK single-key shortcuts (wireframe, projection, quit...)
             # while allowing the window's Qt shortcuts, e.g. F3, to resolve.
             return event.key() != Qt.Key.Key_F3
-        if kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate):
-            self.pointer.cancel()
+        if kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.Hide, QEvent.Type.UngrabMouse):
+            self.cancel_navigation()
         if kind == QEvent.Type.ContextMenu:
             return True
         return False
 
     def dispose(self):
         if not self._disposed:
-            self.pointer.cancel()
+            self.cancel_navigation()
             self._disposed = True
             self.interactor.removeEventFilter(self)
             self.close()

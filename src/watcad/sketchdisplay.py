@@ -48,7 +48,6 @@ class SketchDisplay(QObject):
         self.items = {}
         self.visible = {}
         self.selected = self.hovered = None
-        self._hover_text = None
         self._history = None
         self._states = {}
         self.picker = vtkCellPicker()
@@ -147,7 +146,7 @@ class SketchDisplay(QObject):
     def suspend(self):
         """Keep the Part Design actors out of the Sketcher view."""
         self.view.pointer.cancel()
-        self._hover(None)
+        self.hover(None)
         for actor in self.actors.values():
             actor.SetVisibility(False)
 
@@ -166,7 +165,7 @@ class SketchDisplay(QObject):
     def after_exit(self, sid):
         if sid not in self.actors:
             return
-        self._select(sid)
+        self.select(sid)
         # Preserve the user's previous orientation and zoom when possible.
         view = self.view
         for point in self.actors[sid].mapper.dataset.points:
@@ -178,7 +177,7 @@ class SketchDisplay(QObject):
     def toggle(self, sid):
         if self.window.busy or self.window.state != "Idle" or sid not in self.visible:
             return
-        self._hover(None)
+        self.window.preselection.clear()
         self.visible[sid] = not self.visible[sid]
         self._display(self.window.history.document.sketch(sid))
         self.view.redraw()
@@ -198,33 +197,24 @@ class SketchDisplay(QObject):
         key = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         return key[1] if key and key[0] == "sketch" else None
 
-    def _hover(self, sid):
+    def hover(self, sid, *, render=True):
         if self.hovered == sid:
             return
         previous, self.hovered = self.hovered, sid
         self._style(previous)
         self._style(sid)
-        bar = self.window.statusBar()
-        if self._hover_text and bar.currentMessage() == self._hover_text:
-            bar.showMessage(self._before_hover)
-        self._hover_text = None
-        if sid is not None and self.window.state == "Idle":
-            name = self.items[sid][0].text(0)
-            part = self.window.history.document.name
-            self._before_hover = bar.currentMessage()
-            self._hover_text = f"{name} / PartBody / {part}  —  Click to select or double-click to edit."
-            bar.showMessage(self._hover_text)
-        self.view.render()
+        if render:
+            self.view.render()
 
     def clear_selection(self):
         previous, self.selected = self.selected, None
-        self._hover(None)
+        self.hover(None)
         if previous is not None:
             self._style(previous)
             self.view.render()
             self.tree.setCurrentItem(None)
 
-    def _select(self, sid, *, from_tree=False):
+    def select(self, sid, *, from_tree=False):
         window = self.window
         if window.state == "FeatureDefinition":
             combo = window.panel.sketch
@@ -260,13 +250,16 @@ class SketchDisplay(QObject):
                 self.view.render()
             return False
         if not self.window.busy and self.window.state in ("Idle", "FeatureDefinition"):
-            self._select(key[1], from_tree=True)
+            self.select(key[1], from_tree=True)
         return True
 
     def feature_selection_changed(self):
-        sid = self.window.panel.sketch.currentData()
+        panel = self.window.panel
+        if self.window.state != "FeatureDefinition" or panel is None:
+            return
+        sid = panel.sketch.currentData()
         if sid is not None:
-            self._select(sid)
+            self.select(sid)
         elif self.selected is not None:
             self.view.select(None)
 
@@ -294,7 +287,7 @@ class SketchDisplay(QObject):
         sid = self.pick(x, y)
         if sid is None:
             return False
-        self._select(sid)
+        self.select(sid)
         return True
 
     def eventFilter(self, obj, event):
@@ -307,16 +300,19 @@ class SketchDisplay(QObject):
             if not event.isAutoRepeat():
                 self.toggle(self.selected)
             return True
-        if kind in (QEvent.Type.Leave, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel):
-            self._hover(None)
-        elif kind == QEvent.Type.MouseMove and not event.buttons():
-            if window.state == "FeatureDefinition" and window.panel.target in ("direction", "axis"):
-                self._hover(None)
+        # Idle picks (including sketches) share Preselection's hit priority.
+        if window.state == "FeatureDefinition":
+            panel = window.panel
+            if panel is None:
                 return False
-            if obj is self.tree_view:
-                self._hover(self._tree_id(event.position().toPoint()))
-            elif obj is self.view.interactor:
-                self._hover(self.pick(event.position().x(), event.position().y()))
+            if (kind in (QEvent.Type.Leave, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel)
+                    or self.view.navigating or panel.target in ("direction", "axis")):
+                self.hover(None)
+            elif kind == QEvent.Type.MouseMove and not event.buttons():
+                if obj is self.tree_view:
+                    self.hover(self._tree_id(event.position().toPoint()))
+                elif obj is self.view.interactor:
+                    self.hover(self.pick(event.position().x(), event.position().y()))
         elif (kind == QEvent.Type.MouseButtonDblClick and obj is self.view.interactor
               and event.button() == Qt.MouseButton.LeftButton and not self.view.pointer.buttons
               and window.state == "Idle"):

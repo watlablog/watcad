@@ -13,6 +13,7 @@ from .document import outline
 from .references import reference_name, through_distance
 from .sketch import materialize
 from .sketchcanvas import HOVER, SELECTED
+from .viewport import AXES_VIEWPORT
 
 
 COLORS = {"X": "#ff7266", "Y": "#69df8e", "Z": "#74b7ff"}
@@ -37,6 +38,31 @@ def _distance(cursor, a, b):
     delta = b-a
     t = max(0., min(1., float((cursor-a) @ delta) / max(1e-12, float(delta @ delta))))
     return math.dist(cursor, a+t*delta), t
+
+
+def _label_rect(tip, width, height, bounds, obstacles):
+    """Place a click-through dimension near the tip without covering controls."""
+    bounds = bounds.adjusted(8, 8, -8, -8)
+    if width > bounds.width() or height > bounds.height():
+        return None
+    x, y = tip
+    blocked = [QRectF(x-16, y-16, 32, 32), *obstacles]
+    # The closest legal top left is either aligned with the tip or touches
+    # an obstacle on each axis. Try their intersections on small screens.
+    target = x-width/2, y-height/2
+    right, bottom = bounds.right()-width, bounds.bottom()-height
+    xs = [max(bounds.left(), min(target[0], right))]
+    ys = [max(bounds.top(), min(target[1], bottom))]
+    for rect in blocked:
+        xs.extend((rect.right(), rect.left()-width))
+        ys.extend((rect.top()-height, rect.bottom()))
+    choices = [(a, b) for a in xs if bounds.left() <= a <= right
+               for b in ys if bounds.top() <= b <= bottom]
+    for left, top in sorted(choices, key=lambda p: math.dist(target, p)):
+        box = QRectF(left, top, width, height)
+        if not any(box.intersects(r) for r in blocked):
+            return box
+    return None
 
 
 def _rotate(points, origin, axis, angles):
@@ -78,25 +104,31 @@ class FeatureView(QWidget):
     def __init__(self, window):
         super().__init__(window.viewport)
         self.owner, self.view = window, window.viewport
+        self.panel = window.panel
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.view.installEventFilter(self)
+        for widget in (self.view, self.panel, self.owner, self.owner.tree):
+            widget.installEventFilter(self)
+        self.view.navigation_changed.connect(self._navigation_changed)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._track_camera)
         self.hovered = None
-        self.message = None
         self.refresh()
 
     def closeEvent(self, event):
         self.timer.stop()
-        self.view.removeEventFilter(self)
-        self._message(None)
+        self.view.navigation_changed.disconnect(self._navigation_changed)
+        for widget in (self.view, self.panel, self.owner, self.owner.tree):
+            widget.removeEventFilter(self)
+        self.clear_hover()
         super().closeEvent(event)
 
     def refresh(self):
-        self._message(None)
-        self.hovered = self.guides = self.arrow = self.reference = None
+        self.clear_hover()
+        self.guides = self.arrow = self.reference = None
+        self.dimension_text = ""
+        self.dimension_box = None
         self.axes, self.lines, self.profile = {}, [], []
         self.selected_path = self.selected_face = None
         win = self.owner
@@ -152,8 +184,13 @@ class FeatureView(QWidget):
         if geometry is not None:
             linear = panel.feature["kind"] in ("Pad", "Pocket")
             extent = panel.length.value() if linear else panel.angle.value()
-            if panel.feature["kind"] == "Pocket" and panel.through_all.isChecked() and snapshot["metrics"]:
-                extent = through_distance(snapshot["metrics"]["bounds"], frames[sid], geometry[1])
+            if panel.feature["kind"] == "Pocket" and panel.through_all.isChecked():
+                self.dimension_text = "Through All"
+                if snapshot["metrics"]:
+                    extent = through_distance(snapshot["metrics"]["bounds"], frames[sid], geometry[1])
+            else:
+                value = f"{extent:.6f}".rstrip("0").rstrip(".")
+                self.dimension_text = value + (" mm" if linear else "°")
             self.guides = _guides(self.profile, *geometry, linear, extent)
         if not self.selecting and self.guides is None:
             self.hide()
@@ -171,8 +208,7 @@ class FeatureView(QWidget):
             return
         self.camera_key = key
         self.setGeometry(view.rect())
-        self.hovered = None
-        self._message(None)
+        self.clear_hover()
         # Orthographic projection is affine. Sample the basis once per camera
         # change, so drawing a circle does not make a VTK call per vertex.
         self.zero = np.array(view.qt_position([0, 0, 0]))
@@ -204,16 +240,18 @@ class FeatureView(QWidget):
     def project(self, xyz):
         return self.zero + xyz @ self.basis
 
-    def _message(self, text):
-        bar = self.owner.statusBar()
-        if text:
-            if self.message != text:
-                if not self.message or self.message != bar.currentMessage():
-                    self.previous = bar.currentMessage()
-                bar.showMessage(text)
-        elif self.message and bar.currentMessage() == self.message:
-            bar.showMessage(self.previous)
-        self.message = text
+    def clear_hover(self):
+        if self.hovered is not None:
+            self.hovered = None
+            self.view.set_tool_cursor(None)
+            self.update()
+        self.owner.hint(self, None)
+
+    def _navigation_changed(self, active):
+        self.clear_hover()
+        if not active and not self.isHidden():
+            self._track_camera()
+        self.update()
 
     def _line_hit(self, cursor):
         best = None
@@ -296,31 +334,37 @@ class FeatureView(QWidget):
                 self.owner.choose_reference(hit.ref)
             return True
         if self.selecting:
-            self._message(hit.error if hit else "Select a highlighted direction or axis.")
+            self.owner.hint(self, hit.error if hit else "Select a highlighted direction or axis.")
             return True
         return False
 
     def eventFilter(self, obj, event):
-        if obj is self.view and not self.isHidden() and not self.owner.busy:
-            kind = event.type()
+        kind = event.type()
+        if obj is not self.view:
+            if kind in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
+                self.update()
+            return False
+        if not self.isHidden() and not self.owner.busy and not self.view.navigating:
             if kind == QEvent.Type.MouseMove and not event.buttons():
                 self._track_camera()
                 hit = self._hit(event.position().x(), event.position().y())
+                if not hit:
+                    self.clear_hover()
+                    return False
                 self.hovered = hit
-                text = None
-                if hit:
-                    if hit.error:
-                        text = hit.error
-                    elif hit.ref["kind"] == "reverse":
-                        text = "Click the arrow to reverse direction."
-                    else:
-                        text = reference_name(self.owner.history.document, hit.ref) + " — Click to select."
-                self._message(text)
+                if hit.error:
+                    text, cursor = hit.error, Qt.CursorShape.ForbiddenCursor
+                elif hit.ref["kind"] == "reverse":
+                    text, cursor = "Click the arrow to reverse direction.", Qt.CursorShape.PointingHandCursor
+                else:
+                    text = reference_name(self.owner.history.document, hit.ref) + " — Click to select."
+                    cursor = Qt.CursorShape.CrossCursor
+                self.view.set_tool_cursor(cursor)
+                self.owner.hint(self, text)
                 self.update()
-            elif kind in (QEvent.Type.MouseButtonPress, QEvent.Type.Leave, QEvent.Type.Wheel):
-                self.hovered = None
-                self._message(None)
-                self.update()
+            elif kind in (QEvent.Type.MouseButtonPress, QEvent.Type.Leave, QEvent.Type.Wheel,
+                          QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate):
+                self.clear_hover()
         return False
 
     @staticmethod
@@ -355,6 +399,36 @@ class FeatureView(QWidget):
             painter.drawEllipse(box)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
+
+    def _draw_dimension(self, painter):
+        frame = self.panel.frameGeometry()
+        frame.moveTopLeft(self.mapFromGlobal(frame.topLeft()))
+        x0, y0, x1, y1 = AXES_VIEWPORT
+        # Keep the shaft visible too, including a nearly vertical arrow.
+        low, high = self.arrow.min(axis=0)-3, self.arrow.max(axis=0)+3
+        obstacles = [QRectF(QPointF(*low), QPointF(*high)), QRectF(frame.adjusted(-8, -8, 8, 8)),
+                     QRectF(x0*self.width(), (1-y1)*self.height(),
+                            (x1-x0)*self.width(), (y1-y0)*self.height())]
+        if self.owner.tree.isVisible():
+            tree = self.owner.tree
+            obstacles.append(QRectF(tree.mask().boundingRect().translated(tree.pos())))
+        for axis in self.axes.values():
+            x, y = axis.paths[0][-1]
+            obstacles.append(QRectF(x-13, y-13, 26, 26))
+        painter.save()
+        font = painter.font()
+        font.setPointSize(11)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        self.dimension_box = _label_rect(self.arrow[-1], metrics.horizontalAdvance(self.dimension_text)+16,
+                                         metrics.height()+8, QRectF(self.rect()), obstacles)
+        if self.dimension_box is not None:
+            painter.setPen(QPen(QColor(SELECTED), 1))
+            painter.setBrush(QColor(11, 31, 52, 230))
+            painter.drawRoundedRect(self.dimension_box, 4, 4)
+            painter.setPen(QColor("#fff2dc"))
+            painter.drawText(self.dimension_box, Qt.AlignmentFlag.AlignCenter, self.dimension_text)
+        painter.restore()
 
     def _draw_arrow(self, painter):
         color = HOVER if self.hovered and self.hovered.ref == {"kind": "reverse"} else SELECTED
@@ -407,6 +481,7 @@ class FeatureView(QWidget):
                 for rail in rails:
                     self._path(painter, self.project(rail), SELECTED, 1., Qt.PenStyle.DotLine)
                 self._draw_arrow(painter)
+                self._draw_dimension(painter)
             hit = self.hovered
             if hit is not None:
                 color = UNAVAILABLE if hit.error else HOVER
@@ -415,4 +490,5 @@ class FeatureView(QWidget):
                 elif hit.ref not in (a.ref for a in self.axes.values()):
                     for path in hit.paths:
                         self._path(painter, path, color, 3.5)
-            self._draw_axes(painter)
+            if not self.view.navigating:
+                self._draw_axes(painter)

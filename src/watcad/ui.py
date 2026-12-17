@@ -18,6 +18,7 @@ from .cadview import CADViewport, PLANES, to_world
 from .chrome import SpecificationTree, tool_icon
 from .document import History, KINDS, PartDocument, sample_document
 from .panels import FeaturePanel
+from .preselection import Preselection, support_error
 from .featureview import FeatureView
 from .references import default_axis, prepare_reference, resolve_geometry
 from .sketch import materialize
@@ -43,6 +44,8 @@ class ViewerWindow(QMainWindow):
         self.selected_support = None
         self.selected_key = None
         self._syncing = False
+        self._hint = None
+        self._saved_mode = None
         self.viewport = CADViewport(self)
         self.setCentralWidget(self.viewport)
         self.viewport.installEventFilter(self)
@@ -53,12 +56,14 @@ class ViewerWindow(QMainWindow):
         self.viewport.selection_changed.connect(self._selection_changed)
         self.viewport.plane_selected.connect(self._plane_selected)
         self.viewport.sketch_pointer.connect(self._sketch_pointer)
-        self.viewport.message.connect(self._view_message)
         self.selection_label = QLabel("No selection")
         self.statusBar().addPermanentWidget(self.selection_label)
         self.statusBar().addPermanentWidget(QLabel("  mm | Parallel  "))
         self._make_chrome()
         self.sketch_display = SketchDisplay(self)
+        self.preselection = self.viewport.preselection = Preselection(self)
+        self.viewport.navigation_changed.connect(self._navigation_changed)
+        self.viewport.navigation_mode_changed.connect(self._navigation_hint)
         self.kernel = ModelingProcess()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.kernel.poll)
@@ -157,6 +162,10 @@ class ViewerWindow(QMainWindow):
     def eventFilter(self, obj, event):
         if obj is self.viewport and event.type() == QEvent.Type.Resize:
             QTimer.singleShot(0, self._layout_tree)
+        if (obj is self.viewport and event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape
+                and self.viewport.navigation.mode):
+            self.viewport.cancel_navigation()
+            return True
         if obj is self.viewport and isinstance(self.panel, SketchEditor):
             if self.busy and event.type() == QEvent.Type.MouseButtonDblClick:
                 return True
@@ -164,11 +173,13 @@ class ViewerWindow(QMainWindow):
                 self.panel.annotations.setGeometry(self.viewport.rect())
             if event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and event.key() == Qt.Key.Key_Shift:
                 self.panel.shift_changed(event.type() == QEvent.Type.KeyPress)
-            if event.type() == QEvent.Type.MouseButtonDblClick and self.panel.tool == "Select" and not self.panel.solving:
+            if (event.type() == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton
+                    and not self.viewport.pointer.buttons and self.panel.tool == "Select" and not self.panel.solving):
                 xy = self.viewport.plane_coordinates(event.position().x(), event.position().y())
                 ref = self.panel.hit(xy)
                 if ref and ref[0] == "c":
-                    self.panel.edit_dimension(ref[1]); return True
+                    self.panel.edit_dimension(ref[1], xy)
+                    return True
             if event.type() == QEvent.Type.KeyPress and not self.busy:
                 if event.key() == Qt.Key.Key_Escape:
                     self.panel.escape(); return True
@@ -185,6 +196,10 @@ class ViewerWindow(QMainWindow):
 
     def _set_busy(self, busy):
         self.busy = busy
+        if busy:
+            self.preselection.clear()
+            if self.feature_view:
+                self.feature_view.clear_hover()
         available = self.history is not None and not busy
         idle = self.panel is None and self.state != "AwaitSupport"
         self.new_action.setEnabled(available and idle)
@@ -224,6 +239,7 @@ class ViewerWindow(QMainWindow):
         if isinstance(self.panel, SketchEditor):
             self.panel.show_error(message, identifiers)
         elif self.panel:
+            self.panel.set_preview(False)
             self.panel.error.setText(message)
         if self.history and not isinstance(self.panel, SketchEditor):
             self.preview_active = False
@@ -327,13 +343,45 @@ class ViewerWindow(QMainWindow):
             text = "Select an object or choose a tool."
         self.statusBar().showMessage(text)
 
-    def _view_message(self, message):
-        if self.state == "Idle" and self.panel is None and not self.busy:
-            self.statusBar().showMessage(message)
+    def hint(self, source, text):
+        """Only undo our own transient message. A new prompt or error wins."""
+        bar = self.statusBar()
+        current = bar.currentMessage()
+        if self._hint and self._hint[1] != current:
+            self._hint = None
+        if text:
+            previous = self._hint[2] if self._hint else current
+            self._hint = (source, text, previous)
+            if text != current:
+                bar.showMessage(text)
+        elif self._hint and self._hint[0] is source:
+            _, _, previous = self._hint
+            self._hint = None
+            bar.showMessage(previous)
+
+    def _navigation_changed(self, active):
+        if active:
+            self.preselection.clear()
+        if isinstance(self.panel, SketchEditor):
+            self.panel.navigation_changed(active)
+
+    def _navigation_hint(self, mode):
+        messages = {
+            "pan": "Pan  ·  Drag to move the view.",
+            "rotate": "Rotate  ·  Drag to rotate around the center of the view.",
+            "zoom": "Zoom  ·  Move up to zoom in or down to zoom out.",
+            "pivot": "Rotation center moved to the center of the view.",
+        }
+        self.hint(self.viewport, messages.get(mode) if not self.busy else None)
+
+    def _selection_mode(self, mode):
+        with QSignalBlocker(self.mode_combo):
+            self.mode_combo.setCurrentIndex(self.mode_combo.findData(mode))
+        self.viewport.mode = mode
 
     def _mode_changed(self):
         self.viewport.mode = self.mode_combo.currentData()
-        self.viewport.pointer.cancel()
+        self.viewport.cancel_navigation()
         self.viewport.select(None)
         self._prompt()
 
@@ -341,32 +389,41 @@ class ViewerWindow(QMainWindow):
         if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
-        if isinstance(self.panel, FeaturePanel):
-            selecting = self.panel.target in ("direction", "axis")
-            if self.busy or selecting or key[0] != "sketch" or self.panel.sketch.findData(key[1]) < 0:
-                # The tree should continue to identify the profile, even when
-                # the user picks a datum plane for the direction.
-                self._syncing = True
+        feature = isinstance(self.panel, FeaturePanel)
+        selecting = feature and self.panel.target in ("direction", "axis")
+        if (self.busy or selecting or (self.state == "AwaitSupport" and key[0] != "plane")
+                or (feature and (key[0] != "sketch" or self.panel.sketch.findData(key[1]) < 0))):
+            # Keep the profile selected during a direction pick and don't
+            # switch to another tool while waiting for a sketch support.
+            with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(previous)
-                self._syncing = False
-                if selecting and key[0] == "plane" and not self.busy:
-                    self.choose_reference({"kind": "plane", "plane": key[1]})
-                return
+            if selecting and key[0] == "plane" and not self.busy:
+                self.choose_reference({"kind": "plane", "plane": key[1]})
+            return
+        self.preselection.clear()
         if self.sketch_display.tree_selected(key):
             return
+        # Keep QtInteractor's render signal enabled while clearing old colors.
+        self._syncing = True
+        try:
+            self.viewport.select(None)
+        finally:
+            self._syncing = False
         self.selected_key = key
         self.selected_support = None
         if key[0] == "plane":
             self._plane_selected(key[1])
         elif key[0] == "feature" and self.viewport.data is not None:
-            self.viewport.clear_overlays()
-            ids = [face["index"] for face in self.visible_snapshot["faces"] if face["feature"] == key[1]]
-            colors = np.tile(BODY_COLOR, (len(self.viewport.data.triangles), 1))
-            colors[np.isin(self.viewport.data.face_ids, ids)] = SELECTED_COLOR
-            self.viewport.surface.cell_data["colors"] = colors
-            self.viewport.redraw()
+            self._highlight_feature(key[1])
         self.selection_label.setText(item.text(0))
         self._prompt()
+
+    def _highlight_feature(self, identifier):
+        ids = [f["index"] for f in self.visible_snapshot["faces"] if f["feature"] == identifier]
+        colors = np.tile(BODY_COLOR, (len(self.viewport.data.triangles), 1))
+        colors[np.isin(self.viewport.data.face_ids, ids)] = SELECTED_COLOR
+        self.viewport.surface.cell_data["colors"] = colors
+        self.viewport.redraw()
 
     def _plane_selected(self, plane):
         self.selected_support = {"plane": plane}
@@ -376,7 +433,9 @@ class ViewerWindow(QMainWindow):
         elif self.history:
             frame = PLANES[plane]
             self.viewport.clear_overlays()
-            self.viewport.polyline(to_world(frame, [[-12,-12],[12,-12],[12,12],[-12,12],[-12,-12]]), "#ffd36b", 3)
+            self.viewport.polyline(to_world(frame, [[-12,-12],[12,-12],[12,12],[-12,12],[-12,-12]]), "#ffae3c", 3)
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(self.items[("plane", plane)])
             self.viewport.redraw()
             self.selection_label.setText(f"{plane} plane")
         self._prompt()
@@ -390,12 +449,13 @@ class ViewerWindow(QMainWindow):
             self.selection_label.setText(f"{selection.kind.title()} {selection.index + 1}")
             if selection.kind == "face":
                 face = self.visible_snapshot["faces"][selection.index]
-                if face["planar"]:
+                reason = support_error(self.visible_snapshot, face)
+                if not reason:
                     self.selected_support = {"feature": face["feature"], "role": face["role"]}
                 if self.state == "AwaitSupport" and self.selected_support:
                     self._open_sketch(self.selected_support)
                 elif self.state == "AwaitSupport":
-                    self.statusBar().showMessage("Select a planar face or a reference plane.")
+                    self.statusBar().showMessage(reason)
                     return
                 item = self.items.get(("feature", face["feature"]))
                 if item:
@@ -404,10 +464,12 @@ class ViewerWindow(QMainWindow):
                     self._syncing = False
         else:
             self.selection_label.setText("No selection")
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(None)
         self._prompt()
 
     def _edit_item(self, item, column=0):
-        if self.panel or self.busy:
+        if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
         if kind == "sketch":
@@ -431,11 +493,14 @@ class ViewerWindow(QMainWindow):
     def start_sketch(self):
         if self.busy or self.panel or not self.history:
             return
+        self.preselection.clear()
         if self.selected_support:
             self._open_sketch(self.selected_support)
         else:
             self.state = "AwaitSupport"
-            self.viewport.mode = "face"
+            self._saved_mode = self.viewport.mode
+            self._selection_mode("face")
+            self.viewport.select(None)
             self._set_busy(False)
             self._prompt()
 
@@ -457,6 +522,7 @@ class ViewerWindow(QMainWindow):
                 frame = faces[0]["frame"]
             sketch = self.draft_document.add_sketch(support, [])
         self._before_sketch_camera = (deepcopy(tuple(self.viewport.camera_position)), self.viewport.camera.parallel_scale)
+        self.preselection.clear()
         self.state = "Sketcher"
         self.sketch_display.suspend()
         self.viewport.enter_sketch(frame)
@@ -509,6 +575,8 @@ class ViewerWindow(QMainWindow):
     def start_feature(self, kind, identifier=None):
         if self.panel or self.busy or not self.history:
             return
+        self.preselection.clear()
+        self.viewport.cancel_navigation()
         document = self.history.document
         self.draft_document = document.clone()
         if identifier is None:
@@ -597,12 +665,12 @@ class ViewerWindow(QMainWindow):
                 else:
                     self.visible_snapshot = snapshot
                     self.preview_active = True
+                    self.panel.set_preview(True)
                     self.feature_view.refresh()
                     self.viewport.show_snapshot(snapshot)
                     self.sketch_display.refresh()
                     if self.viewport.data is not None:
-                        self.viewport.surface.cell_data["colors"] = np.tile(SELECTED_COLOR, (len(self.viewport.data.triangles),1))
-                        self.viewport.redraw()
+                        self._highlight_feature(feature["id"])
                     self.panel.error.clear()
                     self.statusBar().showMessage("Preview ready. Choose OK to commit, or Cancel to discard.")
             self._evaluate(document, complete, f"Updating {feature['name']}…")
@@ -613,6 +681,7 @@ class ViewerWindow(QMainWindow):
         panel = self.panel
         if self.busy or not isinstance(panel, FeaturePanel):
             return
+        panel.set_preview(False)
         selecting = panel.target in ("direction", "axis")
         ref = panel.reference()
         # The final body can hide or consume an input edge. Rebuild the input
@@ -640,11 +709,19 @@ class ViewerWindow(QMainWindow):
         self._prompt()
 
     def _end_panel(self):
+        self.viewport.cancel_navigation()
+        self.viewport.set_tool_cursor(None)
+        if self._saved_mode is not None:
+            self._selection_mode(self._saved_mode)
+            self._saved_mode = None
         if self.feature_view:
             self.feature_view.close()
             self.feature_view = self.viewport.feature_view = None
             self.reference_snapshot = None
             self._profile_curves.clear()
+        # hide() can synchronously dispatch focus and mouse events. Suspend
+        # both feature selection and idle picking until teardown is complete.
+        self.state = "Closing"
         panel, self.panel = self.panel, None
         if isinstance(panel, SketchEditor):
             panel.shutdown()
@@ -669,7 +746,10 @@ class ViewerWindow(QMainWindow):
             self._show_document()
 
     def escape(self):
-        self.viewport.pointer.cancel()
+        was_navigating = self.viewport.navigation.mode
+        self.viewport.cancel_navigation()
+        if was_navigating:
+            return
         if self.busy:
             self.cancel_command()
             return
@@ -717,6 +797,7 @@ class ViewerWindow(QMainWindow):
             self._reset(sample_document())
 
     def toggle_tree(self):
+        self.preselection.clear()
         self.tree.setVisible(not self.tree.isVisible())
 
     def properties(self):

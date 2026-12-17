@@ -54,7 +54,11 @@ class TreeTextDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.strokePath(path, QPen(QColor("#24374a"), 2))
         brush = index.data(Qt.ItemDataRole.ForegroundRole)
-        color = "#fff2b6" if option.state & QStyle.StateFlag.State_Selected else "#edf3fa"
+        selected = option.state & QStyle.StateFlag.State_Selected
+        color = "#fff2b6" if selected else "#edf3fa"
+        tree = self.parent()
+        if not selected and tree.preselected and index.data(Qt.ItemDataRole.UserRole) == tree.preselected:
+            color = tree.preselection_color
         painter.fillPath(path, brush or QColor(color))
         painter.restore()
 
@@ -62,6 +66,7 @@ class TreeTextDelegate(QStyledItemDelegate):
 class SpecificationTree(QTreeWidget):
     def __init__(self, parent):
         super().__init__(parent)
+        self.preselected = self.preselection_color = None
         self.setHeaderHidden(True)
         self.setItemDelegate(TreeTextDelegate(self))
         self.setFrameShape(QTreeWidget.Shape.NoFrame)
@@ -81,6 +86,11 @@ class SpecificationTree(QTreeWidget):
         """)
         self.expanded.connect(self.schedule_mask)
         self.collapsed.connect(self.schedule_mask)
+
+    def set_preselection(self, key, color=None):
+        """Tint a linked row without selecting it or expanding its ancestors."""
+        self.preselected, self.preselection_color = key, color
+        self.viewport().update()
 
     def schedule_mask(self):
         QTimer.singleShot(0, self.update_mask)

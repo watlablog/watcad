@@ -92,3 +92,27 @@ def test_control_middle_zoom_and_modifier_changes():
     pointer.cancel()
     pointer.press("middle", 0, 0, ctrl=True)
     assert pointer.release("middle", 0, 0) is None
+
+
+def test_mode_changes_on_press_and_release_before_the_captured_drag():
+    pointer = PointerState()
+    assert pointer.mode is None
+    pointer.press("left", 0, 0)
+    pointer.move(3, 0)
+    assert pointer.mode is None
+    pointer.move(4, 0)
+    assert pointer.mode == "rotate"
+    pointer.release("left", 4, 0)
+    assert pointer.mode is None
+    pointer.press("middle", 2, 5)
+    assert pointer.mode == "pan"
+    pointer.press("right", 2, 5)
+    assert pointer.mode == "rotate"
+    pointer.release("right", 2, 5)
+    assert pointer.mode == "zoom"
+    pointer.press("left", 2, 5)
+    pointer.move(18, 5)
+    pointer.release("left", 18, 5)
+    assert pointer.mode == "pan"
+    pointer.cancel()
+    assert pointer.mode is None

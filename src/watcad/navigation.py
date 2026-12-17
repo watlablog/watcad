@@ -28,6 +28,17 @@ class PointerState:
         self.segment_dragged = False
         self.zoom_armed = False
 
+    @property
+    def mode(self):
+        """The gesture a drag will perform. A left click is still a pick."""
+        if "middle" in self.buttons:
+            if self.buttons & {"left", "right"}:
+                return "rotate"
+            return "zoom" if self.zoom_armed or self.ctrl else "pan"
+        if "left" in self.buttons and self.segment_dragged:
+            return "rotate"
+        return None
+
     def move(self, x: float, y: float, ctrl=None):
         if not self.buttons:
             return None
@@ -39,13 +50,8 @@ class PointerState:
         self.dragged = self.segment_dragged = True
         dx, dy = x - self.last[0], y - self.last[1]
         self.last = (x, y)
-        if "middle" in self.buttons:
-            if self.buttons & {"left", "right"}:
-                return "rotate", dx, dy
-            return ("zoom" if self.zoom_armed or self.ctrl else "pan"), dx, dy
-        if "left" in self.buttons:
-            return "rotate", dx, dy
-        return None
+        mode = self.mode
+        return (mode, dx, dy) if mode else None
 
     def release(self, button: str, x: float, y: float):
         if button not in self.buttons:

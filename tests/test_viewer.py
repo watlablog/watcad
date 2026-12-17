@@ -338,3 +338,76 @@ def test_global_axes_stay_top_right_and_follow_camera(window, cases):
     artifacts = os.environ.get("WATCAD_GUI_ARTIFACTS")
     if artifacts:
         window.grab().save(str(Path(artifacts) / "viewer-global-axes.png"))
+
+
+def test_navigation_overlay_center_size_and_cursor_transitions(window):
+    v = window.viewport
+    middle, left, none = Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    press, move, release = QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease
+    v.set_tool_cursor(Qt.CursorShape.CrossCursor)
+    active = []
+    v.navigation_changed.connect(active.append)
+    guide = v.navigation
+    assert guide.isHidden() and guide.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    mouse(v, press, (312, 120), middle, middle)
+    assert guide.isVisible() and guide.mode == "pan"
+    assert v.cursor().shape() == Qt.CursorShape.SizeAllCursor
+    axes = guide.axes()
+    mouse(v, move, (373, 138), none, middle)
+    assert np.allclose(guide.axes(), axes)
+    assert np.allclose(v.qt_position(v.rotation_center), [v.width()/2, v.height()/2])
+    mouse(v, press, (373, 138), left, middle | left)
+    assert guide.mode == "rotate" and not v.cursor().pixmap().isNull()
+    axes = guide.axes()
+    mouse(v, move, (398, 163), none, middle | left)
+    assert not np.allclose(guide.axes(), axes)
+    window.resize(910, 625)
+    QApplication.processEvents()
+    assert guide.geometry() == v.rect()
+    assert not guide.grab().isNull()
+    mouse(v, release, (398, 163), left, middle)
+    assert guide.mode == "pan"
+    mouse(v, press, (398, 163), left, middle | left)
+    mouse(v, release, (398, 163), left, middle)
+    assert guide.mode == "zoom" and not v.cursor().pixmap().isNull()
+    mouse(v, release, (398, 163), middle, none)
+    assert guide.isHidden() and v.cursor().shape() == Qt.CursorShape.CrossCursor
+    assert active == [True, False]
+    mouse(v, press, (390, 155), left, left)
+    mouse(v, move, (392, 155), none, left)
+    assert guide.isHidden()
+    mouse(v, move, (394, 155), none, left)
+    assert guide.mode == "rotate"
+    QApplication.sendEvent(v, QEvent(QEvent.Type.FocusOut))
+    assert guide.isHidden() and not v.pointer.buttons
+
+
+def test_scroll_pinch_pivot_and_expiry_do_not_interrupt_new_gesture(window):
+    v = window.viewport
+    center = QPointF(220, 210)
+    none, middle = Qt.MouseButton.NoButton, Qt.MouseButton.MiddleButton
+    modifiers = Qt.KeyboardModifier.NoModifier
+
+    def wheel(px, angle, phase):
+        QApplication.sendEvent(v, QWheelEvent(center, center, QPoint(*px), QPoint(0, angle),
+                                              none, modifiers, phase, False))
+
+    wheel((8, -10), 0, Qt.ScrollPhase.ScrollUpdate)
+    assert v.navigation.mode == "pan"
+    wheel((0, 0), 0, Qt.ScrollPhase.ScrollEnd)
+    assert v.navigation.isHidden()
+    gesture = QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture, QPointingDevice.primaryPointingDevice(),
+                                  2, center, center, center, .1, QPointF())
+    QApplication.sendEvent(v, gesture)
+    assert v.navigation.mode == "zoom"
+    QTest.qWait(320)
+    assert v.navigation.isHidden()
+    wheel((0, 0), 120, Qt.ScrollPhase.NoScrollPhase)
+    assert v.navigation.mode == "zoom"
+    mouse(v, QEvent.Type.MouseButtonPress, (220, 210), middle, middle)
+    QTest.qWait(320)
+    assert v.navigation.mode == "pan"
+    mouse(v, QEvent.Type.MouseButtonRelease, (220, 210), middle, none)
+    assert v.navigation.mode == "pivot" and not v.navigating
+    QTest.qWait(480)
+    assert v.navigation.isHidden()

@@ -168,9 +168,9 @@ def test_annotation_layers_hit_boxes_and_manual_placement(editor, app):
     d.cancel()
     editor.tool = "Select"
     d.pointer("hover", [6, -4], False)
-    assert "Double-click" in editor.view.setToolTip.call_args.args[0]
+    assert "Double-click" in d.tooltip
     d.pointer("hover", [100, 80], False)
-    editor.view.setToolTip.assert_called_with("")
+    assert not d.tooltip
 
 
 def test_four_hole_sketch_stacks_projected_dimensions_without_mutation(editor, app):

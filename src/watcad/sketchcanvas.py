@@ -3,10 +3,11 @@
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from . import sketch as sk
+from .chrome import tool_icon
 
 
 NORMAL = "#f1f3f5"
@@ -14,6 +15,28 @@ SELECTED = "#ff9d24"
 HOVER = "#59dfff"
 FIXED = "#65e58a"
 ERROR = "#ff5959"
+SYMBOLS = {
+    "coincident": "●", "horizontal": "H", "vertical": "V", "parallel": "∥",
+    "perpendicular": "⊥", "concentric": "◎", "tangent": "T", "equal": "=",
+    "symmetry": "≡", "fix": "F", "midpoint": "M",
+}
+SNAP_SYMBOLS = {**SYMBOLS, "origin": "⊕", "center": "◎", "intersection": "×",
+                "point": "●", "endpoint": "□"}
+
+
+def _scissors(ratio):
+    """Put the trim hotspot at the blade crossing, with a light and dark outline."""
+    image = QPixmap(round(28 * ratio), round(28 * ratio))
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for width, color in ((4, "#122943"), (1.8, NORMAL)):
+            painter.setPen(QPen(QColor(color), width))
+            for sign in (-1, 1):
+                painter.drawLine(QPointF(4, 12 + 8*sign), QPointF(20, 12 - 5*sign))
+                painter.drawEllipse(QPointF(22, 12 - 6*sign), 3.5, 3.5)
+    return QCursor(image, 14, 12)
 
 
 class SketchCanvas(QWidget):
@@ -27,6 +50,8 @@ class SketchCanvas(QWidget):
         self.setGeometry(editor.view.rect())
         self.background = None
         self.current = None
+        self.trim_cursor = _scissors(self.devicePixelRatioF())
+        self.tool_icons = {tool: tool_icon(tool.title()) for tool in editor.drawing}
         self.show()
 
     def refresh(self, sketch):
@@ -126,17 +151,64 @@ class SketchCanvas(QWidget):
             else:
                 painter.drawLine(QPointF(x, 0), QPointF(x, self.height()))
 
-    def badge(self, painter, point, text):
+    def badge(self, painter, point, text, warning=False):
         width = painter.fontMetrics().horizontalAdvance(text) + 16
         x, y = point.x()+17, point.y()+17
         if x + width > self.width():
             x = point.x()-17-width
+        if warning and "center" in self.editor.preview:
+            center = self.point(self.editor.preview["center"])
+            if point.y() < center.y() and point.y() > 44:
+                y = point.y()-42
+            if point.x() < center.x() and point.x() > width + 18:
+                x = point.x()-17-width
         if y + 25 > self.height():
-            y = point.y()-42
+            y = point.y() - (42 if warning else 64)
+        elif not warning and point.y() <= 34:
+            y = point.y()+40
         box = QRectF(max(0, x), max(0, y), width, 23)
-        painter.fillRect(box, QColor(11, 31, 52, 224))
+        painter.fillRect(box, QColor("#9a292a") if warning else QColor(11, 31, 52, 224))
         painter.setPen(QColor("#ecfaff"))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+    def symbol(self, painter, point, *, tool=None, snap=None):
+        # Keep the tool and inference separated from the pointer and the value.
+        offset = 14 if tool else -34
+        if point.x() < 36:
+            offset = 14 if tool else 37
+        elif point.x() > self.width() - 36:
+            offset = -34 if tool else -57
+        x = max(0, min(self.width() - 20, point.x() + offset))
+        y = point.y() - 34 if point.y() > 34 else point.y() + 14
+        rect = QRectF(x, y, 20, 20)
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#e3edf6" if tool else "#123352"))
+        painter.drawRoundedRect(rect, 4, 4)
+        if tool:
+            self.tool_icons[tool].paint(painter, rect.toRect())
+        else:
+            painter.setPen(QColor(HOVER))
+            font = painter.font()
+            font.setBold(True)
+            font.setPixelSize(14)
+            painter.setFont(font)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, SNAP_SYMBOLS[snap])
+        painter.restore()
+
+    def snap(self, painter, pick):
+        if not pick or not pick.kind:
+            return
+        for ref in pick.refs:
+            self.highlight(painter, ref, HOVER)
+        painter.setPen(QPen(QColor(HOVER), 1, Qt.PenStyle.DashLine))
+        for start, end in pick.guides:
+            a, b = self.point(start), self.point(end)
+            delta = b - a
+            extra = delta * (28 / max(1., math.hypot(delta.x(), delta.y())))
+            painter.drawLine(a - extra, b + extra)
+        self.marker(painter, pick.xy, HOVER, 6)
+        self.symbol(painter, self.point(pick.xy), snap=pick.kind)
 
     def preview(self, painter):
         editor = self.editor
@@ -148,6 +220,10 @@ class SketchCanvas(QWidget):
                 if identifier in editor.removed:
                     painter.setPen(QPen(QColor(ERROR), 2))
                     painter.drawLine(rect.bottomLeft(), rect.topRight())
+            if editor.trim_warning:
+                self.badge(painter, self.point(editor.raw), editor.trim_warning, warning=True)
+        if editor.drag_pick and not editor.hover_error:
+            self.snap(painter, editor.drag_pick)
         if editor.provisional:
             for curve in editor.provisional:
                 self.curve(painter, curve, SELECTED)
@@ -155,22 +231,10 @@ class SketchCanvas(QWidget):
             return
         xy, tool, pick = editor.hover, editor.tool, editor.pick
         cursor = self.point(xy)
-        if pick and pick.kind:
-            for ref in pick.refs:
-                self.highlight(painter, ref, HOVER)
-            painter.setPen(QPen(QColor(HOVER), 1, Qt.PenStyle.DashLine))
-            for start, end in pick.guides:
-                a, b = self.point(start), self.point(end)
-                # Extend beyond the solid preview to keep inferred directions
-                # visible even when the new line lies exactly on the guide.
-                delta = b - a
-                extra = delta * (28 / max(1., math.hypot(delta.x(), delta.y())))
-                painter.drawLine(a - extra, b + extra)
-            self.marker(painter, xy, HOVER, 6)
         painter.setPen(QPen(QColor(NORMAL), 1))
         painter.drawLine(cursor-QPointF(9, 0), cursor+QPointF(9, 0))
         painter.drawLine(cursor-QPointF(0, 9), cursor+QPointF(0, 9))
-        text = f"X {xy[0]:.2f}   Y {xy[1]:.2f}"
+        text = ""
         if editor.pending:
             a = editor.pending[-1]
             self.marker(painter, a, HOVER)
@@ -185,8 +249,6 @@ class SketchCanvas(QWidget):
                     pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
                 painter.drawRect(QRectF(self.point(a), cursor).normalized())
-                if length*editor.scale < 2:
-                    painter.drawRect(QRectF(cursor.x()+7, cursor.y()-16, 14, 10))
             elif tool in ("circle", "arc"):
                 center = editor.pending[0]
                 painter.setPen(QPen(QColor(HOVER), 1, Qt.PenStyle.DashLine))
@@ -209,11 +271,17 @@ class SketchCanvas(QWidget):
                 text = f"L {length:.2f} mm   {math.degrees(angle):.2f}°"
                 if tool == "profile" and len(editor.pending) > 1:
                     self.marker(painter, editor.pending[0], HOVER)
-                    if math.dist(xy, editor.pending[0]) < sk.DIST_TOL:
-                        text = "Close profile"
-        if pick and pick.label:
-            text += "   ·   " + pick.label
-        self.badge(painter, cursor, text)
+        # Input has focus. Keep the pending shape visible without a duplicate
+        # value or a snap symbol at the numeric editor's position.
+        if editor.input:
+            return
+        if editor.closing_profile:
+            self.marker(painter, editor.pending[0], HOVER, 10)
+        else:
+            self.snap(painter, pick)
+        self.symbol(painter, cursor, tool=tool)
+        if text:
+            self.badge(painter, cursor, text)
 
     def paintEvent(self, event):
         editor = self.editor
@@ -237,9 +305,10 @@ class SketchCanvas(QWidget):
             font = painter.font()
             font.setPointSize(11)
             painter.setFont(font)
-            if editor.preselection:
+            if editor.preselection and not editor.view.navigating:
                 self.highlight(painter, editor.preselection, HOVER)
             for ref in editor.selection:
                 self.highlight(painter, ref, SELECTED)
-            self.preview(painter)
-            editor.dimensions.paint_preview(painter)
+            if not editor.view.navigating and (not editor.hover_hidden or editor.input):
+                self.preview(painter)
+                editor.dimensions.paint_preview(painter)

@@ -6,7 +6,7 @@ from dataclasses import replace
 import math
 
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
 from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QFrame, QPushButton
 
 from .cadview import to_world
@@ -88,6 +88,7 @@ class SketchEditor(QObject):
         self.timer.timeout.connect(self.poll)
         self.timer.start(16)
         self.annotations = SketchCanvas(self)
+        self.view.installEventFilter(self)
         self.draw()
 
     @property
@@ -142,16 +143,21 @@ class SketchEditor(QObject):
     def open_input(self, fields, callback, title="Numeric Input"):
         self.close_input()
         self.input = NumericInput(self, fields, callback, title)
+        self.annotations.update()
+        self.feedback()
 
     def close_input(self):
         if self.input is not None:
             widget, self.input = self.input, None
             widget.hide()
             widget.deleteLater()
+            self.annotations.update()
+            self.feedback()
         self.view.setFocus()
 
     def shutdown(self):
         self.closed = True
+        self.view.removeEventFilter(self)
         self.queue.clear()
         self.timer.stop()
         self.worker.close()
@@ -159,20 +165,29 @@ class SketchEditor(QObject):
         self.close_input()
         self.annotations.hide()
         self.annotations.deleteLater()
+        self.view.set_tool_cursor(None)
 
     def show_error(self, text, identifiers=()):
         self.problem = list(identifiers)
         self.draw()
         self.window.statusBar().showMessage(text)
 
+    @property
+    def closing_profile(self):
+        return (not self.hover_hidden and self.tool == "profile" and len(self.pending) > 1
+                and self.hover is not None and math.dist(self.hover, self.pending[0]) < sk.DIST_TOL)
+
     def prompt(self):
         if self.solving:
             return "Solving sketch constraints…"
+        if self.input:
+            return "Enter a value. Press Enter to apply or Esc to cancel."
+        if self.hover_error:
+            return self.hover_error
         if self.dimensions.active:
             return self.dimensions.prompt()
-        counts = {"horizontal":1, "vertical":1, "fix":1, "symmetry":3}
         if self.tool in CONSTRAINTS or self.tool in DIMENSIONS:
-            required = counts.get(self.tool, 1 if self.tool in ("dimension","length","radius","diameter") else 2)
+            required = 1 if self.tool == "dimension" else sk.constraint_count(self.tool)
             count = len([r for r in self.selection if r[0] != "c"])
             if self.tool == "dimension" and count:
                 required = 2
@@ -196,16 +211,37 @@ class SketchEditor(QObject):
                 "trim": "Hover to preview removal. Click the red segment to trim.",
             }.get(self.tool, "")
             if self.tool in self.drawing:
-                text += "  N for numbers. Shift disables snapping."
+                if self.closing_profile:
+                    text = "Click to close the profile."
+                elif self.pick and self.pick.kind:
+                    text = f"{self.pick.label}  ·  {text}  Shift disables snapping."
+                else:
+                    text += "  N for numbers. Shift disables snapping."
+            elif self.tool == "trim" and self.preview:
+                text = f"{self.trim_warning}." if self.trim_warning else "Click to remove the red segment."
+                if self.removed:
+                    text += f" {len(self.removed)} constraint(s) to remove: " + ", ".join(map(str, self.removed))
+            elif self.drag_pick:
+                text = "Drag to move the point. Shift disables snapping."
+                if self.drag_pick.kind:
+                    text = f"{self.drag_pick.label}  ·  {text}"
+            elif self.dimensions.tooltip:
+                text = self.dimensions.tooltip
         if self.repeat:
             text += "  Repeat · Esc to stop."
         dof = self.session.result.dof
         return text + f"  |  {'Fully constrained' if dof == 0 else f'Under-constrained: {dof} DOF'}"
 
-    def clear_guides(self):
+    def clear_hover(self):
         self.picker.reset()
-        self.hover = self.raw = self.pick = self.preselection = self.preview = None
+        self.dimensions.clear_hover()
+        self.hover_error = self.trim_warning = ""
+        self.hover_hidden = False
+        self.hover = self.raw = self.pick = self.drag_pick = self.preselection = self.preview = None
         self.cuts, self.removed = [], []
+
+    def clear_guides(self):
+        self.clear_hover()
         self.anchored = False
         self.numeric_anchor = self.numeric_arc_start = False
         self.pending, self.picks = [], []
@@ -226,12 +262,18 @@ class SketchEditor(QObject):
         selecting = tool in CONSTRAINTS or tool in DIMENSIONS
         # A newly drawn rectangle has all four lines highlighted. No command
         # accepts that whole group as a single constraint or dimension.
-        if selecting and len(self.selection) <= 3:
-            self.selection[:] = [r for r in self.selection if r[0] != "c"]
-        else:
-            self.selection.clear()
+        prior = self.selection.copy()
+        self.selection.clear()
+        if selecting and len(prior) <= (2 if tool == "dimension" else sk.constraint_count(tool)):
+            for ref in prior:
+                if ref[0] == "c":
+                    continue
+                self.hover_error = self.selection_error(ref, False)
+                if self.hover_error:
+                    break
+                self.selection.append(ref)
         self.draw()
-        if selecting:
+        if selecting and not self.hover_error:
             self.try_constraint()
 
     def finish_operation(self):
@@ -254,11 +296,78 @@ class SketchEditor(QObject):
         self.annotations.refresh(sketch or self.sketch)
         if self.input:
             self.input.raise_()
-        cursor = Qt.CursorShape.CrossCursor if self.tool in self.drawing else Qt.CursorShape.ArrowCursor
-        self.view.setCursor(cursor)
         self.window.sketch_tools.sync(self)
-        self.window.selection_label.setText(f"{len(self.selection)} selected")
-        self.window.statusBar().showMessage(self.prompt())
+        self.feedback()
+
+    def feedback(self):
+        if self.closed or self.view.navigating or self.window.busy:
+            return
+        cursor = Qt.CursorShape.ArrowCursor
+        if self.hover_error or self.dimensions.hover_error:
+            cursor = Qt.CursorShape.ForbiddenCursor
+        elif self.tool == "trim":
+            cursor = self.annotations.trim_cursor
+        elif self.tool in self.drawing:
+            cursor = Qt.CursorShape.CrossCursor
+        elif self.dimensions.active:
+            cursor = Qt.CursorShape.PointingHandCursor if self.dimensions.candidate else Qt.CursorShape.SizeAllCursor
+        elif self.drag_ref and self.drag_ref != sk.ORIGIN:
+            cursor = Qt.CursorShape.ClosedHandCursor
+        elif self.preselection and self.preselection != sk.ORIGIN:
+            if self.tool != "Select":
+                cursor = Qt.CursorShape.PointingHandCursor
+            else:
+                cursor = Qt.CursorShape.SizeAllCursor if self.preselection[0] == "c" else Qt.CursorShape.OpenHandCursor
+        self.view.set_tool_cursor(cursor)
+        label = f"{len(self.selection)} selected"
+        if self.tool in self.drawing and not self.pending and self.hover is not None and not self.hover_hidden:
+            label = f"X {self.hover[0]:.2f}   Y {self.hover[1]:.2f}"
+        self.window.selection_label.setText(label)
+        text = self.prompt()
+        bar = self.window.statusBar()
+        if text != bar.currentMessage():
+            bar.showMessage(text)
+
+    def suspend_hover(self):
+        if self.preselection and self.preselection[0] == "c":
+            self.annotations.background = None
+        # Keep the last coordinates for numeric entry from the toolbar.
+        last = self.hover
+        self.clear_hover()
+        self.hover, self.hover_hidden = last, True
+        self.annotations.update()
+
+    def eventFilter(self, obj, event):
+        if obj is self.view and not self.closed:
+            kind = event.type()
+            if kind == QEvent.Type.Leave and self.view._left_start is None:
+                self.suspend_hover()
+                self.feedback()
+            elif kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.UngrabMouse):
+                self.suspend_hover()
+                if self.drag_ref is not None and not self.solving:
+                    # An interrupted drag has no matching release. Restore
+                    # labels and solved positions without pushing an undo step.
+                    self.worker.cancel()
+                    self.session.sketch = self.drag_before
+                    self.drag_ref = self.drag_label = self.drag_before = None
+                    self.draw()
+                else:
+                    self.feedback()
+        return False
+
+    def navigation_changed(self, active):
+        """Suspend transients while preserving the command, placed points and chosen references."""
+        if self.closed:
+            return
+        if active:
+            self.suspend_hover()
+            self.window.selection_label.setText(f"{len(self.selection)} selected")
+        else:
+            point = self.view.navigation_position
+            if point is not None and self.view.rect().contains(point.toPoint()) and not self.input:
+                self.pointer("hover", *self.view.plane_coordinates(point.x(), point.y()), False)
+            self.feedback()
 
     def hit(self, xy, include_labels=True):
         if include_labels:
@@ -302,10 +411,14 @@ class SketchEditor(QObject):
                                      grid=self.spacing if self.grid else None, auto=self.auto, bypass=bypass)
         self.hover = self.pick.xy
         self.annotations.update()
+        self.feedback()
 
     def shift_changed(self, pressed):
         if not self.solving:
-            self.refresh_pick(bypass=pressed)
+            if self.drag_pick and self.drag_ref:
+                self.select_or_drag("move", self.raw, True, pressed)
+            else:
+                self.refresh_pick(bypass=pressed)
 
     def defer(self, callback, move=False):
         # Coalesce only adjacent motion events. Preserve both edges of every click.
@@ -363,7 +476,12 @@ class SketchEditor(QObject):
             return
         self.update_transform()
         raw = [h, v]
-        if self.input or self.dimensions.pointer(stage, raw, dragged):
+        if self.input or (self.view.navigating and stage == "hover"):
+            return
+        self.hover_hidden = False
+        if self.dimensions.pointer(stage, raw, dragged):
+            if stage != "release" or self.dimensions.hover_error:
+                self.feedback()
             return
         if self.tool in self.drawing:
             if stage == "release" and self.anchored and not dragged:
@@ -384,17 +502,29 @@ class SketchEditor(QObject):
             return
         if stage == "hover":
             ref = self.hit(raw, include_labels=self.tool == "Select")
+            self.hover_error = ""
+            if self.tool != "Select" and ref:
+                self.hover_error = self.selection_error(ref, shift)
+                if self.hover_error:
+                    ref = None
             if ref != self.preselection:
                 old, self.preselection = self.preselection, ref
                 if any(r and r[0] == "c" for r in (old, ref)):
                     self.annotations.background = None
                 self.annotations.update()
+            self.feedback()
             return
         if self.tool == "Select":
             self.select_or_drag(stage, raw, dragged, shift)
         elif stage == "release":
             ref = self.hit(raw, include_labels=False)
             if ref:
+                self.hover_error = self.selection_error(ref, shift)
+                self.preselection = None
+                if self.hover_error:
+                    self.feedback()
+                    self.annotations.update()
+                    return
                 if ref not in self.selection:
                     self.selection.append(ref)
                 elif shift:
@@ -403,9 +533,25 @@ class SketchEditor(QObject):
                 self.draw()
                 self.try_constraint()
 
+    def selection_error(self, ref, shift):
+        if shift and ref in self.selection:
+            return ""
+        if self.tool == "dimension":
+            if len(self.selection) >= 2:
+                return "Select at most two elements."
+            if ref in self.selection:
+                return "Select a different element."
+            return ""
+        try:
+            sk.check_selection(self.sketch, self.tool, [*self.selection, ref], partial=True)
+        except sk.SketchError as error:
+            return str(error)
+        return ""
+
     def select_or_drag(self, stage, raw, dragged, shift):
         if stage == "press":
             ref = self.hit(raw)
+            self.clear_hover()
             if ref is None:
                 self.selection.clear()
             elif shift:
@@ -420,11 +566,12 @@ class SketchEditor(QObject):
             self.draw()
             return
         ref = self.drag_ref
-        if not ref or ref == sk.ORIGIN:
-            return
         if stage == "release":
-            self.drag_ref = None
-        if not dragged:
+            self.drag_ref = self.drag_pick = None
+            self.hover_error = ""
+            self.feedback()
+            self.annotations.update()
+        if not ref or ref == sk.ORIGIN or not dragged:
             return
         if ref[0] == "c":
             after = deepcopy(self.drag_before)
@@ -442,6 +589,10 @@ class SketchEditor(QObject):
         if sk.is_point(before, ref):
             target = self.picker.pick(before, raw, 1/self.scale, "point", [],
                                       grid=self.spacing if self.grid else None, auto=self.auto, bypass=shift, exclude=ref)
+            if stage == "move":
+                self.raw, self.drag_pick = raw, target
+                self.annotations.update()
+                self.feedback()
             targets = (ref, target.xy)
         elif ref[0] == "e":
             refs = sk.endpoints(before, ref)
@@ -454,8 +605,15 @@ class SketchEditor(QObject):
             return
 
         def preview(result, error):
-            if not self.closed and self.drag_ref == ref and not error and result.success:
-                self.draw(result.sketch)
+            if self.closed or self.drag_ref != ref:
+                return
+            if error or not result.success:
+                self.hover_error = error or "Cannot move here without breaking constraints."
+                self.feedback()
+                self.annotations.update()
+                return
+            self.hover_error = ""
+            self.draw(result.sketch)
 
         def released(result, error):
             self.solving = False
@@ -475,31 +633,33 @@ class SketchEditor(QObject):
 
     def trim(self, stage, raw):
         ref = self.hit(raw, include_labels=False)
+        self.raw = raw
         self.preview = None
+        self.trim_warning = ""
         self.cuts, self.removed = [], []
         self.annotations.update()
         if not ref or ref[0] != "e":
-            self.window.statusBar().showMessage(self.prompt())
+            self.feedback()
             return
         try:
             candidate, self.preview, self.removed = sk.trim(self.sketch, ref, raw)
             self.cuts = sk.trim_intersections(self.sketch, ref)
-            message = "Click to remove the red segment."
-            if self.removed:
-                message += f" {len(self.removed)} constraint(s) to remove: " + ", ".join(map(str, self.removed))
-            self.window.statusBar().showMessage(message)
+            if not any(e["id"] == ref[1] for e in candidate["entities"]):
+                self.trim_warning = "Delete entire element"
+            self.feedback()
             if stage == "release":
                 self.apply(candidate)
         except ValueError as error:
             self.show_error(str(error))
 
     def create_click(self, xy, numeric=False):
+        self.hover_hidden = False
         pick = None if numeric else self.pick
         if self.tool != "point" and not self.pending:
             self.numeric_anchor = numeric
             self.pending, self.picks = [xy], [pick]
             self.hover = xy
-            self.window.statusBar().showMessage(self.prompt())
+            self.feedback()
             self.annotations.update()
             return
         if self.tool == "arc" and len(self.pending) == 1:
@@ -668,7 +828,7 @@ class SketchEditor(QObject):
             return
         refs = [r for r in self.selection if r[0] != "c"]
         kind = self.tool
-        required = 1 if kind in ("horizontal", "vertical", "fix") else 3 if kind == "symmetry" else 2
+        required = sk.constraint_count(kind)
         if len(refs) < required:
             return
         if len(refs) > required:
@@ -687,13 +847,16 @@ class SketchEditor(QObject):
         except ValueError as error:
             self.show_error(str(error))
 
-    def edit_dimension(self, identifier):
-        c=next(c for c in self.sketch["constraints"] if c["id"] == identifier)
-        if "value" not in c:
-            self.selection[:] = [("c", identifier)]
-            self.draw()
-            return
+    def edit_dimension(self, identifier, position=None):
+        c = next(c for c in self.sketch["constraints"] if c["id"] == identifier)
         self.close_input()
+        self.selection[:] = [("c", identifier)]
+        if position is not None:
+            self.hover = list(position)
+        self.draw()
+        if "value" not in c:
+            return
+
         def apply(v):
             candidate=deepcopy(self.sketch)
             changed=next(c for c in candidate["constraints"] if c["id"] == identifier)

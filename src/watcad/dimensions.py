@@ -8,18 +8,13 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 
 from . import sketch as sk
-from .sketchcanvas import ERROR, HOVER, SELECTED
+from .sketchcanvas import ERROR, HOVER, SELECTED, SYMBOLS
 
 
 DIMENSIONS = {
     "dimension": "Dimension", "length": "Length", "distance": "Distance",
     "dx": "Horizontal Distance", "dy": "Vertical Distance", "angle": "Angle",
     "radius": "Radius", "diameter": "Diameter",
-}
-SYMBOLS = {
-    "coincident": "●", "horizontal": "H", "vertical": "V", "parallel": "∥",
-    "perpendicular": "⊥", "concentric": "◎", "tangent": "T", "equal": "=",
-    "symmetry": "≡", "fix": "F", "midpoint": "M",
 }
 
 
@@ -239,23 +234,25 @@ class DimensionController:
 
     def __init__(self, editor):
         self.editor = editor
-        self.preview = None
-        self.tooltip = ""
+        self.preview = self.candidate = None
+        self.tooltip = self.hover_error = ""
 
     @property
     def active(self):
         return self.preview is not None
 
+    def clear_hover(self):
+        self.candidate = None
+        self.tooltip = self.hover_error = ""
+
     def cancel(self):
         self.preview = None
-        if self.tooltip:
-            self.editor.view.setToolTip("")
-            self.tooltip = ""
+        self.clear_hover()
 
     def begin(self, tool):
         editor = self.editor
         refs = [r for r in editor.selection if r[0] != "c"]
-        count = 1 if tool in ("dimension", "length", "radius", "diameter") else 2
+        count = 1 if tool == "dimension" else sk.constraint_count(tool)
         limit = 2 if tool == "dimension" else count
         if len(refs) < count or (tool == "dimension" and len(refs) == 1 and
                                  refs[0] in (sk.ORIGIN, sk.H_AXIS, sk.V_AXIS)):
@@ -265,10 +262,10 @@ class DimensionController:
             return
         self.tool, self.refs = tool, refs
         editor.preselection = None
+        self.clear_hover()
         try:
-            self._update(_anchor(editor.sketch, refs[0]), validate=True)
+            self.preview = self._measure_at(refs, _anchor(editor.sketch, refs[0]))
         except ValueError as error:
-            editor.selection.clear()
             editor.show_error(str(error))
             return
         # Place the first preview clear of the selected curve, even if numeric
@@ -280,16 +277,17 @@ class DimensionController:
         self.preview["label"] = editor.hover
         editor.draw()
 
-    def _update(self, label, validate=False):
+    def _measure_at(self, refs, label):
         sketch = self.editor.sketch
-        kind, refs = _infer(sketch, self.refs, label) if self.tool == "dimension" else (self.tool, self.refs)
-        if validate:
-            # Validate types before reading coordinates. A temporary record never
-            # advances the document's ID counter or changes its constraints.
-            sk.add_constraint(dict(sketch, constraints=[]), kind, refs, 1.0)
-        self.preview = {"kind": kind, "refs": refs, "label": list(label), "value": _measure(sketch, kind, refs)}
+        kind, refs = _infer(sketch, refs, label) if self.tool == "dimension" else (self.tool, refs)
+        sk.check_selection(sketch, kind, refs)
+        return {"kind": kind, "refs": refs, "label": list(label), "value": _measure(sketch, kind, refs)}
 
     def prompt(self):
+        if self.hover_error:
+            return self.hover_error
+        if self.candidate:
+            return f'Click to select the second element for {DIMENSIONS[self.candidate["kind"]]}.'
         prefix = "Select another element or click" if self.tool == "dimension" and len(self.refs) == 1 else "Click"
         return f'{prefix} to place {DIMENSIONS[self.preview["kind"]]}. Type a value or press N to edit. Esc cancels.'
 
@@ -303,6 +301,10 @@ class DimensionController:
     def numeric(self):
         if not self.active:
             return False
+        # Hover never adds an implicit reference to a numeric edit.
+        self.clear_hover()
+        self.editor.preselection = None
+        self.editor.annotations.update()
         kind = self.preview["kind"]
         field = "Value (deg)" if kind == "angle" else "Value (mm)"
         self.editor.open_input([(field, self.preview["value"])], lambda v: self._commit(v[field]), DIMENSIONS[kind])
@@ -320,9 +322,7 @@ class DimensionController:
                 text = f"{name}  ·  Drag to move"
                 if "value" in c:
                     text += "  ·  Double-click to edit"
-        if text != self.tooltip:
-            editor.view.setToolTip(text)
-            self.tooltip = text
+        self.tooltip = text
 
     def pointer(self, stage, raw, dragged):
         editor = self.editor
@@ -332,15 +332,21 @@ class DimensionController:
             return False
         if editor.input is not None:
             return True
-        previous = self.preview["kind"]
         editor.hover = list(raw)
-        self._update(raw)
+        self.preview = self._measure_at(self.refs, raw)
+        self.clear_hover()
         if self.tool == "dimension" and len(self.refs) == 1:
-            # A drag places the label even if it ends over another curve.
+            # Dragging places the first measure even when released over a curve.
             hit = None if dragged else editor.hit(raw, include_labels=False)
             editor.preselection = hit if hit not in self.refs else None
-        if stage == "release":
             if editor.preselection:
+                try:
+                    self.candidate = self._measure_at([*self.refs, hit], raw)
+                except ValueError as error:
+                    editor.preselection = None
+                    self.hover_error = str(error)
+        if stage == "release" and not self.hover_error:
+            if self.candidate:
                 self.cancel()
                 editor.selection.append(editor.preselection)
                 self.begin("dimension")
@@ -350,8 +356,6 @@ class DimensionController:
             except ValueError as error:
                 editor.show_error(str(error))
         else:
-            if self.preview["kind"] != previous:
-                editor.window.statusBar().showMessage(editor.prompt())
             editor.annotations.update()
         return True
 
@@ -390,10 +394,10 @@ class DimensionController:
     def paint_preview(self, painter):
         if not self.active:
             return
-        c, editor = self.preview, self.editor
+        c, editor = self.candidate or self.preview, self.editor
         center = editor.screen(c["label"])
-        if editor.preselection:
-            center += [24, -22]
+        if self.candidate:
+            center += [28, -24]
         painter.save()
         painter.setPen(QPen(QColor(HOVER), 1.3))
         _dimension_lines(painter, editor.sketch, editor.screen, c, center)
