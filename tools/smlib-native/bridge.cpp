@@ -14,6 +14,7 @@
 #include <SmBSplineCurve.h>
 #include <SmBrep.h>
 #include <SmCurve.h>
+#include <SmEdge.h>
 #include <SmFace.h>
 #include <SmPointClass.h>
 #include <SmPoly.h>
@@ -23,6 +24,7 @@
 
 #include <array>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -148,7 +150,7 @@ py::list section(SmBrep* brep)
     return result;
 }
 
-py::dict mesh(SmBrep* brep)
+py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr)
 {
     SmTArray<SmFace*> faces;
     check(SmApiGetFaces(brep, faces), "SmApiGetFaces");
@@ -200,7 +202,8 @@ py::dict mesh(SmBrep* brep)
     }
     SmTArray<SmPoint3d> edge_points;
     SmTArray<ULONG> counts;
-    SmTArray<SmEdge*> source_edges;
+    SmTArray<SmEdge*> local_edges;
+    auto& source_edges = ordered_edges ? *ordered_edges : local_edges;
     check(SmApiTessellateBoundaries(brep, 5, edge_points, counts, source_edges), "SmApiTessellateBoundaries");
     py::list boundaries;
     ULONG offset = 0;

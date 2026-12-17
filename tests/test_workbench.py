@@ -628,3 +628,76 @@ def test_live_profile_escape_keeps_submitted_segments(window):
     assert len(editor.session.undo_stack) == 2
     editor.undo()
     assert len(editor.sketch["entities"]) == 1
+
+
+def test_feature_direction_prefix_tree_esc_and_undo(window):
+    original = window.history.document.clone()
+    pocket = original.features[1]
+    window.start_feature("Pocket", pocket["id"])
+    panel = window.panel
+    panel.more.click()
+    panel.normal.click()
+    wait_ready(window)
+    assert panel.target == "direction" and window.visible_snapshot is window.reference_snapshot
+    assert window.reference_snapshot["metrics"]["volume"] == pytest.approx(60000)
+    window.tree.setCurrentItem(window.items[("plane", "YZ")])
+    assert panel.sketch.currentData() == pocket["sketch_id"] and panel.target == "direction"
+    assert "parallel" in window.statusBar().currentMessage()
+    window.tree.setCurrentItem(window.items[("plane", "XY")])
+    assert panel.reference() == {"kind": "plane", "plane": "XY"}
+    assert panel.target == "" and window.visible_snapshot is window.history.snapshot
+    panel.set_target("direction")
+    panel.preview.click()
+    wait_ready(window)
+    assert window.preview_active and not panel.target
+    panel.set_target("direction")
+    assert not window.preview_active
+    edge = next(e for e in window.reference_snapshot["edge_refs"] if e and abs(np.diff(e["points"], axis=0)[0, 2]) > 9)
+    ref = {"kind": "edge", "faces": edge["faces"]}
+    window.choose_reference(ref)
+    panel.ok.click()
+    wait_ready(window)
+    assert window.history.document.features[1]["direction_ref"] == ref
+    window.undo()
+    assert window.history.document == original
+    window.redo()
+    window.start_feature("Pocket", pocket["id"])
+    wait_ready(window)
+    panel = window.panel
+    assert panel.reference() == ref and panel.more.isChecked() and panel.ok.isEnabled()
+    panel.set_target("direction")
+    QTest.keyClick(panel, Qt.Key.Key_Escape)
+    assert not panel.target and panel.reference() == ref
+    QTest.keyClick(panel, Qt.Key.Key_Escape)
+    assert window.panel is None
+
+
+def test_feature_global_axis_create_and_reopen(window):
+    empty_sketch(window)
+    window.set_sketch_tool("rectangle")
+    numeric_rectangle(window, [5, 5], 10, 5)
+    window.finish_sketch()
+    wait_ready(window)
+    window.start_feature("Shaft")
+    panel = window.panel
+    assert panel.target == "axis" and not panel.ok.isEnabled()
+    panel.angle.setValue(90)
+    panel.axis.showPopup()
+    QApplication.processEvents()
+    action = next(a for a in panel.axis.menu.actions() if a.text() == "X Axis")
+    assert action.isEnabled()
+    action.trigger()
+    panel.axis.menu.hide()
+    ref = {"kind": "global", "axis": "X"}
+    assert panel.reference() == ref
+    panel.ok.click()
+    wait_ready(window)
+    assert window.panel is None
+    feature = window.history.document.features[0]
+    assert feature["axis_ref"] == ref
+    window.start_feature("Shaft", feature["id"])
+    assert window.panel.reference() == ref and window.panel.angle.value() == 90
+    window.panel.set_reference(None)
+    assert not window.panel.preview.isEnabled()
+    window.cancel_command()
+    assert feature["axis_ref"] == ref

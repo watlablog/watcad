@@ -4,7 +4,7 @@ Point sub(Point a, Point b) { for (int i = 0; i < 3; ++i) a[i] -= b[i]; return a
 Point mul(Point a, double s) { for (double& v : a) v *= s; return a; }
 double dot(Point a, Point b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
 Point cross(Point a, Point b) { return {a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]}; }
-Point unit(Point a) { const double s = std::sqrt(dot(a,a)); if (s < 1e-12) throw std::runtime_error("Invalid axis."); return mul(a,1/s); }
+Point unit(Point a) { const double s = std::sqrt(dot(a,a)); if (!std::isfinite(s) || s < 1e-12) throw std::runtime_error("Invalid axis."); return mul(a,1/s); }
 SmPoint3d pt(Point p) { return {p[0],p[1],p[2]}; }
 SmVector3d vec(Point p) { return {p[0],p[1],p[2]}; }
 struct Frame { Point o,u,v; Point n() const { return cross(u,v); } };
@@ -55,6 +55,8 @@ Frame resolve_frame(const py::dict& support, SmBrep* body)
     }
     if (!body) throw std::runtime_error("Sketch support is missing. Select its face again.");
     const long source=support["feature"].cast<long>(), role=support["role"].cast<long>();
+    if (source <= 0 || role <= 0)
+        throw std::runtime_error("The reference face is missing or ambiguous. Select its face again.");
     auto metadata=face_metadata(body,mesh(body));
     py::dict match; int count=0;
     for (auto value:metadata)
@@ -70,10 +72,24 @@ Frame resolve_frame(const py::dict& support, SmBrep* body)
     return {match["o"].cast<Point>(),match["u"].cast<Point>(),match["v"].cast<Point>()};
 }
 
+#include "references.inc"
+
+Point rotate_vector(Point v, Point axis, double angle)
+{
+    const double c = std::cos(angle), s = std::sin(angle);
+    return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v)*(1.-c)));
+}
+
 // Tag semantic cap/edge roles before Boolean operations. SMLib copies tags on
 // topology copy/split. Resolving a split role requires exactly one face.
-void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entities, bool linear, double distance)
+void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entities,
+              bool linear, const Axis& axis, double extent)
 {
+    const double radians = extent*kPi/180.;
+    const bool capped = linear || extent < 359.99999;
+    const Point end_normal = linear ? f.n() : rotate_vector(f.n(), axis.d, radians);
+    const Point end_origin = linear ? add(f.o, mul(axis.d, extent)) :
+        add(axis.o, rotate_vector(sub(f.o, axis.o), axis.d, radians));
     auto metadata=face_metadata(tool,mesh(tool));
     SmTArray<SmFace*> faces; check(SmApiGetFaces(tool,faces),"SmApiGetFaces");
     for (ULONG i=0;i<faces.GetSize();++i)
@@ -84,8 +100,14 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
             const auto frame=item["frame"].cast<py::dict>();
             const Point p=frame["o"].cast<Point>();
             const Point n=cross(frame["u"].cast<Point>(),frame["v"].cast<Point>());
-            if(linear && std::abs(dot(n,f.n()))>1-1e-6)
-                role=std::abs(dot(sub(p,f.o),f.n()))<1e-5 ? 1 : 2;
+            auto same_plane = [&](Point origin, Point normal) {
+                const Point tilt = cross(n, normal);
+                return dot(tilt, tilt) <= kAngleTol*kAngleTol && std::abs(dot(sub(p, origin), n)) < kDistanceTol;
+            };
+            const bool start = capped && same_plane(f.o, f.n());
+            const bool end = capped && same_plane(end_origin, end_normal);
+            if (start || end)
+                role = start == end ? 0 : start ? 1 : 2;
             else
             {
                 // Planar walls are identified by their stable profile entity
@@ -106,14 +128,10 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
                     }
                 }
             }
-            // Partial-revolution caps lie in the source sketch plane.
-            if(!linear && role==0 && std::abs(dot(n,f.n()))>1-1e-6)
-                role=dot(n,f.n())>0 ? 1 : 2;
         }
         if(auto* old=faces[i]->FindAttribute(SM_AI_TAG)) faces[i]->RemoveAttribute(old);
         faces[i]->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
     }
-    (void)distance;
 }
 
 py::dict evaluate_document(const py::list& features, const py::list& sketches)
@@ -125,9 +143,34 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
         const auto kind=feature["kind"].cast<std::string>();
         const long id=feature["id"].cast<long>();
         const auto sketch=feature["sketch"].cast<py::dict>();
-        const Frame f=resolve_frame(sketch["support"].cast<py::dict>(),body.get());
-        frames[sketch["id"]]=frame_dict(f);
+        const Frame f=sketch_frame(frames, sketch["id"], sketch["support"].cast<py::dict>(), body.get());
         auto entities=sketch["entities"].cast<py::list>();
+        const bool linear = kind == "Pad" || kind == "Pocket";
+        const bool subtract = kind == "Pocket" || kind == "Groove";
+        if (subtract && !body) throw std::runtime_error("This tool requires an existing solid.");
+        Axis axis = resolve_axis(feature, linear, f, frames, body.get());
+        const double sign = feature["reverse"].cast<bool>() ? -1. : 1.;
+        double extent = feature[linear ? "length" : "angle"].cast<double>();
+        bool off_plane = false;
+        if (linear)
+        {
+            const double alignment = dot(f.n(), axis.d);
+            if (std::abs(alignment) <= kAngleTol)
+                throw std::runtime_error("The direction cannot be parallel to the sketch plane.");
+            const bool flip = (alignment < 0) != subtract;
+            axis.d = mul(axis.d, flip ? -sign : sign);
+            if (feature["through_all"].cast<bool>())
+            {
+                if (!subtract) throw std::runtime_error("Through All requires a Pocket in a solid.");
+                extent = through_length(body.get(), f, axis.d);
+            }
+        }
+        else
+        {
+            off_plane = check_rotation(axis, f, entities);
+            // Negative angles become positive complements in this kernel.
+            axis.d = mul(axis.d, sign);
+        }
         SmTArray<SmCurve*> curves; std::vector<std::unique_ptr<SmCurve>> owners;
         for(auto entity:entities)
         {
@@ -135,11 +178,24 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
             if(e["kind"].cast<std::string>()=="circle")
             {
                 auto center=e["center"].cast<std::array<double,2>>();
-                SmBSplineCurve* raw=nullptr;
-                check(SmApiCreateCircle(SmPoint3d(center[0],center[1],0),e["radius"].cast<double>(),raw),"SmApiCreateCircle");
-                owners.emplace_back(raw);
-                check(SmApiTransform(raw,SmAxis2Placement(pt(f.o),vec(f.u),vec(f.v))),"SmApiTransform");
-                curves.Add(raw);
+                const double radius = e["radius"].cast<double>();
+                // A single full circle triggers the kernel's analytic torus
+                // shortcut, which assumes the axis lies in the circle plane.
+                // Exact quarter-arcs preserve the generating curve and force
+                // the general rotational sweep for noncoplanar axes.
+                const int pieces = off_plane && extent >= 359.99999 && entities.size() == 1 ? 4 : 1;
+                for (int i = 0; i < pieces; ++i)
+                {
+                    SmBSplineCurve* raw = nullptr;
+                    const SmPoint3d c(center[0], center[1], 0);
+                    if (pieces == 1)
+                        check(SmApiCreateCircle(c, radius, raw), "SmApiCreateCircle");
+                    else
+                        check(SmApiCreateArc(c, radius, i*90., (i+1)*90., raw), "SmApiCreateArc");
+                    owners.emplace_back(raw);
+                    check(SmApiTransform(raw,SmAxis2Placement(pt(f.o),vec(f.u),vec(f.v))),"SmApiTransform");
+                    curves.Add(raw);
+                }
             }
             else if(e["kind"].cast<std::string>()=="arc")
             {
@@ -166,36 +222,12 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
             }
         }
         if(curves.GetSize()==0) throw std::runtime_error("Draw a closed profile before creating a feature.");
-        const bool linear=kind=="Pad" || kind=="Pocket";
-        const bool subtract=kind=="Pocket" || kind=="Groove";
-        if(subtract && !body) throw std::runtime_error("This tool requires an existing solid.");
-        const double sign=feature["reverse"].cast<bool>() ? -1:1;
-        double distance=feature["length"].cast<double>();
-        Point direction=mul(f.n(),sign*(subtract ? -1:1));
-        if(linear && feature["through_all"].cast<bool>())
-        {
-            if(!body || !subtract) throw std::runtime_error("Through All requires a Pocket in a solid.");
-            SmPoint3d low,high; check(SmApiBrepBoundingBox(body.get(),TRUE,low,high),"SmApiBrepBoundingBox");
-            distance=0;
-            for(int mask=0;mask<8;++mask)
-            {
-                Point p={mask&1?high.x:low.x,mask&2?high.y:low.y,mask&4?high.z:low.z};
-                distance=std::max(distance,dot(sub(p,f.o),direction));
-            }
-            distance+=1;
-        }
-        SmBrep* raw=nullptr; SmStatus status;
-        if(linear) status=SmApiCreateLinearSweep(curves,vec(direction),distance,TRUE,raw);
-        else
-        {
-            auto axis=feature["axis"].cast<std::array<std::array<double,2>,2>>();
-            const Point a=world(f,axis[0][0],axis[0][1]),b=world(f,axis[1][0],axis[1][1]);
-            // Negative angles are normalized to their positive complement by
-            // this kernel. Reverse the axis instead, keeping the sweep extent.
-            status=SmApiCreateRotationalSweep(curves,pt(a),vec(mul(unit(sub(b,a)),sign)),feature["angle"].cast<double>(),TRUE,raw);
-        }
+        SmBrep* raw = nullptr;
+        SmStatus status = linear
+            ? SmApiCreateLinearSweep(curves, vec(axis.d), extent, TRUE, raw)
+            : SmApiCreateRotationalSweep(curves, pt(axis.o), vec(axis.d), extent, TRUE, raw);
         BrepOwner tool(raw); check(status,"Profile sweep");
-        tag_tool(tool.get(),id,f,entities,linear,distance);
+        tag_tool(tool.get(), id, f, entities, linear, axis, extent);
         const double before=body ? last_metrics["volume"].cast<double>():0;
         if(!body) body=std::move(tool);
         else
@@ -222,9 +254,12 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
     py::dict result; result["frames"]=frames;
     if(body)
     {
-        result["metrics"]=last_metrics; result["mesh"]=mesh(body.get());
+        SmTArray<SmEdge*> edges;
+        result["metrics"]=last_metrics;
+        result["mesh"]=mesh(body.get(), &edges);
         result["faces"]=face_metadata(body.get(),result["mesh"].cast<py::dict>());
+        result["edge_refs"]=edge_refs(edges, result["faces"].cast<py::list>());
     }
-    else { result["metrics"]=py::none(); result["mesh"]=py::none(); result["faces"]=py::list(); }
+    else { result["metrics"]=py::none(); result["mesh"]=py::none(); result["faces"]=py::list(); result["edge_refs"]=py::list(); }
     return result;
 }

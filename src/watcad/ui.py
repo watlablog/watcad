@@ -7,17 +7,20 @@ import sys
 os.environ["QT_API"] = "pyside6"
 
 import numpy as np
-from PySide6.QtCore import QEvent, QLocale, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QLocale, QPoint, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFormLayout, QLabel, QMainWindow, QMenu,
-    QMessageBox, QToolBar, QToolButton, QTreeWidgetItem, QWidget,
+    QMessageBox, QToolBar, QToolButton, QTreeWidgetItem,
 )
 
 from .cadview import CADViewport, PLANES, to_world
 from .chrome import SpecificationTree, tool_icon
 from .document import History, KINDS, PartDocument, sample_document
 from .panels import FeaturePanel
+from .featureview import FeatureView
+from .references import default_axis, prepare_reference, resolve_geometry
+from .sketch import materialize
 from .sketchui import SketchEditor, CONSTRAINTS
 from .sketchtools import SketchTools
 from .sketchdisplay import SketchDisplay
@@ -32,6 +35,8 @@ class ViewerWindow(QMainWindow):
         self.setWindowTitle("WATCAD — Part1")
         self.history = None
         self.panel = None
+        self.feature_view = None
+        self.reference_snapshot = None
         self.state = "Idle"
         self.busy = False
         self.preview_active = False
@@ -192,12 +197,7 @@ class ViewerWindow(QMainWindow):
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or bool(self.history.redo_stack)))
         if isinstance(self.panel, FeaturePanel):
-            from PySide6.QtWidgets import QAbstractButton, QDoubleSpinBox, QPlainTextEdit
-            for widget in self.panel.findChildren(QWidget):
-                if isinstance(widget, (QAbstractButton, QDoubleSpinBox, QPlainTextEdit, QComboBox)):
-                    widget.setEnabled(not busy or (hasattr(widget, "text") and "Cancel" in widget.text()))
-            if isinstance(self.panel, FeaturePanel) and self.panel.feature["kind"] == "Pocket":
-                self.panel.length.setEnabled(not busy and not self.panel.through_all.isChecked())
+            self.panel.set_busy(busy)
 
     def _evaluate(self, document, callback, message="Updating model…"):
         try:
@@ -226,10 +226,22 @@ class ViewerWindow(QMainWindow):
         elif self.panel:
             self.panel.error.setText(message)
         if self.history and not isinstance(self.panel, SketchEditor):
-            self.visible_snapshot = self.history.snapshot
             self.preview_active = False
-            self.viewport.show_snapshot(self.history.snapshot)
+            target = self.feature_view and self.panel.target in ("direction", "axis")
+            if self.feature_view and not self._prefix_ready:
+                # A failed input rebuild must not trigger another rebuild
+                # through target_changed while unwinding the error.
+                with QSignalBlocker(self.panel):
+                    self.panel.set_target("")
+                if target or (self.panel.reference() or {}).get("kind") in ("edge", "face"):
+                    self.panel.set_validation_error(message)
+                target = False
+            self.visible_snapshot = self.reference_snapshot if target else self.history.snapshot
+            self.viewport.show_snapshot(self.visible_snapshot)
             self.sketch_display.refresh()
+            if self.feature_view:
+                self.feature_view.refresh()
+                self.panel.error.setText(message)
         self.statusBar().showMessage(message)
 
     def _reset(self, document):
@@ -295,9 +307,20 @@ class ViewerWindow(QMainWindow):
             text = self.panel.prompt()
         elif isinstance(self.panel, FeaturePanel):
             kind = self.panel.feature["kind"]
-            text = f"Select a sketch for {kind}." if self.panel.sketch.currentData() is None else (
-                "Set the angle and axis, then choose Preview or OK." if kind in ("Shaft", "Groove") else
-                "Set the length and direction, then choose Preview or OK.")
+            if self.panel.target == "direction":
+                text = "Select a direction using an axis, straight line or plane. Right-click Reference for options."
+            elif self.panel.target == "axis":
+                text = "Select a rotation axis or straight line. Right-click Axis Selection for options."
+            elif self.panel.target == "profile" or self.panel.sketch.currentData() is None:
+                text = f"Select a sketch for {kind}."
+            elif not self.panel.reference():
+                text = "Choose a direction." if self.panel.linear else "Choose a rotation axis."
+            elif self.panel.error.text():
+                text = self.panel.error.text()
+            elif self.panel.through_all.isChecked():
+                text = "Through All — Click the arrow to reverse. Choose Preview or OK."
+            else:
+                text = ("Set the length" if self.panel.linear else "Set the angle") + " or click the arrow to reverse. Choose Preview or OK."
         elif self.selected_key and self.selected_key[0] == "sketch":
             text = "Choose a feature, double-click to edit, or press Space to hide or show the sketch."
         else:
@@ -318,6 +341,17 @@ class ViewerWindow(QMainWindow):
         if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(self.panel, FeaturePanel):
+            selecting = self.panel.target in ("direction", "axis")
+            if self.busy or selecting or key[0] != "sketch" or self.panel.sketch.findData(key[1]) < 0:
+                # The tree should continue to identify the profile, even when
+                # the user picks a datum plane for the direction.
+                self._syncing = True
+                self.tree.setCurrentItem(previous)
+                self._syncing = False
+                if selecting and key[0] == "plane" and not self.busy:
+                    self.choose_reference({"kind": "plane", "plane": key[1]})
+                return
         if self.sketch_display.tree_selected(key):
             return
         self.selected_key = key
@@ -386,7 +420,10 @@ class ViewerWindow(QMainWindow):
 
     def _place_panel(self, panel):
         panel.adjustSize()
-        point = self.viewport.mapToGlobal(QPoint(self.viewport.width() - panel.width() - 15, 15))
+        # Leave the orientation marker visible above the definition window.
+        height = self.viewport.height()
+        top = max(15, min(round(height * .22), height - panel.height() - 40))
+        point = self.viewport.mapToGlobal(QPoint(self.viewport.width() - panel.width() - 15, top))
         panel.move(point)
         panel.show()
         panel.raise_()
@@ -472,23 +509,74 @@ class ViewerWindow(QMainWindow):
     def start_feature(self, kind, identifier=None):
         if self.panel or self.busy or not self.history:
             return
-        self.draft_document = self.history.document.clone()
+        document = self.history.document
+        self.draft_document = document.clone()
         if identifier is None:
-            sketch_id = self.selected_key[1] if self.selected_key and self.selected_key[0] == "sketch" else None
-            feature = self.draft_document.add_feature(kind, sketch_id)
+            sid = self.selected_key[1] if self.selected_key and self.selected_key[0] == "sketch" else None
+            feature = self.draft_document.add_feature(kind, sid)
+            if kind in ("Shaft", "Groove"):
+                feature["axis_ref"] = default_axis(document.sketch(sid)) if sid is not None else None
         else:
             feature = next(f for f in self.draft_document.features if f["id"] == identifier)
-        self.panel = FeaturePanel(self.history.document, feature, self)
+        self.reference_snapshot = self.history.snapshot
+        self._prefix_ready = identifier is None
+        self._predecessors = set()
+        for other in document.features:
+            if other["id"] == identifier:
+                break
+            self._predecessors.add(other["id"])
+        self._profile_curves = {}
+        self.panel = FeaturePanel(document, feature, self)
+        self.panel.validate = self.reference_error
+        self.state = "FeatureDefinition"
         self.panel.evaluate_requested.connect(self.evaluate_feature)
         self.panel.cancel_requested.connect(self.cancel_command)
-        self.panel.sketch.currentIndexChanged.connect(self._prompt)
         self.panel.parameters_changed.connect(self._feature_parameters_changed)
-        self.state = "FeatureDefinition"
+        self.panel.target_changed.connect(self._feature_parameters_changed)
         self.panel.sketch.currentIndexChanged.connect(self.sketch_display.feature_selection_changed)
         self.sketch_display.feature_selection_changed()
+        self.feature_view = self.viewport.feature_view = FeatureView(self)
         self._place_panel(self.panel)
         self._set_busy(False)
-        self._prompt()
+        self._feature_parameters_changed()
+
+    def _resolve_reference(self, ref):
+        panel = self.panel
+        sid = panel.sketch.currentData()
+        if sid is None:
+            raise ValueError("Select a profile first.")
+        document = self.history.document
+        if sid not in self._profile_curves:
+            sketch = document.sketch(sid)
+            self._profile_curves[sid] = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
+        key = "direction_ref" if panel.linear else "axis_ref"
+        feature = {**panel.feature, "sketch_id": sid, "reverse": panel.reverse.isChecked(), key: ref}
+        prepared = prepare_reference(document, feature, self._predecessors)
+        return resolve_geometry(self.reference_snapshot, feature, prepared, self._profile_curves[sid])
+
+    def reference_error(self, ref):
+        if self.panel.sketch.currentData() is None:
+            return ""
+        try:
+            self._resolve_reference(ref)
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    def feature_geometry(self):
+        try:
+            return self._resolve_reference(self.panel.reference())
+        except ValueError:
+            return None
+
+    def choose_reference(self, ref):
+        if self.busy or not isinstance(self.panel, FeaturePanel):
+            return
+        error = self.reference_error(ref)
+        if error:
+            self.statusBar().showMessage(error)
+            return
+        self.panel.set_reference(ref)
 
     def evaluate_feature(self, commit):
         if not isinstance(self.panel, FeaturePanel) or self.busy:
@@ -496,8 +584,11 @@ class ViewerWindow(QMainWindow):
         try:
             document = self.draft_document.clone()
             values = self.panel.values()
+            self._resolve_reference(self.panel.reference())
             feature = next(f for f in document.features if f["id"] == values["id"])
             feature.update(values)
+            self.panel.set_target("")
+
             def complete(snapshot):
                 if commit:
                     self._end_panel()
@@ -506,6 +597,7 @@ class ViewerWindow(QMainWindow):
                 else:
                     self.visible_snapshot = snapshot
                     self.preview_active = True
+                    self.feature_view.refresh()
                     self.viewport.show_snapshot(snapshot)
                     self.sketch_display.refresh()
                     if self.viewport.data is not None:
@@ -518,16 +610,41 @@ class ViewerWindow(QMainWindow):
             self._error(str(error) or "Select a valid sketch.")
 
     def _feature_parameters_changed(self):
-        if self.preview_active:
+        panel = self.panel
+        if self.busy or not isinstance(panel, FeaturePanel):
+            return
+        selecting = panel.target in ("direction", "axis")
+        ref = panel.reference()
+        # The final body can hide or consume an input edge. Rebuild the input
+        # only for re-edits that need it, then reuse it for all subsequent picks.
+        if not self._prefix_ready and (selecting or ref and ref["kind"] in ("face", "edge")):
+            previous = self.history.document.before_feature(panel.feature["id"])
+
+            def prepared(snapshot):
+                self._prefix_ready = True
+                self.reference_snapshot = snapshot
+                self._feature_parameters_changed()
+
+            self._evaluate(previous, prepared, "Preparing selectable geometry…")
+            return
+        snapshot = self.reference_snapshot if selecting else self.history.snapshot
+        if self.preview_active or self.visible_snapshot is not snapshot:
             self.preview_active = False
-            self.visible_snapshot = self.history.snapshot
-            self.viewport.show_snapshot(self.visible_snapshot)
+            self.visible_snapshot = snapshot
+            self.viewport.show_snapshot(snapshot)
             self.sketch_display.refresh()
-        if self.panel:
-            self.panel.error.clear()
+        errors = {axis: self.reference_error({"kind": "global", "axis": axis}) for axis in "XYZ"}
+        panel.set_disabled_axes({axis: reason for axis, reason in errors.items() if reason})
+        panel.set_validation_error(self.reference_error(ref) if ref else "")
+        self.feature_view.refresh()
         self._prompt()
 
     def _end_panel(self):
+        if self.feature_view:
+            self.feature_view.close()
+            self.feature_view = self.viewport.feature_view = None
+            self.reference_snapshot = None
+            self._profile_curves.clear()
         panel, self.panel = self.panel, None
         if isinstance(panel, SketchEditor):
             panel.shutdown()
@@ -558,7 +675,9 @@ class ViewerWindow(QMainWindow):
             return
         if isinstance(self.panel, SketchEditor):
             self.panel.escape()
-        elif self.panel or self.state == "AwaitSupport":
+        elif isinstance(self.panel, FeaturePanel):
+            self.panel.reject()
+        elif self.state == "AwaitSupport":
             self.cancel_command()
         else:
             self.viewport.select(None)

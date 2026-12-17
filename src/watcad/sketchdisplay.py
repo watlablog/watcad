@@ -110,7 +110,7 @@ class SketchDisplay(QObject):
 
     def _display(self, sketch):
         sid = sketch["id"]
-        if self.visible[sid]:
+        if self.visible[sid] and sid in self.view.snapshot["frames"]:
             mesh = _mesh(sketch, self.view.snapshot["frames"][sid])
             if mesh is not None:
                 actor = self.view.add_mesh(mesh, color=NORMAL, line_width=2, point_size=7,
@@ -228,6 +228,8 @@ class SketchDisplay(QObject):
         window = self.window
         if window.state == "FeatureDefinition":
             combo = window.panel.sketch
+            if combo.findData(sid) < 0:
+                return
             if combo.currentData() != sid:
                 combo.setCurrentIndex(combo.findData(sid))
                 return
@@ -308,6 +310,9 @@ class SketchDisplay(QObject):
         if kind in (QEvent.Type.Leave, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel):
             self._hover(None)
         elif kind == QEvent.Type.MouseMove and not event.buttons():
+            if window.state == "FeatureDefinition" and window.panel.target in ("direction", "axis"):
+                self._hover(None)
+                return False
             if obj is self.tree_view:
                 self._hover(self._tree_id(event.position().toPoint()))
             elif obj is self.view.interactor:

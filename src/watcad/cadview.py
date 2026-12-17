@@ -5,14 +5,9 @@ import pyvista as pv
 from PySide6.QtCore import QEvent, Qt, Signal
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
+from .references import PLANES
 from .viewdata import DisplayData
 from .viewport import AXES_VIEWPORT, Viewport
-
-PLANES = {
-    "XY": {"o": [0, 0, 0], "u": [1, 0, 0], "v": [0, 1, 0]},
-    "YZ": {"o": [0, 0, 0], "u": [0, 1, 0], "v": [0, 0, 1]},
-    "ZX": {"o": [0, 0, 0], "u": [0, 0, 1], "v": [1, 0, 0]},
-}
 
 
 def to_world(frame, points):
@@ -30,6 +25,7 @@ class CADViewport(Viewport):
         self._left_moved = False
         self.sketch_editor = None
         self.sketch_display = None
+        self.feature_view = None
         self.sketch_modifiers = Qt.KeyboardModifier.NoModifier
         self.overlays = []
         self.datums = {}
@@ -51,6 +47,7 @@ class CADViewport(Viewport):
             self.generation += 1
             self.selection = None
             self.surface_picker.InitializePickList()
+            self.boundary_picker.InitializePickList()
             self.global_axes = self.add_axes(interactive=False, viewport=AXES_VIEWPORT, color="white",
                                              x_color="#ed6a5a", y_color="#70ca8a", z_color="#6ab8ff")
             self.selection_changed.emit(None)
@@ -181,7 +178,11 @@ class CADViewport(Viewport):
             x, y = event.position().x(), event.position().y()
             action = self.pointer.release("left", x, y)
             if action == "select":
+                if self.feature_view is not None and self.feature_view.click(x, y):
+                    return True
                 if self.sketch_display is not None and self.sketch_display.click(x, y):
+                    return True
+                if self.feature_view is not None:
                     return True
                 datum = self.pick_datum(x, y)
                 if datum:

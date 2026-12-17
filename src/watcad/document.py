@@ -6,6 +6,8 @@ import math
 
 import numpy as np
 
+from .references import LINEAR, PLANES, check_profile_side, prepare_reference, resolve_geometry
+
 TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
 
@@ -132,12 +134,24 @@ class PartDocument:
         self.features.append(feature)
         return feature
 
+    def before_feature(self, identifier):
+        """Roll back to a feature's input, dropping unsupported downstream sketches."""
+        index = next((i for i, f in enumerate(self.features) if f["id"] == identifier), len(self.features))
+        previous = self.clone()
+        previous.features = previous.features[:index]
+        sources = {f["id"] for f in previous.features}
+        previous.sketches = [s for s in previous.sketches if "plane" in s["support"]
+                             or s["support"]["feature"] in sources]
+        return previous
+
     def payload(self):
         seen = set()
         ids = [s["id"] for s in self.sketches] + [f["id"] for f in self.features]
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate document identifiers.")
         for sketch in self.sketches:
+            if "plane" in sketch["support"] and sketch["support"]["plane"] not in PLANES:
+                raise ValueError("Unknown reference plane.")
             if sketch.get("version") == 2:
                 from .sketch import validate, constraint_residual, ANGLE_TOL, DIST_TOL
                 validate(sketch)
@@ -155,19 +169,14 @@ class PartDocument:
         for feature in self.features:
             if feature["kind"] not in KINDS:
                 raise ValueError("Unknown feature type.")
-            sketch = self.sketch(feature["sketch_id"])
+            try:
+                sketch = self.sketch(feature["sketch_id"])
+            except StopIteration:
+                raise ValueError("Select a valid profile sketch.") from None
             native_sketch = deepcopy(sketch)
             if sketch.get("version") == 2:
                 from .sketch import closed_profiles
                 native_sketch["entities"] = closed_profiles(sketch)
-                axes = [e for e in sketch["entities"] if e["kind"] == "line" and e.get("axis") and e.get("construction")]
-                if not axes:
-                    axes = [e for e in sketch["entities"] if e["kind"] == "line" and e.get("construction")]
-                if feature["axis_mode"] == "construction" and len(axes)>1:
-                    raise ValueError("Keep one Construction Axis for this revolution sketch.")
-                if axes:
-                    from .sketch import curve
-                    native_sketch["axis"] = curve(sketch, ("e", axes[0]["id"]))["points"]
             support = sketch["support"]
             if "feature" in support and support["feature"] not in seen:
                 raise ValueError("Sketch support is missing or creates a dependency cycle.")
@@ -177,34 +186,24 @@ class PartDocument:
                 raise ValueError("Length must be a positive finite number.")
             if not math.isfinite(feature["angle"]) or not 0 < feature["angle"] <= 360:
                 raise ValueError("Angle must be greater than 0 and no greater than 360 degrees.")
-            axis = {"H": [[0., 0.], [1., 0.]], "V": [[0., 0.], [0., 1.]]}.get(feature["axis_mode"], native_sketch["axis"])
-            if feature["kind"] in ("Shaft", "Groove"):
-                if axis is None or not np.isfinite(axis).all() or np.linalg.norm(np.subtract(axis[1], axis[0])) < TOL:
-                    raise ValueError("Select a valid sketch axis.")
-                normal = np.array([-(axis[1][1] - axis[0][1]), axis[1][0] - axis[0][0]], dtype=float)
-                normal /= np.linalg.norm(normal)
-                minimum, maximum = float("inf"), -float("inf")
-                for entity in native_sketch["entities"]:
-                    if entity["kind"] == "circle":
-                        d = np.dot(np.subtract(entity["center"], axis[0]), normal)
-                        low, high = d - entity["radius"], d + entity["radius"]
-                    elif entity["kind"] == "arc":
-                        theta = math.atan2(normal[1], normal[0])
-                        angles = [entity["start"], entity["end"]]
-                        for a in (theta, theta + math.pi):
-                            a = (a - entity["start"]) % (2 * math.pi) + entity["start"]
-                            if a <= entity["end"]:
-                                angles.append(a)
-                        pts = np.array(entity["center"]) + entity["radius"] * np.column_stack((np.cos(angles), np.sin(angles)))
-                        values = (pts - axis[0]) @ normal
-                        low, high = values.min(), values.max()
-                    else:
-                        values = (np.asarray(entity["points"]) - axis[0]) @ normal
-                        low, high = values.min(), values.max()
-                    minimum, maximum = min(minimum, low), max(maximum, high)
-                if minimum < -TOL and maximum > TOL:
-                    raise ValueError("The profile must stay on one side of the rotation axis.")
-            features.append({**feature, "sketch": native_sketch, "axis": axis or [[0, 0], [0, 1]]})
+            linear = feature["kind"] in LINEAR
+            field_name = "direction_ref" if linear else "axis_ref"
+            ref = prepare_reference(self, feature, seen)
+            local = ref.get("sketch_id") == sketch["id"]
+            # Validate references whose frames are known without consulting
+            # the solid. The native resolver checks every step again after
+            # rebuilding its support, including moving faces and edges.
+            if local:
+                if linear:
+                    raise ValueError("The extrusion direction is parallel to the sketch plane.")
+                check_profile_side(native_sketch["entities"], *ref["points"])
+            elif "plane" in support and ref["kind"] not in ("face", "edge") and "feature" not in ref.get("support", {}):
+                frames = {sketch["id"]: PLANES[support["plane"]]}
+                if "support" in ref:
+                    frames[ref["sketch_id"]] = PLANES[ref["support"]["plane"]]
+                resolve_geometry({"frames": frames}, feature, ref, native_sketch["entities"])
+            features.append({**feature, "sketch": native_sketch, field_name: ref,
+                             "axis": ref["points"] if local else [[0, 0], [0, 1]]})
             seen.add(feature["id"])
         return features, deepcopy(self.sketches)
 

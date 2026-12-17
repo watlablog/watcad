@@ -156,10 +156,10 @@ class Viewport(QtInteractor):
         self.redraw()
         self.message.emit("Rotation center moved to the center of the view.")
 
-    def pick(self, x, y):
+    def pick(self, x, y, mode=None):
         if self.data is None:
             return None
-        if self.mode == "face":
+        if (mode or self.mode) == "face":
             hit = self.pick_surface(x, y)
             return Selection(self.generation, "face", int(self.data.face_ids[hit[0]])) if hit else None
         width, height = self.render_window.GetSize()

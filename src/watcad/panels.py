@@ -1,12 +1,15 @@
-"""Modeless tool definitions. These panels edit drafts, never committed models."""
+"""Modeless feature definitions. Selection and parameter edits stay in the draft."""
 
 from copy import deepcopy
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-    QHBoxLayout, QLabel, QPushButton,
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGroupBox,
+    QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QStyle,
+    QStyleOptionComboBox, QVBoxLayout,
 )
+
+from .references import default_axis, feature_reference, reference_name
 
 
 def number(value=0, positive=False, maximum=1e6):
@@ -18,73 +21,381 @@ def number(value=0, positive=False, maximum=1e6):
     return widget
 
 
+class SelectionField(QComboBox):
+    """A click arms 3D picking. The arrow opens the field's choices."""
+
+    pick_requested = Signal()
+
+    def __init__(self, parent, *, reference=False):
+        super().__init__(parent)
+        self.menu = QMenu(self) if reference else None
+        if self.menu:
+            self.menu.setToolTipsVisible(True)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(12)
+        self.setAccessibleDescription("Click to select geometry. Right-click for reference options.")
+
+    def showPopup(self):
+        if self.menu:
+            self.menu.popup(self.mapToGlobal(QPoint(0, self.height())))
+        else:
+            super().showPopup()
+
+    def contextMenuEvent(self, event):
+        if self.menu is None:
+            self.showPopup()
+        elif not self.menu.isVisible():
+            self.menu.popup(event.globalPos())
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton and self.menu is not None:
+            self.menu.popup(event.globalPosition().toPoint())
+        elif event.button() == Qt.MouseButton.LeftButton:
+            option = QStyleOptionComboBox()
+            self.initStyleOption(option)
+            arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option,
+                                                QStyle.SubControl.SC_ComboBoxArrow, self)
+            if arrow.contains(event.position().toPoint()):
+                self.showPopup()
+            else:
+                self.pick_requested.emit()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_F4):
+            self.showPopup()
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.pick_requested.emit()
+        elif self.menu is None or event.key() == Qt.Key.Key_Escape:
+            super().keyPressEvent(event)
+        else:
+            # QComboBox's type-ahead would bypass disabled reference options.
+            event.ignore()
+
+    def wheelEvent(self, event):
+        # Do not switch the chosen axis while scrolling over the dialog.
+        event.ignore()
+
+
 class FeaturePanel(QDialog):
     evaluate_requested = Signal(bool)
     cancel_requested = Signal()
     parameters_changed = Signal()
+    target_changed = Signal(str)
 
     def __init__(self, document, feature, parent):
         super().__init__(parent, Qt.WindowType.Tool)
-        self.setWindowTitle(f"{feature['kind']} Definition")
+        kind = feature["kind"]
+        self.setWindowTitle(f"{kind} Definition")
+        self.document = document
         self.feature = deepcopy(feature)
-        form = QFormLayout(self)
-        self.sketch = QComboBox()
-        self.sketch.addItem("Select a sketch…", None)
-        for sketch in document.sketches:
-            self.sketch.addItem(sketch["name"], sketch["id"])
-        self.sketch.setCurrentIndex(max(0, self.sketch.findData(feature["sketch_id"])))
-        form.addRow("Profile", self.sketch)
+        self.linear = kind in ("Pad", "Pocket")
+        self._target_name = "direction" if self.linear else "axis"
+        self._field_name = self._target_name + "_ref"
+        self._reference = feature_reference(document, self.feature)
+        self.target = ""
+        self._busy = False
+        self._disabled_axes = {}
+        self._validation_error = ""
+        self.validate = None
+        self.setStyleSheet("""
+            QGroupBox {font-weight: 600; padding-top: 8px;}
+            QComboBox[armed="true"] {background-color: #2163a9; color: white;
+                border: 1px solid #134780; border-radius: 3px; padding: 3px;}
+            QPushButton:checked {background: #dbeafa; color: #12466d; border: 1px solid #6993b6;
+                padding: 4px; border-radius: 4px;}
+        """)
+        layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+
+        def group(title):
+            box = QGroupBox(title)
+            box.setFixedWidth(308)
+            layout.addWidget(box)
+            form = QFormLayout(box)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            return form
+
+        limits = group("First Limit" if self.linear else "Limits")
         self.length = number(feature["length"], True)
+        self.length.setSuffix(" mm")
         self.angle = number(feature["angle"], True, 360)
-        self.reverse = QCheckBox("Reverse direction")
-        self.reverse.setChecked(feature["reverse"])
+        self.angle.setSuffix(" deg")
         self.through_all = QCheckBox("Through All")
         self.through_all.setChecked(feature["through_all"])
-        self.through_all.toggled.connect(self.length.setDisabled)
-        if feature["kind"] == "Pocket":
-            self.length.setDisabled(feature["through_all"])
-        self.axis = QComboBox()
-        for text, name in (("H axis", "H"), ("V axis", "V"), ("Construction axis", "construction")):
-            self.axis.addItem(text, name)
-        self.axis.setCurrentIndex(max(0, self.axis.findData(feature["axis_mode"])))
-        if feature["kind"] in ("Pad", "Pocket"):
-            form.addRow("Length (mm)", self.length)
-            if feature["kind"] == "Pocket":
-                form.addRow(self.through_all)
+        if self.linear:
+            limits.addRow("Length", self.length)
+            if kind == "Pocket":
+                limits.addRow("", self.through_all)
         else:
-            form.addRow("Angle (degrees)", self.angle)
-            form.addRow("Axis", self.axis)
-        form.addRow(self.reverse)
+            limits.addRow("Angle", self.angle)
+
+        self.sketch = SelectionField(self)
+        self.sketch.setAccessibleName("Profile")
+        self.sketch.setToolTip("Click to select a sketch in 3D or use the arrow for a list.")
+        self.sketch.addItem("Select a sketch…", None)
+        # Suppress profiles and auxiliary lines supported by this feature or
+        # its successors. The document validates the dependency on commit.
+        predecessors = set()
+        for other in document.features:
+            if other["id"] == feature["id"]:
+                break
+            predecessors.add(other["id"])
+        self._profiles = [s for s in document.sketches if "plane" in s["support"]
+                          or s["support"].get("feature") in predecessors]
+        for sketch in self._profiles:
+            self.sketch.addItem(sketch["name"], sketch["id"])
+        self.sketch.setCurrentIndex(max(0, self.sketch.findData(feature["sketch_id"])))
+        group("Profile").addRow("Selection", self.sketch)
+
+        self.reverse = QPushButton("Reverse Direction")
+        self.reverse.setAutoDefault(False)
+        self.reverse.setCheckable(True)
+        self.reverse.setChecked(feature["reverse"])
+        self.more = QPushButton("More >>")
+        self.more.setAutoDefault(False)
+        self.more.setCheckable(True)
+        self.normal = QCheckBox("Normal to profile")
+        self.axis = SelectionField(self, reference=True)
+        self.axis.setAccessibleName("Direction reference" if self.linear else "Axis selection")
+        if self.linear:
+            row = QHBoxLayout()
+            row.addWidget(self.reverse)
+            row.addStretch()
+            row.addWidget(self.more)
+            layout.addLayout(row)
+            direction = group("Direction")
+            self.direction = self.axis
+            self._direction_box = direction.parentWidget()
+            direction.addRow(self.normal)
+            direction.addRow("Reference", self.direction)
+            self.more.toggled.connect(self._expand)
+        else:
+            group("Axis").addRow("Selection", self.axis)
+            layout.addWidget(self.reverse, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.axis.addItem("No selection", None)
+        for name in "XYZ":
+            self.axis.addItem(f"{name} Axis", name)
+        if not self.linear:
+            self.axis.addItem("H Direction", "H")
+            self.axis.addItem("V Direction", "V")
+            self.axis.addItem("Construction Axis", "construction")
+        self.axis.addItem("", "geometry")
+        self.axis.menu.aboutToShow.connect(self._populate_menu)
+
         self.error = QLabel()
         self.error.setWordWrap(True)
+        self.error.setFixedWidth(308)
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.setStyleSheet("color: #b43628")
-        form.addRow(self.error)
+        layout.addWidget(self.error)
         row = QHBoxLayout()
-        for title, callback in (("Preview", lambda: self.evaluate_requested.emit(False)),
-                                ("OK", lambda: self.evaluate_requested.emit(True)),
-                                ("Cancel", self.cancel_requested.emit)):
-            button = QPushButton(title)
+        self.ok = QPushButton("OK")
+        self.preview = QPushButton("Preview")
+        self.cancel = QPushButton("Cancel")
+        for button in (self.ok, self.cancel, self.preview):
             button.setAutoDefault(False)
-            button.clicked.connect(callback)
             row.addWidget(button)
-        form.addRow(row)
+        layout.addLayout(row)
+        self.ok.clicked.connect(lambda: self.evaluate_requested.emit(True))
+        self.preview.clicked.connect(lambda: self.evaluate_requested.emit(False))
+        self.cancel.clicked.connect(self.cancel_requested)
+
+        self._sync_reference()
+        if self.linear:
+            self.more.setChecked(not self.normal.isChecked())
+            self._expand(self.more.isChecked())
+        self.sketch.currentIndexChanged.connect(self._profile_changed)
+        self.sketch.pick_requested.connect(lambda: self.set_target("profile"))
+        self.axis.currentIndexChanged.connect(self._axis_changed)
+        self.axis.pick_requested.connect(lambda: self.set_target(self._target_name))
+        self.normal.toggled.connect(lambda checked: self.set_reference({"kind": "normal"} if checked else None))
         for widget in (self.length, self.angle):
-            widget.valueChanged.connect(self.parameters_changed)
+            widget.valueChanged.connect(self._changed)
         for widget in (self.reverse, self.through_all):
-            widget.toggled.connect(self.parameters_changed)
-        for widget in (self.sketch, self.axis):
-            widget.currentIndexChanged.connect(self.parameters_changed)
+            widget.toggled.connect(self._changed)
+        self._sync_enabled()
+        self.set_target(self._next_target())
+
+    def _next_target(self):
+        if self.sketch.currentData() is None:
+            return "profile"
+        return self._target_name if self._reference is None else ""
+
+    def _expand(self, checked):
+        self.more.setText("<< Less" if checked else "More >>")
+        self._direction_box.setVisible(checked)
+        if not checked and self.target == "direction":
+            self.set_target("")
+
+    def set_target(self, name):
+        if name == self.target:
+            return
+        if name == "direction":
+            self.more.setChecked(True)
+        self.target = name
+        for widget, field in ((self.sketch, "profile"), (self.axis, self._target_name)):
+            widget.setProperty("armed", name == field)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            widget.update()
+        self.target_changed.emit(name)
+
+    def _sync_enabled(self):
+        for widget in (self.angle, self.reverse, self.through_all, self.more, self.sketch, self.normal):
+            widget.setEnabled(not self._busy)
+        self.length.setEnabled(not self._busy and not self.through_all.isChecked())
+        self.axis.setEnabled(not self._busy and not self.normal.isChecked())
+        ready = not self._busy and not self._validation_error and not self._next_target()
+        self.ok.setEnabled(ready)
+        self.preview.setEnabled(ready)
+
+    def set_busy(self, busy):
+        self._busy = busy
+        if busy:
+            self.axis.menu.hide()
+        self._sync_enabled()
+
+    def set_validation_error(self, message):
+        self._validation_error = message or ""
+        self.error.setText(self._validation_error)
+        self._sync_enabled()
+
+    def set_disabled_axes(self, mapping):
+        self._disabled_axes = dict(mapping)
+
+    def _changed(self):
+        self.set_validation_error("")
+        self.parameters_changed.emit()
+
+    def _profile_changed(self):
+        sid = self.sketch.currentData()
+        ref = self._reference
+        if not self.linear and (ref is None or ref["kind"] == "sketch_axis"
+                                or ref["kind"] == "line" and ref["sketch_id"] == self._profile_id):
+            self._reference = default_axis(self.document.sketch(sid)) if sid is not None else None
+        self._sync_reference()
+        self.set_target(self._next_target())
+        self._changed()
+
+    def _preset(self, key):
+        if key in ("X", "Y", "Z"):
+            return {"kind": "global", "axis": key}
+        sid = self.sketch.currentData()
+        if sid is None:
+            return None
+        if key in ("H", "V"):
+            return {"kind": "sketch_axis", "sketch_id": sid, "axis": key}
+        if key == "construction":
+            return default_axis(self.document.sketch(sid))
+        return None
+
+    def _sync_reference(self):
+        self._profile_id = self.sketch.currentData()
+        normal = self._reference == {"kind": "normal"}
+        with QSignalBlocker(self.normal), QSignalBlocker(self.axis):
+            self.normal.setChecked(normal)
+            key = None
+            if self._reference and not normal:
+                key = self._reference.get("axis", "geometry")
+                if key == "geometry":
+                    self.axis.setItemText(self.axis.findData(key), reference_name(self.document, self._reference))
+            self.axis.setCurrentIndex(self.axis.findData(key))
+            self.axis.setToolTip(self.axis.currentText() + " — Click to pick in 3D or right-click for options.")
+
+    def _axis_changed(self):
+        self.set_reference(self._preset(self.axis.currentData()))
+
+    def _populate_menu(self):
+        menu = self.axis.menu
+        # QMenu.clear removes the actions, but submenus own their menuActions.
+        for action in menu.actions():
+            if action.menu() is not None:
+                action.menu().deleteLater()
+        menu.clear()
+
+        def choice(parent, label, ref, reason=""):
+            action = parent.addAction(label)
+            action.setData(ref)
+            if ref and parent is menu and not reason and self.validate:
+                reason = self.validate(ref)
+            if reason:
+                action.setEnabled(False)
+                action.setToolTip(reason)
+            if ref and ref == self._reference:
+                action.setCheckable(True)
+                action.setChecked(True)
+            action.triggered.connect(lambda: self.set_reference(ref))
+
+        choice(menu, "Clear Selection", None)
+        menu.addSeparator()
+        for key in "XYZ":
+            choice(menu, f"{key} Axis", self._preset(key), self._disabled_axes.get(key))
+        menu.addSeparator()
+        if self.linear:
+            for name in ("XY", "YZ", "ZX"):
+                choice(menu, f"{name} Plane Normal", {"kind": "plane", "plane": name})
+        else:
+            for label, key in (("H Direction", "H"), ("V Direction", "V"), ("Construction Axis", "construction")):
+                ref = self._preset(key)
+                reason = ""
+                if not ref:
+                    reason = "Select a profile with one construction axis." if key == "construction" else "Select a profile."
+                choice(menu, label, ref, reason)
+        lines = menu.addMenu("Sketch Lines")
+        for sketch in self._profiles:
+            entities = [e for e in sketch["entities"] if e["kind"] == "line"]
+            if entities:
+                sub = lines.addMenu(sketch["name"])
+                sub.setToolTipsVisible(True)
+                sub.aboutToShow.connect(lambda sub=sub: self._validate_lines(sub))
+                for line in entities:
+                    ref = {"kind": "line", "sketch_id": sketch["id"], "entity_id": line["id"]}
+                    choice(sub, reference_name(self.document, ref), ref)
+        lines.setEnabled(bool(lines.actions()))
+        menu.addSeparator()
+        menu.addAction("Select in 3D", lambda: self.set_target(self._target_name))
+
+    def _validate_lines(self, menu):
+        # Evaluate just the opened sketch's lines, including hidden geometry.
+        if self.validate:
+            for action in menu.actions():
+                reason = self.validate(action.data())
+                action.setEnabled(not reason)
+                if reason:
+                    action.setToolTip(reason)
+
+    def set_reference(self, ref):
+        self._reference = deepcopy(ref)
+        self._sync_reference()
+        self.set_target(self._next_target())
+        self._changed()
+
+    def reference(self):
+        return deepcopy(self._reference)
 
     def values(self):
         if self.sketch.currentData() is None:
             raise ValueError("Select a sketch for this feature.")
-        return {**self.feature, "sketch_id": self.sketch.currentData(), "length": self.length.value(),
-                "angle": self.angle.value(), "reverse": self.reverse.isChecked(),
-                "through_all": self.through_all.isChecked(), "axis_mode": self.axis.currentData()}
+        if self._reference is None:
+            raise ValueError(f"Select a valid {self._target_name} for this feature.")
+        values = {**self.feature, "sketch_id": self.sketch.currentData(), "length": self.length.value(),
+                  "angle": self.angle.value(), "reverse": self.reverse.isChecked(),
+                  "through_all": self.through_all.isChecked(), self._field_name: self.reference()}
+        if self._reference["kind"] == "sketch_axis":
+            values["axis_mode"] = self._reference["axis"]
+        elif not self.linear and self._reference == self._preset("construction"):
+            values["axis_mode"] = "construction"
+        return values
 
     def closeEvent(self, event):
         event.ignore()
         self.cancel_requested.emit()
 
     def reject(self):
-        self.cancel_requested.emit()
+        if self.target in ("direction", "axis") and not self._busy:
+            self.set_target("")
+        else:
+            self.cancel_requested.emit()
