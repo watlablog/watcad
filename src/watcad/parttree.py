@@ -164,9 +164,7 @@ class PartTree(QObject):
         menu = QMenu(self.tree)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         if len(keys) == 1:
-            if kind == "part":
-                menu.addAction(w.body_action)
-            elif kind == "body":
+            if kind == "body":
                 work = menu.addAction("Define In Work Object", lambda: w.define_in_work_object(ident))
                 work.setEnabled(ident != w.active_body_id or ident in w.hidden_bodies)
                 menu.addAction("Show" if ident in w.hidden_bodies else "Hide", lambda: w.toggle_body(ident))

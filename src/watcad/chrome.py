@@ -3,7 +3,10 @@
 from PySide6.QtCore import QByteArray, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QToolButton, QTreeWidget,
+)
 
 
 def tool_icon(name):
@@ -22,6 +25,13 @@ def tool_icon(name):
         "Operations": '<path d="m7 5 18 22m0-22L7 27"/><circle cx="7" cy="25" r="4" fill="#d6e7f6"/><circle cx="25" cy="25" r="4" fill="#d6e7f6"/>',
         "Trim": '<path d="M3 16h9m8 0h9M12 6l8 20" fill="none"/><path d="M12 16h8" stroke="#b74739" stroke-width="3"/>',
         "Axis": '<path d="M16 3v5m0 3v10m0 3v5M3 16h5m3 0h10m3 0h5" fill="none"/>',
+        "SketchBasedFeatures": (
+            '<path d="m3 17 12-7 15 7-12 8z" fill="#bde3fa"/>'
+            '<path d="m9 7 8-4 10 5v10l-8 5-10-5z" fill="#e8bd69"/>'
+            '<path d="m9 7 10 5 8-4-10-5z" fill="#ffdf93"/>'
+            '<path d="M19 12v11M4 18l14 8 11-7" fill="none" stroke="#226aa2" stroke-dasharray="3 2"/>'
+            '<path d="M2 30v-8l8 8Z" fill="#23394b" stroke="none"/>'
+        ),
         "Pad": '<path d="m5 12 8-7 15 5v14l-8 5-15-5z" fill="#e8bd69"/><path d="m5 12 15 5 8-7m-8 7v12" fill="none"/>',
         "Pocket": '<path d="m4 11 9-6 15 5v15l-8 4-16-5z" fill="#d2c5a2"/><path d="m9 13 6-4 7 3-6 4z" fill="#345c7b"/>',
         "Shaft": '<path d="M9 8q14-8 14 7v9q-9 8-14 0z" fill="#e8bd69"/><path d="M16 2v28M3 15q0-10 8-11" fill="none"/>',
@@ -38,6 +48,69 @@ def tool_icon(name):
     QSvgRenderer(QByteArray(svg.encode())).render(painter)
     painter.end()
     return QIcon(pixmap)
+
+
+class ToolPalette(QFrame):
+    """A row of commands that opens to the left of a right-hand toolbar."""
+
+    def __init__(self, opener):
+        super().__init__(opener, Qt.WindowType.Popup)
+        self.opener = opener
+        opener.setCheckable(True)
+        opener.clicked.connect(self._toggle)
+        self.setObjectName("ToolPalette")
+        self.setStyleSheet("""
+            QFrame#ToolPalette { background: #d6dbe2; border: 1px solid #8997a8; }
+            QToolButton { padding: 1px; }
+            QToolButton:hover { background: #edf2f7; border-color: #8b9daf; }
+            QToolButton:pressed { background: #bcd7ed; border-color: #567c9e; }
+        """)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(0)
+
+    def add_command(self, action):
+        button = QToolButton(self)
+        button.setDefaultAction(action)
+        button.setIconSize(self.opener.iconSize())
+        button.setFixedSize(button.iconSize().width() + 6, button.iconSize().height() + 8)
+        button.setAccessibleName(action.text())
+        self.layout().addWidget(button)
+        # Release the popup's input grab before opening a definition panel.
+        action.triggered.connect(self.hide)
+
+    def _toggle(self, checked):
+        if not checked:
+            self.hide()
+            return
+        self.adjustSize()
+        origin = self.opener.mapToGlobal(QPoint(0, 0))
+        center = self.opener.mapToGlobal(self.opener.rect().center())
+        screen = (QApplication.screenAt(center) or self.opener.screen()).availableGeometry()
+        x = origin.x() - self.width()
+        y = origin.y() + (self.opener.height() - self.height()) // 2
+        self.move(max(screen.left(), min(x, screen.right() + 1 - self.width())),
+                  max(screen.top(), min(y, screen.bottom() + 1 - self.height())))
+        self.show()
+
+    def mousePressEvent(self, event):
+        if not self.rect().contains(event.position().toPoint()):
+            # A dismissing click must not reopen the palette or select a face.
+            self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+            self.hide()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.hide()
+            return
+        super().keyPressEvent(event)
+
+    def hideEvent(self, event):
+        self.opener.setChecked(False)
+        super().hideEvent(event)
 
 
 class TreeTextDelegate(QStyledItemDelegate):

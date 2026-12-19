@@ -85,7 +85,12 @@ def select_top(window):
 
 def test_active_body_controls_new_work_and_editing_preserves_it(window):
     w = window
-    w.part_toolbar.widgetForAction(w.body_action).click()
+    w.part_tree.menu(click(w, ("part", None)))
+    menu = QApplication.activePopupWidget()
+    assert [action.text() for action in menu.actions()] == ["Properties"]
+    menu.close()
+    insert = next(action.menu() for action in w.menuBar().actions() if action.text() == "Insert")
+    next(action for action in insert.actions() if action.text() == "Body").trigger()
     owner = w.active_body_id
     assert owner != 0 and w.items["body", owner].font(0).underline()
     assert w.items["body", owner].text(0) == "Body.2"

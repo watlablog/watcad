@@ -10,12 +10,12 @@ import numpy as np
 from PySide6.QtCore import QEvent, QLocale, QPoint, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFormLayout, QLabel, QMainWindow, QMenu,
+    QApplication, QComboBox, QDialog, QFormLayout, QLabel, QMainWindow,
     QMessageBox, QToolBar, QToolButton,
 )
 
 from .cadview import CADViewport, PLANES, to_world
-from .chrome import SpecificationTree, tool_icon
+from .chrome import SpecificationTree, ToolPalette, tool_icon
 from .document import History, KINDS, PartDocument, sample_document
 from .panels import FeaturePanel
 from .parttree import PartTree
@@ -95,6 +95,7 @@ class ViewerWindow(QMainWindow):
         self.setStyleSheet("QToolBar { background: #d6dbe2; spacing: 3px; border: 1px solid #a6afbb; }"
                            "QToolButton { padding: 3px; border: 1px solid transparent; border-radius: 1px; }"
                            "QToolButton:hover { background: #edf2f7; border-color: #8b9daf; }"
+                           "QToolButton#FeaturePalette:checked { background: #bcd7ed; border-color: #567c9e; }"
                            "QStatusBar { background: #d6dbe2; color: #243448; }")
         menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Help")}
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
@@ -117,29 +118,22 @@ class ViewerWindow(QMainWindow):
         self.body_action = self._action("Body", self.insert_body, icon="Body")
         self.body_action.setToolTip("Insert Body")
         menus["Insert"].addAction(self.body_action)
-        self.part_toolbar.addAction(self.body_action)
-        self.part_toolbar.addSeparator()
         self.sketch_action = self._action("Sketch", self.start_sketch, icon="Sketch")
         self.part_toolbar.addAction(self.sketch_action)
-        self.part_toolbar.addSeparator()
+        opener = QToolButton(self.part_toolbar)
+        opener.setObjectName("FeaturePalette")
+        opener.setIcon(tool_icon("SketchBasedFeatures"))
+        opener.setIconSize(self.part_toolbar.iconSize())
+        opener.setToolTip("Sketch-Based Features")
+        opener.setAccessibleName(opener.toolTip())
+        self.part_toolbar.addWidget(opener)
+        self.feature_palette = ToolPalette(opener)
         self.feature_actions = []
         for kind in KINDS:
-            action = self._action(kind, lambda k=kind: self.start_feature(k), icon=kind)
+            action = QAction(tool_icon(kind), kind, self)
+            self.feature_palette.add_command(action)
+            action.triggered.connect(lambda checked=False, k=kind: self.start_feature(k))
             self.feature_actions.append(action)
-            self.part_toolbar.addAction(action)
-        # The expandable palette opens toward the model space from the right.
-        palette = QToolButton()
-        palette.setObjectName("FeaturePalette")
-        palette.setIcon(tool_icon("Pad"))
-        palette.setToolTip("Sketch-Based Features")
-        palette.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(palette)
-        menu.addActions(self.feature_actions)
-        palette.setMenu(menu)
-        menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: menu.move(
-            palette.mapToGlobal(QPoint(-menu.sizeHint().width(), 0)))))
-        self.part_toolbar.addSeparator()
-        self.part_toolbar.addWidget(palette)
         self.sketch_toolbar = QToolBar("Sketcher", self)
         self.sketch_toolbar.setMovable(False)
         self.sketch_toolbar.setIconSize(QSize(26, 26))
@@ -226,6 +220,9 @@ class ViewerWindow(QMainWindow):
         self.new_action.setEnabled(available and idle)
         self.sample_action.setEnabled(available and idle)
         self.sketch_action.setEnabled(available and idle)
+        self.feature_palette.opener.setEnabled(available and idle)
+        if not (available and idle):
+            self.feature_palette.hide()
         for action in self.feature_actions:
             action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and idle)
@@ -350,7 +347,7 @@ class ViewerWindow(QMainWindow):
                 text = ("Set the length" if self.panel.linear else "Set the angle") + " or click the arrow to reverse. Choose Preview or OK."
         elif self.selected_key and self.selected_key[0] == "sketch":
             if self.history.document.sketch(self.selected_key[1]).get("body_id", 0) == self.active_body_id:
-                text = "Choose a feature, double-click to edit, or press Space to hide or show the sketch."
+                text = "Open Sketch-Based Features, double-click to edit, or press Space to hide or show the sketch."
             else:
                 text = "To use this profile, right-click its body and choose Define In Work Object."
         elif self.selected_key and self.selected_key[0] == "body":
