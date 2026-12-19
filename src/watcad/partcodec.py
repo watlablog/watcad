@@ -1,0 +1,415 @@
+"""Version 1 Part definitions and independent checks of rebuilt geometry.
+
+Only committed inputs belong in the file. In particular, neither the kernel
+payload (expanded profiles and dress-up plans) nor VTK indices are persistent.
+"""
+
+import math
+import re
+
+import numpy as np
+
+from . import sketch as sk
+from .document import DRESS_UP_KINDS, KINDS, PartDocument
+from .graphics import prune_appearance
+from .references import LINEAR, PLANES
+
+# Native sweep wall roles encode 100 + entity_id * 1000 + ordinal in a long.
+MAX_COUNTER = (1 << 63) // 1000 - 1
+
+
+def _require(valid, reason="Invalid Part definition."):
+    if not valid:
+        raise ValueError(reason)
+
+
+def _plain(value):
+    """Copy to JSON scalars without converting 63-bit face roles via a double."""
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, dict):
+        _require(all(isinstance(k, str) for k in value), "Invalid property name.")
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if type(value) is int:
+        _require(-(1 << 63) <= value < 1 << 63, "Integer outside the Part file range.")
+    elif type(value) is float:
+        _require(math.isfinite(value), "Invalid non-finite Part value.")
+    else:
+        _require(value is None or type(value) in (str, bool), "Invalid Part value.")
+    return value
+
+
+def encode_document(document):
+    """Return model and style records, with integer-keyed maps in insertion order."""
+    appearance = dict(document.appearance)
+    sketches = []
+    for original in document.sketches:
+        sketch = original.copy()
+        for name in ("points", "external_refs"):
+            if name in sketch:
+                sketch[name] = list(sketch[name].items())
+        for ref, properties in sketch.pop("appearance", {}).items():
+            appearance["element", sketch["id"], ref] = properties
+        sketches.append(sketch)
+    model = dict(bodies=document.bodies, sketches=sketches, features=document.features,
+                 next_id=document.next_id, name_counters=document.name_counters)
+    return _plain(model), _plain([{"key": key, "properties": p} for key, p in appearance.items()])
+
+
+def _fields(record, required, optional=""):
+    keys = set(required.split())
+    _require(isinstance(record, dict) and keys <= record.keys() <= keys.union(optional.split()),
+             "Missing or unsupported Part fields.")
+
+
+def _array(value, count=None):
+    _require(isinstance(value, list) and (count is None or len(value) == count))
+    return value
+
+
+def _integer(value, minimum=1):
+    _require(type(value) is int and value >= minimum, "Invalid identifier or counter.")
+    return value
+
+
+def _name(value):
+    _require(isinstance(value, str) and value.strip() and "\x00" not in value, "Invalid Part name.")
+
+
+def _number(value):
+    _require(type(value) in (float, int) and abs(value) <= 1e12, "Invalid coordinate or dimension.")
+
+
+def _vector(value, size=2):
+    for coordinate in _array(value, size):
+        _number(coordinate)
+
+
+def _table(entries):
+    result = {}
+    for item in _array(entries):
+        identifier, value = _array(item, 2)
+        _require(_integer(identifier) not in result, "Duplicate entry in a sketch.")
+        result[identifier] = value
+    return result
+
+
+def _face(pair):
+    feature_id, role = _array(pair, 2)
+    return _integer(feature_id), _integer(role)
+
+
+def _key(value, kinds):
+    kind, owner, shape, pairs = _array(value, 4)
+    _require(kind in kinds, "Unexpected topology reference type.")
+    faces = tuple(_face(pair) for pair in _array(pairs))
+    _require(faces == tuple(sorted(set(faces))), "Invalid adjacent faces.")
+    if kind == "edge":
+        _require(len(faces) == 2 and shape in ("line", "arc", "circle", "curve"))
+    else:
+        _require(shape == kind and (len(faces) == 1 if kind == "face" else len(faces) >= 3))
+    return kind, _integer(owner, 0), shape, faces
+
+
+def _projection(record):
+    _fields(record, "key geometry center", "isolated")
+    _require(type(record["center"]) is bool)
+    if record.get("isolated") is True:
+        _require(record["key"] is None)
+    else:
+        _require("isolated" not in record)
+        record["key"] = _key(record["key"], ("edge", "point"))
+    shape = record["geometry"]
+    kind = shape["kind"]
+    if kind in ("point", "line"):
+        _fields(shape, "kind points")
+        for point in _array(shape["points"], 1 if kind == "point" else 2):
+            _vector(point)
+    else:
+        _require(kind in ("arc", "circle"))
+        _fields(shape, "kind center radius" + (" start end" if kind == "arc" else ""))
+        _vector(shape["center"])
+        _number(shape["radius"])
+        _require(shape["radius"] > 0)
+        if kind == "arc":
+            _number(shape["start"])
+            _number(shape["end"])
+            _require(0 < shape["end"] - shape["start"] < math.tau)
+
+
+def _constraint(sketch, c, refs):
+    _fields(c, "kind id refs", "label fixed value reference branch side flip")
+    _integer(c["id"])
+    c["refs"] = [tuple(_array(pair, 2)) for pair in _array(c["refs"])]
+    for ref in c["refs"]:
+        _integer(ref[1], 0)
+        _require(ref in refs, "Missing sketch constraint reference.")
+    kind = c["kind"]
+    kinds = sk.check_selection(sketch, kind, c["refs"])
+    if "label" in c:
+        _vector(c["label"])
+    if kind in ("length", "distance", "radius", "diameter", "dx", "dy", "angle"):
+        _number(c["value"])
+        _require(type(c.get("reference", False)) is bool)
+    else:
+        _require("reference" not in c and "value" not in c)
+    if kind == "fix":
+        _vector(c["fixed"], {"point": 2, "line": 4, "circle": 3, "arc": 5}[kinds[0]])
+    if kind == "tangent" or "side" in c:
+        _require(type(c["side"]) is int and c["side"] in (-1, 1))
+    if kind == "tangent" and "line" not in kinds:
+        _require(c["branch"] in ("external", "internal"))
+    _require(type(c.get("flip", False)) is bool)
+
+
+def _sketch(sketch):
+    # Legacy single-body definitions use the implicit PartBody (ID 0).
+    base = "id name support entities axis"
+    current = sketch.get("version") == 2
+    _fields(sketch, base + " version points next constraints" if current else base,
+            "body_id external_refs" if current else "body_id")
+    support = sketch["support"]
+    if "isolated" in support:
+        _fields(support, "isolated")
+        _fields(support["isolated"], "o u v")
+        for vector in support["isolated"].values():
+            _vector(vector, 3)
+    elif "plane" in support:
+        _fields(support, "plane")
+        _require(support["plane"] in PLANES)
+    else:
+        _fields(support, "feature role")
+        _integer(support["feature"])
+        _integer(support["role"])
+    if sketch["axis"] is not None:
+        for point in _array(sketch["axis"], 2):
+            _vector(point)
+    entities = _array(sketch["entities"])
+    for e in entities:
+        _require(_integer(e["id"]) < MAX_COUNTER, "Sketch identifier is too large.")
+    if not current:
+        for e in entities:
+            if e["kind"] == "circle":
+                _fields(e, "id kind center radius")
+                _vector(e["center"])
+                _number(e["radius"])
+            else:
+                _require(e["kind"] in ("rectangle", "profile"))
+                _fields(e, "id kind points")
+                for point in _array(e["points"]):
+                    _vector(point)
+        return
+    _integer(sketch["version"])
+    sketch["points"] = _table(sketch["points"])
+    refs = {sk.ORIGIN, sk.H_AXIS, sk.V_AXIS}
+    for pid, coords in sketch["points"].items():
+        _vector(coords)
+        refs.add(("p", pid))
+    if "external_refs" in sketch:
+        sketch["external_refs"] = _table(sketch["external_refs"])
+        for rid, record in sketch["external_refs"].items():
+            _projection(record)
+            refs.add(("external", rid))
+    points = {"point": "point", "line": "p1 p2", "circle": "center", "arc": "center"}
+    for e in entities:
+        kind = e["kind"]
+        dimensions = {"arc": " radius start end", "circle": " radius"}.get(kind, "")
+        _fields(e, "id kind " + points[kind] + dimensions, "construction axis")
+        for key in points[kind].split():
+            _require(_integer(e[key]) in sketch["points"], "Missing sketch point.")
+        for key in dimensions.split():
+            _number(e[key])
+        for flag in ("construction", "axis"):
+            _require(type(e.get(flag, False)) is bool)
+        refs.add(("e", e["id"]))
+        if kind == "arc":
+            refs.update((("start", e["id"]), ("end", e["id"])))
+    highest = max(i for _, i in refs)
+    for c in _array(sketch["constraints"]):
+        _constraint(sketch, c, refs)
+        highest = max(highest, c["id"])
+    _require(highest < _integer(sketch["next"]) <= MAX_COUNTER, "Invalid sketch counter.")
+
+
+def _reference(ref):
+    kind = ref["kind"]
+    _fields(ref, "kind " + {"normal": "", "global": "axis", "plane": "plane", "isolated": "o d",
+                            "face": "feature role", "edge": "faces", "line": "sketch_id entity_id",
+                            "sketch_axis": "sketch_id axis"}[kind])
+    for key in ("feature", "role", "sketch_id", "entity_id"):
+        if key in ref:
+            _integer(ref[key])
+    if kind == "edge":
+        for pair in _array(ref["faces"], 2):
+            _face(pair)
+    if kind == "isolated":
+        _vector(ref["o"], 3)
+        _vector(ref["d"], 3)
+
+
+def _feature(feature):
+    base = "id name kind body_id reverse angle "
+    kind = feature["kind"]
+    _require(type(feature["reverse"]) is bool)
+    _number(feature["angle"])
+    if kind in KINDS:
+        ref = "direction_ref" if kind in LINEAR else "axis_ref"
+        _fields(feature, base + "sketch_id length through_all axis_mode", ref)
+        _integer(feature["sketch_id"])
+        _number(feature["length"])
+        _require(type(feature["through_all"]) is bool)
+        _require(feature["axis_mode"] in ("H", "V", "construction"))
+        if ref in feature:
+            _reference(feature[ref])
+        return
+    _require(kind in DRESS_UP_KINDS, "Unknown feature type.")
+    _fields(feature, base + "targets tangent flipped radius length1 length2 mode")
+    _require(type(feature["tangent"]) is bool and feature["mode"] in ("angle", "lengths"))
+    for key in ("radius", "length1", "length2"):
+        _number(feature[key])
+        _require(feature[key] > 0)
+    for target in _array(feature["targets"]):
+        _fields(target, "key first")
+        target["key"] = _key(target["key"], ("edge", "face"))
+        target["first"] = _face(target["first"])
+        _require(target["first"] in target["key"][3], "Invalid dress-up side.")
+    feature["flipped"] = [_key(key, ("edge",)) for key in _array(feature["flipped"])]
+
+
+def _styles(document, appearance):
+    sketches = {s["id"]: s for s in document.sketches}
+    for item in _array(appearance):
+        _fields(item, "key properties")
+        props = item["properties"]
+        _fields(props, "", "color transparency")
+        _require(props and re.fullmatch(r"#[0-9a-fA-F]{6}", props.get("color", "#000000")),
+                 "Invalid appearance color.")
+        _require(_integer(props.get("transparency", 0), 0) <= 100, "Invalid transparency.")
+        key = _array(item["key"])
+        styles = document.appearance
+        if key[0] == "element":
+            _, sid, ref = _array(key, 3)
+            styles = sketches[_integer(sid)].setdefault("appearance", {})
+            key = tuple(_array(ref, 2))
+            _integer(key[1])
+        elif key[0] in ("body", "sketch"):
+            kind, ident = _array(key, 2)
+            key = kind, _integer(ident, 0)
+        else:
+            key = _key(key, ("face", "edge", "point"))
+        _require(key not in styles, "Duplicate appearance override.")
+        styles[key] = props
+
+
+def decode_document(name, model, appearance):
+    """Validate file data and reconstitute the typed model before invoking SMLib."""
+    try:
+        _name(name)
+        _fields(model, "bodies sketches features next_id name_counters")
+        document = PartDocument(name=name, **_plain(model))
+        counters = document.name_counters
+        _require(isinstance(counters, dict))
+        for key, number in counters.items():
+            _require(key in ("Body", "Sketch", *KINDS, *DRESS_UP_KINDS))
+            _integer(number, 0)
+        ids = []
+        for items in (document.bodies, document.sketches, document.features):
+            for obj in _array(items):
+                _name(obj["name"])
+                _integer(obj["id"], 0 if items is document.bodies else 1)
+                ids.append(obj["id"])
+                if items is document.bodies:
+                    _fields(obj, "id name")
+                else:
+                    _integer(obj.get("body_id", 0), 0)
+                    if items is document.sketches:
+                        _sketch(obj)
+                        if "version" not in obj:
+                            ids.extend(e["id"] for e in obj["entities"])
+                    else:
+                        _feature(obj)
+        _require(len(ids) == len(set(ids)), "Duplicate document identifiers.")
+        _require(max(ids) < _integer(document.next_id) <= MAX_COUNTER, "Invalid document counter.")
+        _styles(document, _plain(appearance))
+        document.payload()  # Existing ID, constraint, closed profile and history-order validation.
+        return document
+    except (TypeError, KeyError, AttributeError, IndexError, ArithmeticError, StopIteration,
+            RecursionError) as error:
+        raise ValueError("Invalid Part definition or reference.") from error
+
+
+def verification(snapshot):
+    """Body-local measurements and identities, independent of display ordering."""
+    records = {}
+    for body_id, body in snapshot["bodies"].items():
+        metrics = body["metrics"]
+        if metrics is not None:
+            metrics = {k: metrics[k] for k in ("volume", "centroid", "bounds", "valid", "manifold",
+                                               "face_count", "solid_count", "void_count")}
+        records[body_id] = {"id": body_id, "metrics": metrics, "topology": {}}
+    for kind, keys in snapshot["topology_keys"].items():
+        for key in sorted(key for key in keys if key is not None):
+            records[key[1]]["topology"].setdefault(kind, []).append(key)
+    # A sketch with no consumer has no solid metrics, and a rotation about
+    # the opposite axis can still yield the same symmetric solid.
+    return _plain({"bodies": list(records.values()),
+                   "frames": sorted(snapshot["frames"].items()),
+                   "resolved_refs": sorted(snapshot["resolved_refs"].items())})
+
+
+def _check_frames(document, snapshot, saved):
+    sketches = {s["id"] for s in document.sketches}
+    sweeps = {f["id"] for f in document.features if f["kind"] in KINDS}
+    for key, ids, fields in (("frames", sketches, "o u v"), ("resolved_refs", sweeps, "o d")):
+        records = _table(saved[key])
+        _require(records.keys() == ids == snapshot[key].keys(), "Missing support or direction.")
+        for identifier, vectors in records.items():
+            _fields(vectors, fields)
+            for field, coordinates in vectors.items():
+                _vector(coordinates, 3)
+                current = snapshot[key][identifier][field]
+                _require(np.allclose(current, coordinates, rtol=0, atol=1e-5 if field == "o" else 1e-6),
+                         "A sketch support, direction or rotation axis has changed.")
+
+
+def check_rebuild(document, snapshot, validation):
+    """Reject a different result, including loss of an override during History setup."""
+    try:
+        _fields(validation, "bodies frames resolved_refs")
+        validation = _plain(validation)
+        _check_frames(document, snapshot, validation)
+        expected = _array(validation["bodies"], len(document.bodies))
+        actual = verification(snapshot)["bodies"]
+        _require(len(actual) == len(expected), "The number of bodies has changed.")
+        for body, old, new in zip(document.bodies, expected, actual):
+            _fields(old, "id metrics topology")
+            _require(_integer(old["id"], 0) == new["id"] == body["id"]
+                     and old["topology"] == new["topology"], "The rebuilt topology has changed.")
+            metrics, rebuilt = old["metrics"], new["metrics"]
+            if rebuilt is None:
+                _require(metrics is None, "Missing solid.")
+                continue
+            _fields(metrics, "volume centroid bounds valid manifold face_count solid_count void_count")
+            _require(metrics["valid"] is rebuilt["valid"] is True
+                     and metrics["manifold"] is rebuilt["manifold"] is True,
+                     "The rebuilt solid is invalid.")
+            for key in ("face_count", "solid_count", "void_count"):
+                _require(_integer(metrics[key], 0) == rebuilt[key], "The rebuilt solid has changed.")
+            _require(type(metrics["volume"]) in (int, float)
+                     and math.isclose(metrics["volume"], rebuilt["volume"], rel_tol=1e-6),
+                     "The rebuilt volume has changed.")
+            _vector(metrics["centroid"], 3)
+            for point in _array(metrics["bounds"], 2):
+                _vector(point, 3)
+            for key in ("centroid", "bounds"):
+                _require(np.allclose(metrics[key], rebuilt[key], rtol=0, atol=1e-5),
+                         f"The rebuilt {key} has changed.")
+        draft = document.clone()
+        prune_appearance(draft, snapshot)
+        _require(document.appearance == draft.appearance and all(
+            s.get("appearance") == t.get("appearance") for s, t in zip(document.sketches, draft.sketches)),
+            "A saved appearance reference is missing or ambiguous.")
+    except (TypeError, KeyError, IndexError, ArithmeticError, RecursionError) as error:
+        raise ValueError("Invalid Part verification data.") from error

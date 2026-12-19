@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
+from .session import DocumentSession
 
 TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
@@ -358,6 +359,8 @@ def _evaluate_native(document):
         snapshot = rebuild(features, sketches)
     else:
         snapshot = _watcad_native.evaluate_document(features, sketches)
+    # The UI can write the producing kernel version without importing SMLib.
+    snapshot["kernel_commit"] = _watcad_native.kernel_commit
     native = snapshot["bodies"]
     snapshot["bodies"] = {
         b["id"]: native.get(b["id"], {"mesh": None, "metrics": None, "faces": [], "edge_refs": []})
@@ -394,6 +397,8 @@ class History:
     def __init__(self, document, snapshot):
         self.document, self.snapshot = _resolved_document(document, snapshot), snapshot
         self.initial = self.document.clone()
+        self.session = DocumentSession()
+        self.session.remember_ids(self.document)
         self.undo_stack, self.redo_stack = [], []
         self.active_body_id = 0
         self.hidden_bodies = set()
@@ -403,15 +408,28 @@ class History:
     def dirty(self):
         return self.document != self.initial
 
+    def draft(self):
+        """Create an editable revision without reusing IDs from an undone branch."""
+        draft = self.document.clone()
+        draft.next_id = self.session.next_id
+        for sketch in draft.sketches:
+            if "next" in sketch:
+                sketch["next"] = self.session.sketch_next[sketch["id"]]
+        return draft
+
     def _entry(self):
-        return self.document, self.snapshot, self.active_body_id, self.hidden_bodies.copy()
+        return (self.document, self.snapshot, self.active_body_id,
+                self.hidden_bodies.copy(), self.session.model_revision)
 
     def commit(self, document, snapshot, *, activate=None):
         bodies = {b["id"] for b in document.bodies}
         if activate is not None and activate not in bodies:
             raise ValueError("The requested work body does not exist.")
         resolved = _resolved_document(document, snapshot)
-        self.undo_stack.append(self._entry())
+        entry = self._entry()
+        self.session.record("commit", self.document, resolved)
+        self.session.remember_ids(resolved)
+        self.undo_stack.append(entry)
         self.document, self.snapshot = resolved, snapshot
         if activate is not None:
             self.active_body_id = activate
@@ -421,12 +439,18 @@ class History:
         self.redo_stack.clear()
         self.revision += 1
 
-    def _restore(self, source, destination):
+    def _restore(self, action, source, destination):
         if not source:
             return False
-        destination.append(self._entry())
+        entry = self._entry()
         old_ids = {b["id"] for b in self.document.bodies}
-        self.document, self.snapshot, active, hidden = source.pop()
+        document, snapshot, active, hidden, model_revision = source[-1]
+        self.session.record(action, self.document, document, model_revision)
+        destination.append(entry)
+        source.pop()
+        # A Save As changes the name of the entire part, including earlier edits.
+        document.name = self.document.name
+        self.document, self.snapshot = document, snapshot
         new_ids = {b["id"] for b in self.document.bodies}
         # Restore the work object when crossing a body insertion/deletion.
         # Ordinary feature edits leave the user's view choices alone.
@@ -438,7 +462,7 @@ class History:
         return True
 
     def undo(self):
-        return self._restore(self.undo_stack, self.redo_stack)
+        return self._restore("undo", self.undo_stack, self.redo_stack)
 
     def redo(self):
-        return self._restore(self.redo_stack, self.undo_stack)
+        return self._restore("redo", self.redo_stack, self.undo_stack)

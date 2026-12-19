@@ -1,0 +1,75 @@
+"""One complete editable part per file. Usable from a worker without Qt."""
+
+import math
+from pathlib import Path
+
+import numpy as np
+
+from .document import evaluate
+from .partcodec import check_rebuild, decode_document, encode_document
+from .session import prepare_save, restore_history, validate_record
+from .storage import read_part, write_part
+from .viewdata import VIEW_MODES
+
+
+def _validate_view(document, view):
+    """Validate before passing camera values to VTK or replacing the current document."""
+    bodies = {b["id"] for b in document.bodies}
+    sketches = {s["id"] for s in document.sketches}
+
+    def subset(values, known):
+        return (isinstance(values, list) and all(type(i) is int and i in known for i in values)
+                and len(set(values)) == len(values))
+
+    def number(value):
+        return type(value) in (int, float) and abs(value) < 1e100 and math.isfinite(value)
+
+    def vector(key):
+        v = view.get(key)
+        if not isinstance(v, list) or len(v) != 3 or not all(map(number, v)):
+            raise ValueError("Invalid camera coordinates in the part file.")
+        return np.asarray(v, float)
+
+    if (not isinstance(view, dict) or type(view.get("active_body")) is not int
+            or view["active_body"] not in bodies or not subset(view.get("hidden_bodies"), bodies)
+            or not subset(view.get("visible_sketches"), sketches)
+            or not isinstance(view.get("style"), str) or view["style"] not in VIEW_MODES):
+        raise ValueError("Invalid body, sketch visibility or display style in the part file.")
+    vector("rotation_center")
+    direction = vector("focal_point") - vector("position")
+    up = vector("up")
+    if (not number(view.get("parallel_scale")) or view["parallel_scale"] <= 0
+            or np.linalg.norm(direction) < 1e-12 or not math.isclose(np.linalg.norm(up), 1., abs_tol=1e-6)
+            or np.linalg.norm(np.cross(direction, up)) < 1e-8 * np.linalg.norm(direction)):
+        raise ValueError("Invalid camera orientation or zoom in the part file.")
+
+
+def _decode(record):
+    validate_record(record)
+    doc = decode_document(record["document"]["name"], record["model"], record["appearance"])
+    _validate_view(doc, record["view_state"])
+    return doc
+
+
+def save_candidate(history, path: Path, view_state, expected):
+    """Run off the UI thread with editing suspended. The caller publishes the new identity."""
+    record = prepare_save(history, path, view_state)
+    doc = _decode(record)
+    if encode_document(doc) != (record["model"], record["appearance"]):
+        raise ValueError("Part definitions changed during the file format check.")
+    check_rebuild(doc, history.snapshot, record["validation"])
+    stamp = write_part(path, record, expected)
+    return record, stamp
+
+
+def load_history(path: Path):
+    """Rebuild inside the modeling worker. Never execute saved operations."""
+    record, stamp = read_part(path)
+    doc = _decode(record)
+    snapshot = evaluate(doc)
+    check_rebuild(doc, snapshot, record["validation"])
+    history = restore_history(doc, snapshot, path, record, stamp)
+    view = record["view_state"]
+    history.active_body_id = view["active_body"]
+    history.hidden_bodies = set(view["hidden_bodies"])
+    return history, view

@@ -271,7 +271,7 @@ class AppearanceController:
                 w.history.commit(doc, w.history.snapshot)
                 w.sketch_display.visible = w.sketch_display._visibility()
                 w.sketch_display.refresh_markers(reset_sketches)
-                w.setWindowTitle(f"WATCAD — {doc.name}{' *' if w.history.dirty else ''}")
+                w.update_title()
                 w._set_busy(False)
         self.render()
         self.refresh()

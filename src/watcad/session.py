@@ -1,0 +1,267 @@
+"""Part identity and change records survive saving and branching undo history."""
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+from . import __version__
+
+if TYPE_CHECKING:
+    from .storage import FileStamp
+
+
+def _id():
+    return str(uuid4())
+
+
+def _now():
+    return datetime.now(UTC).isoformat()
+
+
+def _objects(document):
+    """Use the same JSON types for change records as for the live definition."""
+    from .partcodec import encode_document
+    model, appearance = encode_document(document)
+    objects = {}
+    for kind, collection in (("body", "bodies"), ("sketch", "sketches"), ("feature", "features")):
+        for item in model[collection]:
+            objects[kind, item["id"]] = item
+    for item in appearance:
+        objects["appearance", json.dumps(item["key"])] = item["properties"]
+    return objects
+
+
+def _design(fields):
+    # The placement of dimension text is independent of its driving value.
+    if fields is None:
+        return None
+    result = {k: v for k, v in fields.items() if k not in ("name", "next")}
+    if "constraints" in result:
+        result["constraints"] = [{k: v for k, v in c.items() if k != "label"}
+                                 for c in result["constraints"]]
+    return result
+
+
+def _changes(previous, current):
+    old, new = _objects(previous), _objects(current)
+    targets = []
+    changed = False
+    for kind, key in sorted(old.keys() | new.keys()):
+        before, after = old.get((kind, key)), new.get((kind, key))
+        if before == after:
+            continue
+        if before is None:
+            change = "create"
+        elif after is None:
+            change = "delete"
+        else:
+            change = "update"
+            fields = {k for k in before.keys() & after.keys() if before[k] == after[k]}
+            before = {k: v for k, v in before.items() if k not in fields}
+            after = {k: v for k, v in after.items() if k not in fields}
+        target = {"kind": kind, "change": change, "before": before, "after": after}
+        if kind == "appearance":
+            target["key"] = json.loads(key)
+        else:
+            target["id"] = key
+            changed |= _design(before) != _design(after)
+        targets.append(target)
+    return targets, changed
+
+
+def _sketch_ids(fields):
+    # All four collections share one numeric namespace within a sketch.
+    ids = {obj["id"] for key in ("entities", "constraints") for obj in fields.get(key, [])}
+    ids.update(i for key in ("points", "external_refs") for i, _ in fields.get(key, []))
+    return ids
+
+
+@dataclass
+class DocumentSession:
+    """State outside Undo. Only the model revision travels with each undo entry."""
+    document_id: str = field(default_factory=_id)
+    model_revision: str = field(default_factory=_id)
+    save_revision: str | None = None
+    created_at: str = field(default_factory=_now)
+    path: Path | None = None
+    stamp: "FileStamp | None" = None
+    source: dict = field(default_factory=dict)
+    operations: list = field(default_factory=list)
+    next_id: int = 1
+    sketch_next: dict = field(default_factory=dict)
+
+    def remember_ids(self, document):
+        self.next_id = max(self.next_id, document.next_id)
+        for sketch in document.sketches:
+            if "next" in sketch:
+                sid = sketch["id"]
+                self.sketch_next[sid] = max(self.sketch_next.get(sid, 1), sketch["next"])
+
+    def record(self, action, previous, current, revision=None):
+        targets, changed = _changes(previous, current)
+        if revision is None:
+            # A caller using a stale clone instead of History.draft() must
+            # never silently retarget a reference to a different object.
+            for target in targets:
+                if target["kind"] == "appearance":
+                    continue
+                ident = target["id"]
+                if target["change"] == "create" and ident < self.next_id:
+                    raise ValueError("This change would reuse a document ID.")
+                if target["kind"] == "sketch" and target["change"] == "update":
+                    added = _sketch_ids(target["after"]) - _sketch_ids(target["before"])
+                    if added and min(added) < self.sketch_next.get(ident, 1):
+                        raise ValueError("This change would reuse a sketch ID.")
+            revision = _id() if changed else self.model_revision
+        self.operations.append({
+            "operation_id": _id(), "at": _now(), "actor": "user", "action": action,
+            "before": self.model_revision, "after": revision, "targets": targets,
+        })
+        self.model_revision = revision
+
+
+def prepare_save(history, path: Path, view_state: dict):
+    """Capture a proposed save. Cancellation or I/O failure leaves the session intact."""
+    from .partcodec import encode_document, verification
+    session = history.session
+    now = _now()
+    fork = session.path is not None and path != session.path
+    source = session.source
+    if fork:
+        source = {"source_document_id": session.document_id,
+                  "source_save_revision": session.save_revision}
+    header = {
+        "kind": "Part", "name": history.document.name if session.path == path else path.stem,
+        "document_id": _id() if fork else session.document_id, "save_revision": _id(),
+        "model_revision": session.model_revision, "updated_at": now,
+        "created_at": now if fork else session.created_at, **source,
+    }
+    model, appearance = encode_document(history.document)
+    return {
+        "document": header,
+        "metadata": {
+            "schema_version": 1, "api_version": 1, "app_version": __version__,
+            "kernel_commit": history.snapshot["kernel_commit"],
+            "units": "mm", "angles": "degrees", "coordinates": "right-handed",
+            "allocation": {"next_id": session.next_id,
+                           "sketch_next": [[k, v] for k, v in sorted(session.sketch_next.items())]},
+        },
+        "model": model, "appearance": appearance, "view_state": view_state,
+        "operations": list(session.operations), "validation": verification(history.snapshot),
+    }
+
+
+def _bind(session, path, record, stamp):
+    header = record["document"]
+    session.path = path
+    session.stamp = stamp
+    session.document_id = header["document_id"]
+    session.created_at = header["created_at"]
+    session.save_revision = header["save_revision"]
+    session.model_revision = header["model_revision"]
+    session.source = {k: header[k] for k in ("source_document_id", "source_save_revision") if k in header}
+
+
+def mark_saved(history, path: Path, record: dict, stamp):
+    """Run after successful replacement. Keep document identity for sketch visibility."""
+    _bind(history.session, path, record, stamp)
+    history.document.name = record["document"]["name"]
+    history.initial = history.document.clone()
+
+
+def restore_history(document, snapshot, path: Path, record: dict, stamp):
+    """Adopt a validated and rebuilt file with a fresh local undo stack."""
+    from .document import History
+    history = History(document, snapshot)
+    session = history.session
+    _bind(session, path, record, stamp)
+    session.operations = list(record["operations"])
+    allocation = record["metadata"]["allocation"]
+    session.next_id = allocation["next_id"]
+    session.sketch_next = dict(allocation["sketch_next"])
+    return history
+
+
+def _timestamp(value):
+    return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+
+
+def _valid_id(value):
+    return isinstance(value, str) and value == str(UUID(value))
+
+
+def _validate_record(record):
+    from .partcodec import MAX_COUNTER
+    header, info = record["document"], record["metadata"]
+    if (header["kind"] != "Part" or not isinstance(header["name"], str) or not header["name"].strip()
+            or not all(_valid_id(header[k]) for k in ("document_id", "save_revision", "model_revision"))
+            or not all(_timestamp(header[k]) for k in ("created_at", "updated_at"))):
+        raise ValueError("Invalid Part identity or date.")
+    if "source_document_id" in header or "source_save_revision" in header:
+        if (not _valid_id(header["source_document_id"]) or not _valid_id(header["source_save_revision"])
+                or header["source_document_id"] == header["document_id"]):
+            raise ValueError("Invalid source document identity.")
+    if (info["schema_version"] != 1 or info["api_version"] != 1 or info["units"] != "mm"
+            or info["angles"] != "degrees" or info["coordinates"] != "right-handed"
+            or not all(isinstance(info[k], str) and info[k] for k in ("kernel_commit", "app_version"))):
+        raise ValueError("Unsupported Part metadata, units or coordinate system.")
+    allocation = info["allocation"]
+    limit, pairs = allocation["next_id"], allocation["sketch_next"]
+    if (type(limit) is not int or not 1 <= record["model"]["next_id"] <= limit <= MAX_COUNTER
+            or not isinstance(pairs, list) or not all(isinstance(p, list) and len(p) == 2 for p in pairs)):
+        raise ValueError("Invalid document ID allocation.")
+    floors = dict(pairs)
+    if (len(floors) != len(pairs) or any(type(s) is not int or not 0 < s < limit or
+                                         type(n) is not int or not 0 < n <= MAX_COUNTER for s, n in pairs)
+            or any(sketch.get("next", 0) > floors.get(sketch["id"], 0)
+                   for sketch in record["model"]["sketches"])):
+        raise ValueError("Invalid sketch ID allocation.")
+
+    operations = record["operations"]
+    if not isinstance(operations, list):
+        raise ValueError("Invalid change log.")
+    previous = None
+    ids = set()
+    for op in operations:
+        if (not _valid_id(op["operation_id"]) or op["operation_id"] in ids
+                or not _timestamp(op["at"]) or op["actor"] != "user"
+                or op["action"] not in ("commit", "undo", "redo")
+                or not _valid_id(op["before"]) or not _valid_id(op["after"])
+                or previous is not None and op["before"] != previous
+                or not isinstance(op["targets"], list)):
+            raise ValueError("Invalid change history.")
+        ids.add(op["operation_id"])
+        previous = op["after"]
+        for target in op["targets"]:
+            kind = target["kind"]
+            if kind == "appearance":
+                if not isinstance(target["key"], list):
+                    raise ValueError("Invalid appearance change.")
+            elif (kind not in ("body", "feature", "sketch") or type(target["id"]) is not int
+                  or not 0 <= target["id"] < limit):
+                raise ValueError("Invalid object in change history.")
+            change = target["change"]
+            if change not in ("create", "update", "delete"):
+                raise ValueError("Unknown change in Part history.")
+            for side, absent in (("before", "create"), ("after", "delete")):
+                value = target[side]
+                if change == absent:
+                    if value is not None:
+                        raise ValueError("Unexpected values in change history.")
+                elif not isinstance(value, dict):
+                    raise ValueError("Missing values in change history.")
+                elif kind == "sketch" and value.get("next", 0) > floors.get(target["id"], 0):
+                    raise ValueError("A sketch ID in change history could be reused.")
+    if previous is not None and previous != header["model_revision"]:
+        raise ValueError("The latest change does not match the saved model revision.")
+
+
+def validate_record(record):
+    """Validate Part metadata and inert operation records. Never replay saved operations."""
+    try:
+        _validate_record(record)
+    except (KeyError, TypeError, OverflowError, AttributeError) as error:
+        raise ValueError("Invalid or missing Part metadata or change history.") from error

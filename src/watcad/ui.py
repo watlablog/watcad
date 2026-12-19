@@ -28,6 +28,7 @@ from .dependencyui import DeleteDialog, ParentsDialog
 from .viewdata import assemble_snapshot
 from .preselection import Preselection
 from .featureview import FeatureView
+from .fileui import PartFiles
 from .references import default_axis, prepare_reference, resolve_geometry
 from .sketch import materialize
 from .sketchui import SketchEditor
@@ -124,6 +125,7 @@ class ViewerWindow(QMainWindow):
         self.selection_label = QLabel("No selection")
         self.statusBar().addPermanentWidget(self.selection_label)
         self.statusBar().addPermanentWidget(QLabel("  mm | Parallel  "))
+        self.files = PartFiles(self)
         self._make_chrome()
         self.sketch_display = SketchDisplay(self)
         self.part_tree = PartTree(self)
@@ -137,6 +139,7 @@ class ViewerWindow(QMainWindow):
         self.kernel = ModelingProcess()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.kernel.poll)
+        self.timer.timeout.connect(self.files.poll)
         self.timer.start(20)
         self._reset(sample_document())
 
@@ -185,8 +188,15 @@ class ViewerWindow(QMainWindow):
                            "QStatusBar { background: #d6dbe2; color: #243448; }")
         menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Help")}
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
+        self.open_action = self._action("Open…", self.files.open, QKeySequence.StandardKey.Open)
         self.sample_action = self._action("Open Four-Hole Sample", self.open_sample)
-        menus["File"].addActions([self.new_action, self.sample_action])
+        self.save_action = self._action("Save", self.files.save, QKeySequence.StandardKey.Save)
+        self.save_as_action = self._action("Save As…", lambda: self.files.save(save_as=True),
+                                           QKeySequence.StandardKey.SaveAs)
+        menus["File"].addActions([self.new_action, self.open_action, self.sample_action])
+        menus["File"].addSeparator()
+        menus["File"].addActions([self.save_action, self.save_as_action])
+        menus["File"].addSeparator()
         menus["File"].addAction(self._action("Exit", self.close, QKeySequence.StandardKey.Quit))
         self.undo_action = self._action("Undo", self.undo, QKeySequence.StandardKey.Undo)
         self.redo_action = self._action("Redo", self.redo, QKeySequence.StandardKey.Redo)
@@ -278,7 +288,8 @@ class ViewerWindow(QMainWindow):
             "Click the upper-left arrow on Standard Views and View Mode for more choices.\n"
             "Sketcher: rotate with Option + left drag or middle + left/right.\n"
             "In Select, drag empty space to rotate. Normal View faces the sketch.\n"
-            "This version edits parts in memory. File saving is planned for the next stage.")))
+            "File > Save stores the editable part and its change history. "
+            "Save As creates an independent part at a new location.")))
 
     def _layout_tree(self):
         self.tree.setGeometry(12, 12, min(290, max(170, int(self.viewport.width() * .3))), max(100, self.viewport.height() - 24))
@@ -354,8 +365,8 @@ class ViewerWindow(QMainWindow):
         idle = self.panel is None and self.state == "Idle"
         self.body_action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and idle and self.part_tree.deletable())
-        self.new_action.setEnabled(available and idle)
-        self.sample_action.setEnabled(available and idle)
+        for action in (self.new_action, self.open_action, self.sample_action, self.save_action, self.save_as_action):
+            action.setEnabled(available and idle)
         self.sketch_action.setEnabled(available and idle)
         defining = isinstance(self.panel, (FeaturePanel, DressUpPanel))
         for palette in (self.feature_palette, self.dressup_palette):
@@ -478,14 +489,18 @@ class ViewerWindow(QMainWindow):
             self._show_snapshot(self.history.snapshot)
             self.selected_support = self.selected_key = None
             self.selection_label.setText("No selection")
-            document = self.history.document
             self.part_tree.rebuild()
             self.sketch_display.refresh()
         finally:
             self._syncing = False
-        self.setWindowTitle(f"WATCAD — {document.name}{' *' if self.history.dirty else ''}")
+        self.update_title()
         self._set_busy(False)
         self._prompt()
+
+    def update_title(self):
+        path = self.history.session.path
+        title = path.name if path else self.history.document.name
+        self.setWindowTitle(f"WATCAD — {title}{' *' if self.history.dirty else ''}")
 
     def _prompt(self):
         self.appearance.refresh()
@@ -702,7 +717,7 @@ class ViewerWindow(QMainWindow):
     def _open_sketch(self, support, identifier=None):
         if self.panel or self.busy:
             return
-        self.draft_document = self.history.document.clone()
+        self.draft_document = self.history.draft()
         if identifier is not None:
             sketch = self.draft_document.sketch(identifier)
             frame = self.history.snapshot["frames"][identifier]
@@ -831,7 +846,7 @@ class ViewerWindow(QMainWindow):
         sid = self.part_selection.profile() if identifier is None else None
         self.viewport.select(None)
         document = self.history.document
-        self.draft_document = document.clone()
+        self.draft_document = self.history.draft()
         if identifier is None:
             feature = self.draft_document.add_feature(kind, sid, body_id=self.active_body_id)
             if kind in ("Shaft", "Groove"):
@@ -1011,6 +1026,8 @@ class ViewerWindow(QMainWindow):
                 self.part_selection.restore(original)
 
     def escape(self):
+        if self.files.active:
+            return
         if self.delete_dialog:
             self.delete_dialog.reject()
             return
@@ -1059,20 +1076,14 @@ class ViewerWindow(QMainWindow):
             self._show_document()
 
     def confirm_discard(self):
-        dirty = bool(self.history and self.history.dirty)
-        dirty |= isinstance(self.panel, SketchEditor) and self.panel.sketch != self.panel.session.initial
-        return not dirty or QMessageBox.question(self, "Discard changes?", "Changes are stored in memory only. Discard them?",
-                                                  QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
-                                                  QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Discard
+        return self.files.confirm_discard()
 
     def new_part(self):
-        if not self.busy and self.confirm_discard():
-            self.cancel_command()
+        if not self.busy and self.files.before_leaving(self.new_part):
             self._reset(PartDocument())
 
     def open_sample(self):
-        if not self.busy and self.confirm_discard():
-            self.cancel_command()
+        if not self.busy and self.files.before_leaving(self.open_sample):
             self._reset(sample_document())
 
     def toggle_tree(self):
@@ -1083,7 +1094,7 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy or not self.history:
             return
         self.preselection.clear()
-        draft = self.history.document.clone()
+        draft = self.history.draft()
         body = draft.add_body()
         # No geometry changes when adding an empty container.
         snapshot = self.history.snapshot
@@ -1235,7 +1246,16 @@ class ViewerWindow(QMainWindow):
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle("Part Properties")
         form = QFormLayout(dialog)
-        form.addRow("Part", QLabel(self.history.document.name))
+        session = self.history.session
+        for label, text in (("Part", self.history.document.name), ("File", str(session.path or "Not saved")),
+                            ("Document ID", session.document_id), ("Save revision", session.save_revision or "Not saved"),
+                            ("Model revision", session.model_revision)):
+            value = QLabel()
+            value.setTextFormat(Qt.TextFormat.PlainText)
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            value.setWordWrap(True)
+            value.setText(text)
+            form.addRow(label, value)
         chooser = QComboBox()
         for b in self.history.document.bodies:
             chooser.addItem(b["name"], b["id"])
@@ -1258,10 +1278,11 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
-        if not self.confirm_discard():
+        if not self.files.before_leaving(self.close):
             event.ignore()
             return
         self.timer.stop()
+        self.files.pool.shutdown(wait=False)
         self._end_panel()
         self.kernel.close()
         self.viewport.dispose()

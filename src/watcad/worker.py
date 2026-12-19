@@ -2,6 +2,7 @@
 
 import multiprocessing as mp
 from copy import deepcopy
+from pathlib import Path
 
 
 def _sketch_loop(connection):
@@ -30,7 +31,11 @@ def _modeling_loop(connection):
         except EOFError:
             return
         try:
-            result = evaluate(document, recovery_for=recovery_for)
+            if isinstance(document, Path):
+                from .partfile import load_history
+                result = load_history(document)
+            else:
+                result = evaluate(document, recovery_for=recovery_for)
             connection.send((request, result, None))
         except RebuildFailure as error:
             connection.send((request, None, error.notification()))
@@ -41,44 +46,70 @@ def _modeling_loop(connection):
 class ModelingProcess:
     """Polled by Qt; at most one running job and one replaceable queued job."""
     def __init__(self, target=_modeling_loop):
-        context = mp.get_context("spawn")
-        self.connection, child = context.Pipe()
-        self.process = context.Process(target=target, args=(child,), daemon=True)
-        self.process.start()
-        child.close()
+        self._target = target
+        self._start()
         self.counter = 0
         self.running = None
         self.pending = None
         self.callback = None
 
+    def _start(self):
+        context = mp.get_context("spawn")
+        self.connection, child = context.Pipe()
+        self.process = context.Process(target=self._target, args=(child,), daemon=True)
+        self.process.start()
+        child.close()
+
     def submit(self, document, callback, *, recovery_for=None):
+        return self._submit(document.clone(), callback, recovery_for)
+
+    def open_part(self, path, callback):
+        return self._submit(Path(path), callback, None)
+
+    def _submit(self, candidate, callback, recovery_for):
         self.counter += 1
-        self.pending = (self.counter, (document.clone(), recovery_for))
+        self.pending = (self.counter, (candidate, recovery_for))
         self.callback = callback
         self._send()
         return self.counter
 
     def _send(self):
         if self.running is None and self.pending is not None:
+            if self.connection.closed:
+                self._start()
             self.running, document = self.pending
             self.pending = None
-            self.connection.send((self.running, document))
+            try:
+                self.connection.send((self.running, document))
+            except (EOFError, OSError):
+                self._failed()
+
+    def _failed(self):
+        # A native crash during Open must leave the old document editable.
+        # Restart on the next request, never replay the failing input.
+        callback = self.callback
+        self.close()
+        self.running = None
+        if callback:
+            callback(None, "The modeling process stopped. The last confirmed part was kept.")
 
     def poll(self):
+        if self.connection.closed:
+            return
         try:
-            if self.connection.poll():
-                request, snapshot, error = self.connection.recv()
-                self.running = None
-                if request == self.counter and self.callback:
-                    callback, self.callback = self.callback, None
-                    callback(snapshot, error)
-                self._send()
-            elif not self.process.is_alive():
-                raise EOFError
-        except (EOFError, OSError, BrokenPipeError):
-            if self.callback:
-                callback, self.callback = self.callback, None
-                callback(None, "The modeling process stopped. Close and reopen this window.")
+            if not self.connection.poll():
+                if not self.process.is_alive():
+                    raise EOFError
+                return
+            request, snapshot, error = self.connection.recv()
+        except (EOFError, OSError):
+            self._failed()
+            return
+        self.running = None
+        if request == self.counter and self.callback:
+            callback, self.callback = self.callback, None
+            callback(snapshot, error)
+        self._send()
 
     def cancel(self):
         self.counter += 1

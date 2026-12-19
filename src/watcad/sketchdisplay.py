@@ -139,12 +139,17 @@ class SketchDisplay(QObject):
                 # Recompute the default only on first use or last release.
                 visible[sid] = old[sid] if sid in old and sid not in changed else sid not in used
             self._states[id(document)] = visible
-            # A commit after Undo discards the redo branch. IDs allocated on
-            # that branch can be reused for entirely different sketches.
+            # A commit after Undo discards the redo branch and its view states.
             live = {id(entry[0]) for entry in history.undo_stack + history.redo_stack}
             live.add(id(document))
             self._states = {key: value for key, value in self._states.items() if key in live}
         return self._states[id(document)]
+
+    def restore_visibility(self, visible_ids):
+        """Seed a newly opened history before building its first actors."""
+        visible = set(visible_ids)
+        state = self._visibility()
+        state.update({sid: sid in visible for sid in state})
 
     def refresh(self):
         """Rebuild after a snapshot swap. A preview can move support frames,

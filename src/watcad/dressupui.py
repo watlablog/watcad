@@ -42,7 +42,7 @@ class DressUpCommand:
 
     def start(self, kind, identifier):
         w = self.window
-        draft = w.draft_document = w.history.document.clone()
+        draft = w.draft_document = w.history.draft()
         skipped = ""
         if identifier is None:
             self.feature = draft.add_dress_up(kind, body_id=w.active_body_id)

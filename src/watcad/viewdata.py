@@ -6,6 +6,14 @@ from typing import Literal
 import numpy as np
 
 
+# Persist the keys independently of the labels used by the View menu.
+VIEW_MODES = {
+    "edges": "Shading with Edges", "shading": "Shading", "soft": "Soft Edges",
+    "half": "Half Visible Smooth Edges", "sharp": "Shading without Smooth Edges",
+    "hidden": "Shading with Hidden Edges", "wireframe": "Wireframe",
+}
+
+
 def _edge_flags(mesh, key):
     # Legacy snapshots have no edge classification. Keep every edge visible.
     flags = mesh.get(key)

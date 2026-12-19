@@ -9,6 +9,9 @@ from PySide6.QtWidgets import (
 )
 
 
+from .viewdata import VIEW_MODES
+
+
 # All glyphs use a 32-unit canvas, including the tree and cursor-sized variants.
 _INK = "#24394d"
 _BLUE = "#14669a"
@@ -19,11 +22,6 @@ _CORNER = '<path d="M1 31v-8l8 8Z" fill="#20374c" stroke="none"/>'
 STANDARD_VIEWS = {
     "iso": "Isometric", "front": "Front", "back": "Back", "left": "Left",
     "right": "Right", "top": "Top", "bottom": "Bottom",
-}
-VIEW_MODES = {
-    "edges": "Shading with Edges", "shading": "Shading", "soft": "Soft Edges",
-    "half": "Half Visible Smooth Edges", "sharp": "Shading without Smooth Edges",
-    "hidden": "Shading with Hidden Edges", "wireframe": "Wireframe",
 }
 
 

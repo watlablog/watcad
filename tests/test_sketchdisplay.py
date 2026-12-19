@@ -256,7 +256,7 @@ def test_context_menu_and_hidden_sketch_on_moving_support(window):
     assert layer.actors[sid].bounds[4] == pytest.approx(10)
 
 
-def test_failed_pad_and_reused_id_on_new_undo_branch(window):
+def test_failed_pad_and_fresh_id_on_new_undo_branch(window):
     window.new_part()
     ready(window)
     window._open_sketch({"plane": "XY"})
@@ -277,8 +277,9 @@ def test_failed_pad_and_reused_id_on_new_undo_branch(window):
     sketch.add_arc(window.panel.sketch, [40, 40], 10, 0., 1.)
     window.finish_sketch()
     ready(window)
-    assert window.history.document.sketches[0]["id"] == sid
-    assert sid in window.sketch_display.actors
+    new_id = window.history.document.sketches[0]["id"]
+    assert new_id != sid
+    assert new_id in window.sketch_display.actors and sid not in window.sketch_display.actors
 
 
 def test_exit_and_double_click_reedit(window):
