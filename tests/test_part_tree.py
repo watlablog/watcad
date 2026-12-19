@@ -151,6 +151,30 @@ def test_face_selection_reveals_rows_inside_collapsed_body(window):
         visible_row(window, body.child(i))
 
 
+def test_linked_owners_never_join_a_tree_delete(window):
+    w, view = window, window.viewport
+    top = select_top(w)
+    pad = ("feature", top["feature"])
+    pocket = ("feature", w.history.document.features[1]["id"])
+    # Pick the hole walls themselves. Rims shared with the pad link to the body.
+    walls = [Selection(view.generation, "face", f["index"])
+             for f in view.snapshot["faces"] if f["feature"] == pocket[1]]
+    assert view.select_many([view.selection, *walls[:2]])
+    QApplication.processEvents()
+    assert len(w.part_selection.items) == 3 and w.tree.linked_keys == {pad, pocket}
+    assert not w.part_tree.keys()
+    assert w.part_tree.linked and not w.delete_action.isEnabled()
+    QTest.keyClick(w.tree, Qt.Key.Key_Delete)
+    assert w.delete_dialog is None and len(w.history.document.features) == 2
+    click(w, pocket, Qt.KeyboardModifier.ControlModifier)
+    assert w.part_tree.keys() == [pocket] and w.part_tree.deletable()
+    assert not w.tree.linked_keys
+    assert not w.part_selection.items and not view.selections
+    QTest.keyClick(w.tree, Qt.Key.Key_Delete)
+    ready(w)
+    assert [f["id"] for f in w.history.document.features] == [top["feature"]]
+
+
 def test_active_body_controls_new_work_and_editing_preserves_it(window):
     w = window
     w.part_tree.menu(click(w, ("part", None)))

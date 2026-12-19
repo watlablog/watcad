@@ -1,6 +1,6 @@
 """Specification tree commands and presentation of part history."""
 
-from PySide6.QtCore import QEvent, QObject, Qt, QSignalBlocker, QTimer
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, Qt, QSignalBlocker, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidgetItem
 
@@ -38,12 +38,28 @@ class PartTree(QObject):
         self.refresh_timer.timeout.connect(self.sync_selection)
         tree.installEventFilter(self)
 
+    def link_rows(self, owners):
+        """Show the owning rows without arming tree commands or selecting entire solids."""
+        w = self.window
+        keys = [key for key in dict.fromkeys(owners) if key in w.items]
+        row = w.items[keys[0]] if len(keys) == 1 else None
+        self.refresh_timer.stop()
+        self.linked = True
+        w.delete_action.setEnabled(False)
+        with QSignalBlocker(self.tree):
+            self.tree.clearSelection()
+            self.tree.setCurrentItem(row, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+            self.tree.set_linked(keys)
+            if row:
+                self.tree.scrollToItem(row)
+
     def rebuild(self):
         w = self.window
         doc = w.history.document
         expanded = {key: item.isExpanded() for key, item in w.items.items()
                     if key[0] in ("feature", "body")}
         with QSignalBlocker(self.tree):
+            self.tree.set_linked(())
             self.tree.clear()
             w.items = {}
             root = _row(self.tree, ("part", None), doc.name)
@@ -67,14 +83,15 @@ class PartTree(QObject):
             for f in doc.features:
                 key = ("feature", f["id"])
                 owner = f.get("body_id", 0)
-                ref = feature_reference(doc, f)
+                ref = feature_reference(doc, f) if "sketch_id" in f else None
                 item = _row(w.items["body", owner], key, f["name"], f["kind"],
                             isolated=ref and ref["kind"] == "isolated")
                 w.items[key] = item
                 if owner in w.hidden_bodies:
                     item.setForeground(0, QColor(HIDDEN))
-                profile(item, doc.sketch(f["sketch_id"]))
-                used.add(f["sketch_id"])
+                if "sketch_id" in f:
+                    profile(item, doc.sketch(f["sketch_id"]))
+                    used.add(f["sketch_id"])
                 item.setExpanded(expanded.get(key, False))
             for s in doc.sketches:
                 if s["id"] not in used:
@@ -114,7 +131,9 @@ class PartTree(QObject):
 
     def explicit_selection(self, *_):
         if self.linked:
+            self.tree.set_linked(())
             self.refresh_timer.start(0)
+        self.window.part_selection.forget()
         self.linked = False
         self.window.delete_action.setEnabled(self.deletable())
 
@@ -168,7 +187,7 @@ class PartTree(QObject):
                     menu.popup(self.tree.viewport().mapToGlobal(pos))
             return
         if not item.isSelected():
-            self.tree.setCurrentItem(item)
+            self.tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         self.explicit_selection()
         keys = self.keys()
         kind, ident = key = item.data(0, ROLE)
@@ -186,6 +205,11 @@ class PartTree(QObject):
                 menu.addAction("Edit", lambda: w._edit_item(item))
             if kind in ("body", "sketch", "feature", "plane"):
                 menu.addAction("Parents/Children...", lambda: w.show_parents(key))
+            if kind == "feature":
+                for diagnostic in w.history.snapshot.get("rebuild_diagnostics", {}).values():
+                    if ident in diagnostic.related_ids:
+                        menu.addAction("Rebuild Details", lambda: w.rebuild_warning.display(diagnostic, reopen=True))
+                        break
             if kind in ("body", "part"):
                 menu.addAction("Properties", lambda: w.properties(ident))
         if all(k[0] in ("part", "body", "feature", "sketch") for k in keys):
@@ -208,7 +232,7 @@ class PartTree(QObject):
             return True
         if event.key() == Qt.Key.Key_Space and not event.modifiers():
             keys = self.keys()
-            if len(keys) == 1 and keys[0][0] == "body":
+            if not self.linked and len(keys) == 1 and keys[0][0] == "body":
                 if not event.isAutoRepeat():
                     self.window.toggle_body(keys[0][1])
                 return True

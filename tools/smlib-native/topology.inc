@@ -169,3 +169,75 @@ py::list boundary_refs(const SmTArray<SmEdge*>& edges)
     }
     return result;
 }
+
+// Copy only local display indices and geometry. The document identifies
+// boundaries by their two face roles, never by these indices or pointers.
+py::list dressup_refs(const SmTArray<SmEdge*>& edges)
+{
+    std::unordered_map<SmEdge*, ULONG> positions;
+    for (ULONG i = 0; i < edges.GetSize(); ++i) positions.emplace(edges[i], i);
+    py::list result;
+    for (auto* edge : edges)
+    {
+        if (edge->IsSeam() || edge->IsTangentEdge(1e-4))
+        {
+            result.append(py::none());
+            continue;
+        }
+        // Keep even an ineligible sharp boundary in the face's perimeter.
+        // A face selection must not silently omit an ambiguous edge or hole.
+        SmTArray<SmFace*> adjacent;
+        edge->GetFaces(adjacent);
+        py::dict ref;
+        std::vector<FaceKey> roles;
+        for (auto* face : adjacent)
+        {
+            const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
+            if (tag) roles.push_back({tag->m_lPrimaryID, tag->m_lSecondaryID});
+        }
+        std::sort(roles.begin(), roles.end());
+        ref["faces"] = roles;
+        result.append(ref);
+        if (adjacent.GetSize() != 2 || roles.size() != 2 || roles[0] == roles[1] || !edge->GetBlendEdgeuse())
+            continue;
+
+        // EvaluateBinormal points INTO the trim of each adjacent face. This
+        // also handles circular rims and concave corners without a mesh normal.
+        std::array<Point, 2> rays;
+        std::array<std::string, 2> surfaces;
+        SmPoint3d point;
+        bool valid = true;
+        for (auto* face : adjacent)
+        {
+            const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
+            const int side = FaceKey{tag->m_lPrimaryID, tag->m_lSecondaryID} == roles[0] ? 0 : 1;
+            const auto* use = edge->GetEdgeuseOfFace(face);
+            SmVector3d direction;
+            if (!use || use->EvaluateBinormal(edge->GetInterval().Evaluate(.5), TRUE, point, direction) != SM_SUCCESS)
+            {
+                valid = false;
+                break;
+            }
+            rays[side] = xyz(direction);
+            const auto* surface = face->GetSurface();
+            // A circular rim with a straight ruling along its binormal is
+            // cylindrical, also for NURBS from profile and rotation sweeps.
+            surfaces[side] = surface->IsPlanar(kDistanceTol) ? "plane"
+                : surface->IsParallelToVector(direction) ? "ruled" : "other";
+        }
+        if (!valid) continue;
+        ref["origin"] = xyz(point);
+        ref["rays"] = rays;
+        ref["surfaces"] = surfaces;
+
+        SmTArray<SmEdge*> chain;
+        SmTArray<SmOrientType> orientations;
+        if (edge->FindTangentEdgeString(1e-4, chain, orientations) == SM_SUCCESS)
+        {
+            std::vector<ULONG> indices;
+            for (auto* member : chain) indices.push_back(positions.at(member));
+            ref["chain"] = indices;
+        }
+    }
+    return result;
+}

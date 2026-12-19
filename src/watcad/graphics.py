@@ -44,7 +44,7 @@ def reset_targets(document, keys, *, properties=None, edited=None, cleared=()):
     if edited is not None:
         sketches[edited["id"]] = edited
     for feature in document.features:
-        if ("feature", feature["id"]) in selected:
+        if "sketch_id" in feature and ("feature", feature["id"]) in selected:
             selected.add(("sketch", feature["sketch_id"]))
     for sid, sketch in sketches.items():
         if ("body", sketch.get("body_id", 0)) in selected:

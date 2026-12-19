@@ -54,10 +54,11 @@ class CADViewport(Viewport):
             self.layers = None
             self.clear()
             self.enable_lightkit()
-            self.data = self.surface = self.body_actor = self.edge_actor = self.highlight_actor = None
+            self.data = self.surface = self.body_actor = self.edge_actor = None
+            self.highlight_actors.clear()
             self.point_markers = None
             self.generation += 1
-            self.selection = None
+            self.selections = ()
             self.surface_picker.InitializePickList()
             self.boundary_picker.InitializePickList()
             self.global_axes = self.add_axes(interactive=False, viewport=AXES_VIEWPORT, color="white",
@@ -70,16 +71,11 @@ class CADViewport(Viewport):
                                                line_width=1, lighting=False, reset_camera=False, render=False)
         self.redraw()
 
-    def select(self, selection):
+    def _apply_selection(self, selections):
         if self.preselection:
-            self.preselection.clear()
+            self.preselection.clear(render=False)
         self.clear_overlays()
-        if self.data is None:
-            self.selection = None
-            self.selection_changed.emit(None)
-            self.redraw()
-            return selection is None
-        return super().select(selection)
+        super()._apply_selection(selections)
 
     def pick_surface(self, x, y):
         return super().pick_surface(x, y) if self.data is not None else None
@@ -130,14 +126,9 @@ class CADViewport(Viewport):
         self.overlays.append(actor)
 
     def enter_sketch(self, frame):
-        self.clear_overlays()
+        self._apply_selection(())
         self.sketch_frame = frame
         self.cancel_navigation()
-        if self.data is not None:
-            self.highlight_faces([])
-            if self.highlight_actor is not None:
-                self.remove_actor(self.highlight_actor, reset_camera=False, render=False)
-                self.highlight_actor = None
         for actor in self.datums.values():
             actor.SetVisibility(False)
         n = np.cross(frame["u"], frame["v"])
@@ -213,7 +204,16 @@ class CADViewport(Viewport):
             return None
         return next((name for name, actor in self.datums.items() if actor == picker.GetActor()), None)
 
-    def select_at(self, x, y):
+    def _toggle_click(self, event, control):
+        if self.preselection is None or self.preselection.window.state != "Idle":
+            return False
+        if event.button() == Qt.MouseButton.LeftButton:
+            return bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier))
+        # Cocoa can convert physical Control-click into a context click.
+        return (sys.platform == "darwin" and event.button() == Qt.MouseButton.RightButton
+                and bool(event.modifiers() & control) and not event.modifiers() & Qt.KeyboardModifier.AltModifier)
+
+    def select_at(self, x, y, *, toggle=False):
         if self.sketch_editor is not None:
             # An empty Select press can become either a click or an orbit.
             # Only release without dragging clears the sketch selection.
@@ -229,7 +229,7 @@ class CADViewport(Viewport):
             if not self.feature_view.click(x, y):
                 self.sketch_display.click(x, y)
         elif self.preselection is not None:
-            self.preselection.click(x, y)
+            self.preselection.click(x, y, toggle=toggle)
         else:
             super().select_at(x, y)
 

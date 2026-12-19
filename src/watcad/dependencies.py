@@ -53,26 +53,38 @@ class DependencyGraph:
                         source = "Center" if record["center"] else record["key"][2].title()
                         self._link(("feature", fid), key, f"External {identifier} · {source}", identifier)
                 continue
-            self._link(("sketch", obj["sketch_id"]), key, "Profile")
-            ref = feature_reference(document, obj)
-            role = "Direction" if obj["kind"] in LINEAR else "Axis"
-            kind = ref["kind"]
-            if kind == "edge":
-                for fid in dict.fromkeys(face[0] for face in ref["faces"]):
-                    self._link(("feature", fid), key, role + " · Edge")
-            elif kind == "face":
-                self._link(("feature", ref["feature"]), key, role + " · Face")
-            elif kind in ("sketch_axis", "line"):
-                detail = f'Line.{ref["entity_id"]}' if kind == "line" else ref["axis"]
-                self._link(("sketch", ref["sketch_id"]), key, role + " · " + detail)
-            elif kind == "plane":
-                self._link(("plane", ref["plane"]), key, role)
-            elif kind == "global":
-                self._link(("global", ref["axis"]), key, role)
+            if "targets" in obj:
+                # A face selection depends on its producer. Holes in its
+                # perimeter follow body order and can disappear on rebuild.
+                operation = "Fillet" if obj["kind"] == "EdgeFillet" else "Chamfer"
+                sources = dict.fromkeys((fid, t["key"][0]) for t in obj["targets"]
+                                        for fid, _ in t["key"][3])
+                for fid, kind in sources:
+                    self._link(("feature", fid), key, f"{operation} · {kind.title()}")
+            else:
+                self._profile_links(document, obj, key)
             # Order affects the rebuild, but never forces a cascade.
             if owner in previous:
                 self._link(previous[owner], key, ORDER)
             previous[owner] = key
+
+    def _profile_links(self, document, obj, key):
+        self._link(("sketch", obj["sketch_id"]), key, "Profile")
+        ref = feature_reference(document, obj)
+        role = "Direction" if obj["kind"] in LINEAR else "Axis"
+        kind = ref["kind"]
+        if kind == "edge":
+            for fid in dict.fromkeys(face[0] for face in ref["faces"]):
+                self._link(("feature", fid), key, role + " · Edge")
+        elif kind == "face":
+            self._link(("feature", ref["feature"]), key, role + " · Face")
+        elif kind in ("sketch_axis", "line"):
+            detail = f'Line.{ref["entity_id"]}' if kind == "line" else ref["axis"]
+            self._link(("sketch", ref["sketch_id"]), key, role + " · " + detail)
+        elif kind == "plane":
+            self._link(("plane", ref["plane"]), key, role)
+        elif kind == "global":
+            self._link(("global", ref["axis"]), key, role)
 
     def _link(self, source, target, role, projection=None):
         link = Link(source, target, role, projection)
@@ -152,6 +164,8 @@ class Deletion:
                 return False
             return all(obj.get("external_refs", {}).get(i, {}).get("geometry")
                        for i in projections if i is not None)
+        if "targets" in obj:
+            return False  # A dress-up operation needs real boundaries of the input solid.
         ref = feature_reference(self.document, obj)
         return (ref["kind"] in ("face", "edge", "line") and
                 key[1] in self.snapshot.get("resolved_refs", {}))
@@ -173,7 +187,8 @@ class Deletion:
             if any(link.role == "Profile" for link in lost):
                 self.issues.append(Issue(key, "The profile sketch will be removed.", False))
             elif key[0] == "feature" and owner not in solids:
-                self.issues.append(Issue(key, "There is no earlier solid to cut in this body.", False))
+                operation = "modify" if "targets" in obj else "cut"
+                self.issues.append(Issue(key, f"There is no earlier solid to {operation} in this body.", False))
             elif lost:
                 projections = tuple(dict.fromkeys(link.projection for link in lost))
                 details = []
@@ -221,7 +236,8 @@ class Deletion:
 
     def summary(self):
         """List selections first, then dependent removals and retained elements."""
-        profiles = {("sketch", self.graph.nodes[k]["sketch_id"]) for k in self.removed if k[0] == "feature"}
+        profiles = {("sketch", self.graph.nodes[k]["sketch_id"]) for k in self.removed
+                    if k[0] == "feature" and "sketch_id" in self.graph.nodes[k]}
         affected = self.graph.downstream(self.removed)
         for key in sorted(self.removed | self.isolated | profiles | affected,
                           key=lambda k: (k not in self.selected, k not in self.removed, k[1])):

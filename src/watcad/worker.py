@@ -23,14 +23,17 @@ def _sketch_loop(connection):
 
 def _modeling_loop(connection):
     from .document import evaluate
+    from .rebuild import RebuildFailure
     while True:
         try:
-            request, document = connection.recv()
+            request, (document, recovery_for) = connection.recv()
         except EOFError:
             return
         try:
-            result = evaluate(document)
+            result = evaluate(document, recovery_for=recovery_for)
             connection.send((request, result, None))
+        except RebuildFailure as error:
+            connection.send((request, None, error.notification()))
         except Exception as error:
             connection.send((request, None, str(error)))
 
@@ -48,9 +51,9 @@ class ModelingProcess:
         self.pending = None
         self.callback = None
 
-    def submit(self, document, callback):
+    def submit(self, document, callback, *, recovery_for=None):
         self.counter += 1
-        self.pending = (self.counter, document.clone())
+        self.pending = (self.counter, (document.clone(), recovery_for))
         self.callback = callback
         self._send()
         return self.counter

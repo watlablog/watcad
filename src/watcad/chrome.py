@@ -92,6 +92,17 @@ def _style_block(style):
     return block + _path(sharp, _INK, 1.8)
 
 
+def _dressed_corner(rounded):
+    """Show the same edge cut by a quarter circle or a straight bevel."""
+    near = "C15.2 9 21 14.8 21 22" if rounded else "L21 22"
+    far = "C30 8.8 24.2 3 17 3" if rounded else "L17 3"
+    return (_path("M2 9 11 3H17L8 9Z", fill="#e4f5ff")
+            + _path("M21 22 30 16V23L21 29Z", fill="#4394c8")
+            + _path(f"M2 9H8{near}V29H2Z", fill="#8fcae8")
+            + _path(f"M8 9{near}L30 16{far}Z", _INK, 1.8, _GOLD)
+            + (_path("M16 13 25 7", "#fff4c5", 2.7) if rounded else ""))
+
+
 _EYE = _path("M12 23Q21 11 30 23 21 35 12 23Z", _INK, 1.8, "#ffffff") + (
     '<circle cx="21" cy="23" r="3" fill="#14669a" stroke="none"/>'
 )
@@ -174,6 +185,8 @@ _SHAPES = {
     ),
     "Shaft": _shaft((4, 12, 4.5, False), (12, 21, 9.5, False), (21, 28, 6, False)),
     "Groove": _shaft((5, 12, 8, False), (12, 20, 5, True), (20, 27, 8, False)),
+    "EdgeFillet": _dressed_corner(True),
+    "Chamfer": _dressed_corner(False),
     "Exit": _path("M5 5h14v22H5z", fill="#eddfb8") + _path("M13 16h15m-6-6 6 6-6 6", _BLUE, 2.6),
     "Select": _path("m7 3 19 17-10 1-5 9z", fill="#faf2ba"),
     "Cancel": _path("m7 7 18 18m0-18L7 25", "#b74739", 4),
@@ -402,6 +415,11 @@ class TreeTextDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         option = QStyleOptionViewItem(option)
         self.initStyleOption(option, index)
+        tree = self.parent()
+        # Linked 3D owners look selected without joining Qt's deletion or
+        # range selection. A direct tree action starts with an empty set.
+        if index.data(Qt.ItemDataRole.UserRole) in tree.linked_keys:
+            option.state |= QStyle.StateFlag.State_Selected
         style = option.widget.style() if option.widget else QApplication.style()
         rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, option.widget)
         text, option.text = option.text, ""
@@ -415,7 +433,6 @@ class TreeTextDelegate(QStyledItemDelegate):
         brush = index.data(Qt.ItemDataRole.ForegroundRole)
         selected = option.state & QStyle.StateFlag.State_Selected
         color = "#fff2b6" if selected else "#edf3fa"
-        tree = self.parent()
         if not selected and tree.preselected and index.data(Qt.ItemDataRole.UserRole) == tree.preselected:
             color = tree.preselection_color
         if brush and not selected and tree.preselected != index.data(Qt.ItemDataRole.UserRole):
@@ -433,6 +450,7 @@ class SpecificationTree(QTreeWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self._mask_pending = False
+        self.linked_keys = set()
         self.preselected = self.preselection_color = None
         self.setHeaderHidden(True)
         self.setItemDelegate(TreeTextDelegate(self))
@@ -460,6 +478,10 @@ class SpecificationTree(QTreeWidget):
     def set_preselection(self, key, color=None):
         """Tint a linked row without selecting it or expanding its ancestors."""
         self.preselected, self.preselection_color = key, color
+        self.viewport().update()
+
+    def set_linked(self, keys):
+        self.linked_keys = set(keys)
         self.viewport().update()
 
     def schedule_mask(self):

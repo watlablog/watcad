@@ -142,6 +142,60 @@ def test_edge_and_corner_properties(window):
     assert view.point_markers is None
 
 
+def test_mixed_3d_graphics_and_context_reset_are_each_one_edit(window):
+    w, view, bar = window, window.viewport, window.appearance
+    view.set_view("top")
+    sid = w.history.document.sketches[1]["id"]
+    w.sketch_display.toggle(sid)
+
+    def click(xyz, modifier=Qt.KeyboardModifier.ControlModifier):
+        pos = QPoint(*map(round, view.qt_position(xyz)))
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, modifier, pos)
+        QApplication.processEvents()
+        return pos
+
+    bar.target.setCurrentIndex(bar.target.findData(0))
+    click([-7, 7, 0], Qt.KeyboardModifier.NoModifier)
+    assert w.selected_key == ("plane", "XY")
+    assert not bar.targets() and not bar.color.isEnabled()
+
+    face = click([50, 30, 10])
+    bar.apply({"color": "#12468a", "transparency": 25})
+    click([50, 0, 10])
+    click([100, 60, 10])
+    click([13, 10, 10])
+    keys = bar.targets()
+    assert [key[0] for key in keys] == ["face", "edge", "point", "sketch"]
+    assert keys[-1] == ("sketch", sid)
+    assert bar.color.text() == bar.percent.text() == "Mixed"
+
+    next(a for a in bar.color.menu().actions() if a.text() == "Blue").trigger()
+    colored = w.history.document
+    assert len(w.history.undo_stack) == 2
+    assert set(colored.appearance) == set(keys)
+    assert all(value["color"] == "#3d82e0" for value in colored.appearance.values())
+    assert bar.color.text() == "Color" and bar.percent.text() == "Mixed"
+    bar.slider.setSliderDown(True)
+    for transparency in (30, 40):
+        bar.slider.setValue(transparency)
+        assert w.history.document is colored
+    bar.slider.setSliderDown(False)
+    styled = w.history.document
+    assert len(w.history.undo_stack) == 3
+    assert styled.appearance == {key: {"color": "#3d82e0", "transparency": 40} for key in keys}
+    assert bar.targets() == keys
+
+    QTest.mouseClick(view, Qt.MouseButton.RightButton, pos=face)
+    reset_menu()
+    assert not w.history.document.appearance and len(w.history.undo_stack) == 4
+    w.undo()
+    assert w.history.document == styled
+    w.undo()
+    assert w.history.document == colored
+    w.undo()
+    assert w.history.document.appearance == {keys[0]: {"color": "#12468a", "transparency": 25}}
+
+
 def test_body_in_sketch_local_history_cancel_and_empty_exit(window):
     w, view, bar = window, window.viewport, window.appearance
     w._open_sketch({"plane": "XY"})

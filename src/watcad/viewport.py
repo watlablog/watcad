@@ -28,6 +28,16 @@ POINT_RADIUS = 7  # Hit radii in Qt logical pixels.
 EDGE_RADIUS = 6
 
 
+def _edge_mesh(edges):
+    """Keep each CAD edge a separate polyline, in picking order."""
+    points, lines, offset = [], [], 0
+    for edge in edges:
+        points.extend(edge)
+        lines.extend([len(edge), *range(offset, offset + len(edge))])
+        offset += len(edge)
+    return pv.PolyData(np.asarray(points, dtype=float).reshape(-1, 3), lines=np.asarray(lines, dtype=int))
+
+
 class Viewport(QtInteractor):
     render_style_changed = Signal(str)
     standard_view_changed = Signal(str)
@@ -56,11 +66,13 @@ class Viewport(QtInteractor):
         self._pulse.setSingleShot(True)
         self._pulse.timeout.connect(self._sync_navigation)
         self.pointer = PointerState()
+        self._toggle_select = False
         self.mode = "all"
         self.generation = 0
-        self.selection = None
+        self.selections = ()
         self.data = None
-        self.body_actor = self.edge_actor = self.highlight_actor = None
+        self.body_actor = self.edge_actor = None
+        self.highlight_actors = []
         self.point_markers = None
         self.rotation_center = np.zeros(3)
         self._disposed = False
@@ -111,6 +123,7 @@ class Viewport(QtInteractor):
 
     def cancel_navigation(self):
         self.pointer.cancel()
+        self._toggle_select = False
         self.navigation_position = None
         self._sync_navigation()
 
@@ -118,12 +131,13 @@ class Viewport(QtInteractor):
         self.cancel_navigation()
         self.hidden_lines.clear()
         self.generation += 1
-        self.selection = None
+        self.selections = ()
         self.data = data
         self.clear()
         # Plotter.clear() also removes all lights, including the initial kit.
         self.enable_lightkit()
-        self.highlight_actor = self.point_markers = None
+        self.highlight_actors.clear()
+        self.point_markers = None
         self.layers = FaceLayers(self, data)
         self.surface = self.layers.surface
         self.body_actor = self.layers.opaque
@@ -135,13 +149,7 @@ class Viewport(QtInteractor):
         self._point_filter = False
         self._styled_points = self._shown_points = ()
         self._paint_faces()
-        points, lines, offset = [], [], 0
-        for edge in data.edges:
-            points.extend(edge)
-            lines.extend([len(edge), *range(offset, offset + len(edge))])
-            offset += len(edge)
-        self.boundaries = pv.PolyData(np.asarray(points, dtype=float).reshape(-1, 3),
-                                      lines=np.asarray(lines, dtype=int))
+        self.boundaries = _edge_mesh(data.edges)
         self.boundaries.cell_data["edge_id"] = np.arange(len(data.edges))
         self.edge_actor = pv.Actor(mapper=pv.DataSetMapper(self.boundaries))
         self.edge_actor.prop.lighting = False
@@ -187,8 +195,8 @@ class Viewport(QtInteractor):
             ])
             self.edge_faces = edge_face_colors(snapshot, faces, properties)
             self._paint_edges()
-        if self.highlight_actor is not None:
-            self.highlight_actor.SetVisibility(not preview)
+        for actor in self.highlight_actors:
+            actor.SetVisibility(not preview)
         self._paint_faces()
 
     def _paint_edges(self):
@@ -241,33 +249,52 @@ class Viewport(QtInteractor):
         self.selected_cells = np.isin(self.data.face_ids, ids)
         self._paint_faces()
 
+    @property
+    def selection(self):
+        """Single-pick interface for tools that require exactly one solid element."""
+        return self.selections[0] if len(self.selections) == 1 else None
+
+    @property
+    def highlight_actor(self):
+        return self.highlight_actors[0] if self.highlight_actors else None
+
     def select(self, selection: Selection | None):
-        if selection is not None and not self.data.accepts(selection, self.generation):
+        return self.select_many(() if selection is None else (selection,))
+
+    def select_many(self, selections):
+        """Replace the ordered solid picks atomically, rejecting stale generations."""
+        selections = tuple(dict.fromkeys(selections))
+        if any(self.data is None or not self.data.accepts(hit, self.generation) for hit in selections):
             return False
-        self.selection = selection
-        self.selected_cells.fill(False)
-        if selection is not None and selection.kind == "face":
-            self.selected_cells = self.data.face_ids == selection.index
-        self._highlight_selection()
-        self._paint_faces()
-        self.selection_changed.emit(selection)
+        self._apply_selection(selections)
+        self.selection_changed.emit(self.selection)
         self.redraw()
         return True
 
+    def _apply_selection(self, selections):
+        self.selections = selections
+        if self.data is not None:
+            self.highlight_faces([hit.index for hit in selections if hit.kind == "face"])
+            self._highlight_selection()
+
     def _highlight_selection(self):
-        selection = self.selection
-        if self.highlight_actor is not None:
-            self.remove_actor(self.highlight_actor, reset_camera=False, render=False)
-            self.highlight_actor = None
-        if selection is not None:
-            if selection.kind == "point":
-                self.highlight_actor = self.point_highlight(selection.index, SELECTED_COLOR / 255., 11)
-            elif selection.kind == "edge":
-                self.highlight_actor = self.edge_highlight(selection.index, SELECTED_COLOR / 255., 5)
+        for actor in self.highlight_actors:
+            self.remove_actor(actor, reset_camera=False, render=False)
+        self.highlight_actors.clear()
+        edges = [hit.index for hit in self.selections if hit.kind == "edge"]
+        points = [hit.index for hit in self.selections if hit.kind == "point"]
+        if edges:
+            self.highlight_actors.append(self._edge_highlight(edges, SELECTED_COLOR / 255., 5))
+        if points:
+            self.highlight_actors.append(self._point_highlight(points, SELECTED_COLOR / 255., 11))
+        for actor in self.highlight_actors:
+            actor.SetVisibility(not self._preview)
 
     def edge_highlight(self, index, color, width):
-        edge = self.data.edges[index]
-        line = pv.PolyData(edge.copy(), lines=np.r_[len(edge), np.arange(len(edge))])
+        return self._edge_highlight([index], color, width)
+
+    def _edge_highlight(self, indices, color, width):
+        line = _edge_mesh(self.data.edges[index] for index in indices)
         if self.render_style == "hidden":
             return overlay_actor(self, line, color, width=width)
         actor = self.add_mesh(line, color=color, line_width=width, lighting=False,
@@ -288,10 +315,13 @@ class Viewport(QtInteractor):
         return actor
 
     def point_highlight(self, index, color, size):
+        return self._point_highlight([index], color, size)
+
+    def _point_highlight(self, indices, color, size):
+        points = self.data.corner_points[indices]
         if self.render_style == "hidden":
-            mesh = pv.PolyData(self.data.corner_points[index:index + 1].copy())
-            return overlay_actor(self, mesh, color, size=size)
-        return self._point_actor(self.data.corner_points[index:index + 1], color, size)
+            return overlay_actor(self, pv.PolyData(points), color, size=size)
+        return self._point_actor(points, color, size)
 
     def set_point_markers(self, enabled):
         if self._sync_markers(enabled):
@@ -514,7 +544,10 @@ class Viewport(QtInteractor):
         camera.OrthogonalizeViewUp()
         self.redraw()
 
-    def select_at(self, x, y):
+    def _toggle_click(self, event, control):
+        return False
+
+    def select_at(self, x, y, *, toggle=False):
         self.select(self.pick(x, y))
 
     def eventFilter(self, obj, event):
@@ -534,6 +567,10 @@ class Viewport(QtInteractor):
             self.interactor.setFocus()
             button = buttons.get(event.button())
             if button:
+                if not self.pointer.buttons:
+                    # A modifier may be released before the button. Still let
+                    # the pointer state reject drags and navigation chords.
+                    self._toggle_select = self._toggle_click(event, control)
                 self.navigation_position = event.position()
                 self.pointer.press(button, event.position().x(), event.position().y(),
                                    alt=bool(event.modifiers() & Qt.KeyboardModifier.AltModifier),
@@ -564,8 +601,8 @@ class Viewport(QtInteractor):
                 self.set_rotation_center(x, y)
             else:
                 self._sync_navigation()
-                if action == "select":
-                    self.select_at(x, y)
+                if action == "select" or (context and self._toggle_select):
+                    self.select_at(x, y, toggle=self._toggle_select)
                 elif context:
                     self.context_clicked.emit(x, y)
             return True

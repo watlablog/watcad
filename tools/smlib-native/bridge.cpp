@@ -15,7 +15,10 @@
 #include <SmBrep.h>
 #include <SmCurve.h>
 #include <SmEdge.h>
+#include <SmEdgeuse.h>
 #include <SmFace.h>
+#include <SmFilletExecutive.h>
+#include <SmFilletStandardSolver.h>
 #include <SmPointClass.h>
 #include <SmPoly.h>
 #include <SmRegion.h>
@@ -29,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -288,7 +292,8 @@ PYBIND11_MODULE(_watcad_native, m)
 {
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
-    m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"));
+    m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"),
+          py::arg("resolve_dressup") = py::none());
     // The GIL remains held; the process-global API context is used serially.
     m.def("evaluate_case", [](int holes, const std::optional<std::string>& save_path) {
         auto body = create_plate(holes);

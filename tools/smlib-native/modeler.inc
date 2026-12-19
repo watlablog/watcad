@@ -153,6 +153,8 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
     }
 }
 
+#include "dressup.inc"
+
 // Only this object's BRep can receive material or be cut. Other bodies
 // supply values (frames or axes) at the current point in part history.
 class BodyState
@@ -163,6 +165,16 @@ class BodyState
 public:
     SmBrep* solid() const { return body.get(); }
     py::object bounds() const { return last_metrics["bounds"]; }
+
+    void dress(const py::dict& feature, const std::set<long>& previous)
+    {
+        if (!body) throw std::runtime_error("Select an edge of an existing solid.");
+        dress_solid(body.get(), feature, previous);
+        last_metrics = measure(body.get());
+        if (!last_metrics["valid"].cast<bool>() || !last_metrics["manifold"].cast<bool>()
+            || last_metrics["solid_count"].cast<long>() != 1 || last_metrics["volume"].cast<double>() <= 1e-9)
+            throw std::runtime_error("The operation must leave one valid connected solid.");
+    }
 
     void apply(const py::dict& feature, const Frame& f, Axis axis)
     {
@@ -283,6 +295,7 @@ public:
             result["faces"] = face_metadata(body.get(), result["mesh"].cast<py::dict>());
             result["edge_refs"] = edge_refs(edges, result["faces"].cast<py::list>());
             result["boundary_refs"] = boundary_refs(edges);
+            result["dressup_refs"] = dressup_refs(edges);
             py::list corners;
             for (const auto* vertex : vertices)
                 corners.append(py::cast(incident_roles(vertex)));
@@ -294,12 +307,13 @@ public:
             result["mesh"] = py::none();
             result["faces"] = py::list();
             result["edge_refs"] = py::list();
+            result["dressup_refs"] = py::list();
         }
         return result;
     }
 };
 
-py::dict evaluate_document(const py::list& features, const py::list& sketches)
+py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup)
 {
     // Document IDs are monotonic. Interleave all bodies, resolving each
     // sketch once, even if its first consumer comes much later (or never).
@@ -325,11 +339,27 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
             throw std::runtime_error("Choose an earlier feature. The referenced feature is missing or later in history.");
         return bodies.at(it->second).solid();
     };
+    std::set<long> deferred;
     for (const auto& [id, step] : history)
     {
         const auto& item = step.item;
         const auto owner = item.contains("body_id") ? item["body_id"].cast<long>() : 0;
+        const auto name = item.contains("name") ? item["name"].cast<std::string>() : std::to_string(id);
         auto& target = bodies[owner];
+        auto validation_failure = [&, feature_id = id](const std::string& message) {
+            if (deferred.empty() || resolve_dressup.is_none())
+                throw std::runtime_error(name + ": " + message);
+            // A combined solve must also pass target lookup, curvature,
+            // ownership and solid checks before the planner can accept it.
+            py::dict detail, result;
+            detail["feature_id"] = feature_id;
+            detail["stage"] = "validation";
+            detail["code"] = 0;
+            detail["roles"] = py::list();
+            detail["message"] = message;
+            result["failure"] = detail;
+            return result;
+        };
         try
         {
             if (step.sketch)
@@ -341,11 +371,41 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
                 continue;
             }
 
+            const auto kind = item["kind"].cast<std::string>();
+            if (kind == "EdgeFillet" || kind == "Chamfer")
+            {
+                if (target.solid()) input_bounds[py::int_(id)] = target.bounds();
+                if (item.contains("defer_to"))
+                {
+                    // Check each link: no intervening operation or sketch may
+                    // observe a deferred solid, even on a different body.
+                    const auto next = history.upper_bound(id);
+                    const auto final_id = item["defer_to"].cast<long>();
+                    if (kind != "EdgeFillet" || next == history.end() || next->second.sketch
+                        || next->first > final_id
+                        || next->second.item["kind"].cast<std::string>() != kind
+                        || next->second.item["body_id"].cast<long>() != owner
+                        || next->second.item["radius"].cast<double>() != item["radius"].cast<double>())
+                        throw std::runtime_error("Invalid combined fillet sequence.");
+                    const auto& following = next->second.item;
+                    if (following.contains("defer_to") != (next->first < final_id)
+                        || (next->first < final_id && following["defer_to"].cast<long>() != final_id))
+                        throw std::runtime_error("Inconsistent combined fillet destination.");
+                    deferred.insert(id);
+                }
+                else
+                {
+                    auto prepared = resolve_dressup.is_none() ? item : resolve_dressup(item, target.snapshot()).cast<py::dict>();
+                    target.dress(prepared, deferred);
+                    deferred.clear();
+                }
+                feature_owners.emplace(id, owner);
+                continue;
+            }
             const auto sid = item["sketch"].cast<py::dict>()["id"].cast<long>();
             if (!sketch_owners.count(sid) || sketch_owners.at(sid) != owner)
                 throw std::runtime_error("Choose an earlier profile sketch from this body.");
             const auto f = sketch_frame(frames, py::int_(sid));
-            const auto kind = item["kind"].cast<std::string>();
             const bool linear = kind == "Pad" || kind == "Pocket";
             const char* field = linear ? "direction_ref" : "axis_ref";
             SmBrep* solid = nullptr;
@@ -374,10 +434,24 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches)
             target.apply(item, f, axis);
             feature_owners.emplace(id, owner);
         }
+        catch (FilletFailure& failure)
+        {
+            if (resolve_dressup.is_none())
+                throw std::runtime_error(name + ": Cannot fillet these edges. Try a smaller radius or change the selection.");
+            failure.detail["feature_id"] = id;
+            py::dict result;
+            result["failure"] = failure.detail;
+            return result;
+        }
+        catch (const py::error_already_set& e)
+        {
+            // Python validation errors belong in the tool panel, without a traceback.
+            if (!e.matches(PyExc_ValueError)) throw;
+            return validation_failure(py::str(e.value()).cast<std::string>());
+        }
         catch (const std::exception& e)
         {
-            const auto name = item.contains("name") ? item["name"].cast<std::string>() : std::to_string(id);
-            throw std::runtime_error(name + ": " + e.what());
+            return validation_failure(e.what());
         }
     }
     py::dict result, snapshots;

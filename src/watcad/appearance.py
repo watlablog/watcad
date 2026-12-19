@@ -104,6 +104,12 @@ class AppearanceController:
         w = self.window
         if self.editor:
             return tuple(self._sketch_key(ref) for ref in self.editor.selection)
+        if w.state == "Idle" and w.part_selection.items:
+            # Planes have no graphic properties. A boundary without a stable
+            # key must not disable the rest of a mixed selection, or cause
+            # an edit to fall back to the owning body.
+            keys = tuple(item.key for item in w.part_selection.items if item.kind != "plane")
+            return tuple(key for key in keys if key is not None) or keys
         if self.view.selection is not None:
             hit = self.view.selection
             return (topology_key(self.view.snapshot, hit.kind, hit.index),)
@@ -129,7 +135,9 @@ class AppearanceController:
         if active:
             bodies = [(b["id"], b["name"]) for b in w.history.document.bodies]
             selected = self._selected()
-            identity = (id(w.history), self.editor, selected)
+            # Even a change involving only datums should leave an explicitly
+            # chosen Body and switch the toolbar back to Selection.
+            identity = (id(w.history), self.editor, selected, w.part_selection.items)
             if bodies != self._bodies or self._selection != identity:
                 with QSignalBlocker(self.target):
                     if bodies != self._bodies:

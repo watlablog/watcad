@@ -129,8 +129,8 @@ class SketchDisplay(QObject):
         document = history.document
         if id(document) not in self._states:
             previous = history.undo_stack[-1][0] if history.undo_stack else None
-            used = {f["sketch_id"] for f in document.features}
-            old_used = {f["sketch_id"] for f in previous.features} if previous else set()
+            used = {f["sketch_id"] for f in document.features if "sketch_id" in f}
+            old_used = {f["sketch_id"] for f in previous.features if "sketch_id" in f} if previous else set()
             old = self._states.get(id(previous), {})
             changed = used ^ old_used
             visible = {}
@@ -322,8 +322,11 @@ class SketchDisplay(QObject):
             self.view.render()
 
     def select(self, sid, *, from_tree=False):
-        self.select_multiple(set())
         window = self.window
+        if not from_tree and window.state == "Idle":
+            window.part_selection.pick(("sketch", sid))
+            return
+        self.select_multiple(set())
         if window.state == "FeatureDefinition":
             combo = window.panel.sketch
             if combo.findData(sid) < 0:
@@ -356,6 +359,20 @@ class SketchDisplay(QObject):
     def select_multiple(self, ids):
         changed = self.multiple ^ ids
         self.multiple = ids
+        for sid in changed:
+            self._style(sid)
+        if changed:
+            self.view.render()
+
+    def select_picks(self, ids, single):
+        """Keep Space and other single-sketch commands scoped to a sole pick."""
+        previous = self.multiple | ({self.selected} if self.selected is not None else set())
+        self.selected = next(iter(ids)) if single and ids else None
+        self.multiple = set() if single else ids
+        changed = previous ^ ids
+        if self.hovered is not None:
+            changed.add(self.hovered)
+            self.hovered = None
         for sid in changed:
             self._style(sid)
         if changed:

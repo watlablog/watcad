@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import sys
 import time
 
 import numpy as np
@@ -52,15 +53,150 @@ def row(window, key):
     move(window.tree.viewport(), (rect.left()+8, rect.center().y()))
 
 
-def click(view, position):
-    QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=QPoint(*map(round, position)))
+def click(view, position, modifiers=Qt.KeyboardModifier.NoModifier):
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, modifiers, QPoint(*map(round, position)))
 
 
-def capture(window, name):
+def capture(window, name, extension="png"):
     if directory := os.environ.get("WATCAD_GUI_ARTIFACTS"):
         path = Path(directory)
         path.mkdir(parents=True, exist_ok=True)
-        assert window.grab().save(str(path / f"preselect-{name}.png"))
+        assert window.grab().save(str(path / f"preselect-{name}.{extension}"))
+
+
+def test_ordered_picks_survive_navigation_filters_and_style(window):
+    w, view = window, window.viewport
+    view.set_view("top")
+    extend = Qt.KeyboardModifier.ControlModifier
+    other = Qt.KeyboardModifier.MetaModifier
+    face, edge, rim, corner = [view.qt_position(p) for p in
+                               ([50, 30, 10], [50, 0, 10], [13, 10, 10], [100, 60, 10])]
+    click(view, face)
+    first = view.selection
+    w.mode_combo.setCurrentIndex(w.mode_combo.findData("edge"))
+    # The press decides whether a completed click extends the selection.
+    pos = QPoint(*map(round, edge))
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, extend, pos)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=pos)
+    click(view, rim, other)
+    assert w.selection_label.text() == "3 selected · 1 Face · 2 Edges"
+    before = w.part_selection.items
+    move(view, edge)
+    assert not w.preselection.actor and view.highlight_actor.mapper.dataset.n_lines == 2
+    click(view, edge, extend)
+    assert w.part_selection.items == (before[0], before[2])
+    click(view, edge, other)
+    assert w.part_selection.items == (before[0], before[2], before[1])
+    w.mode_combo.setCurrentIndex(w.mode_combo.findData("point"))
+    click(view, corner, extend)
+    before = w.part_selection.items
+    assert [p.kind for p in before] == ["face", "edge", "edge", "point"]
+    click(view, (20, 20), other)
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, extend, pos)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, extend, pos + QPoint(16, 8))
+    view.rotate(15, 10)
+    view.pan(20, 30)
+    view.zoom(.1)
+    w.mode_combo.setCurrentIndex(w.mode_combo.findData("all"))
+    for style in ("wireframe", "hidden", "edges"):
+        view.set_render_style(style)
+        assert w.part_selection.items == before
+        assert np.array_equal(view.selected_cells, view.data.face_ids == first.index)
+        assert len(view.highlight_actors) == 2 and all(a.GetVisibility() for a in view.highlight_actors)
+    view.set_view("iso")
+    QApplication.processEvents()
+    assert w.selection_label.width() >= w.selection_label.sizeHint().width()
+    capture(w, "mixed", "jpg")
+    assert not w.history.undo_stack and not w.history.dirty
+    w.escape()
+    assert not w.part_selection.items and not view.selections and not view.highlight_actors
+    assert not view.selected_cells.any() and not w.tree.selectedItems()
+    view.set_view("top")
+    click(view, view.qt_position([50, 30, 10]))
+    click(view, view.qt_position([50, 0, 10]), extend)
+    click(view, view.qt_position([100, 60, 10]))
+    assert len(w.part_selection.items) == 1 and view.selection.kind == "point"
+    click(view, (20, 20))
+    assert not w.part_selection.items
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Control-click mapping")
+def test_control_click_as_context_button_toggles_only_on_click(window):
+    view = window.viewport
+    view.set_view("top")
+    click(view, view.qt_position([50, 30, 10]))
+    pos = QPoint(*map(round, view.qt_position([50, 0, 10])))
+    control = (Qt.KeyboardModifier.ControlModifier if QApplication.testAttribute(
+        Qt.ApplicationAttribute.AA_MacDontSwapCtrlAndMeta) else Qt.KeyboardModifier.MetaModifier)
+    QTest.mouseClick(view, Qt.MouseButton.RightButton, control, pos)
+    assert [p.kind for p in window.part_selection.items] == ["face", "edge"]
+    assert not QApplication.activePopupWidget()
+    QTest.mousePress(view, Qt.MouseButton.MiddleButton, control, pos)
+    QTest.mouseClick(view, Qt.MouseButton.RightButton, control, pos)
+    QTest.mouseRelease(view, Qt.MouseButton.MiddleButton, control, pos)
+    assert len(window.part_selection.items) == 2
+    QTest.mouseClick(view, Qt.MouseButton.RightButton, pos=pos)
+    menu = QApplication.activePopupWidget()
+    assert menu and any(action.text() == "Reset Property" for action in menu.actions())
+    menu.close()
+
+
+def test_mixed_selection_routes_only_a_unique_profile_or_support(window):
+    w, view = window, window.viewport
+    extend = Qt.KeyboardModifier.ControlModifier
+    view.set_view("top")
+    base, holes = [s["id"] for s in w.history.document.sketches]
+    w.sketch_display.toggle(holes)
+    click(view, view.qt_position([13, 10, 10]))
+    click(view, view.qt_position([50, 0, 10]), extend)
+    click(view, view.qt_position([50, 30, 10]), extend)
+    before = w.part_selection.items
+    assert [p.kind for p in before] == ["sketch", "edge", "face"]
+    for action in w.feature_actions:
+        action.trigger()
+        assert w.panel.sketch.currentData() == holes
+        assert w.panel.reference() == ({"kind": "normal"} if w.panel.linear else None)
+        assert not view.selections
+        w.cancel_command()
+        assert w.part_selection.items == before
+    w.sketch_action.trigger()
+    assert w.state == "Sketcher" and w.panel.sketch["support"]["role"] == 2
+    w.cancel_command()
+    assert w.part_selection.items == before
+    w.sketch_display.toggle(base)
+    click(view, view.qt_position([0, 30, 0]), extend)
+    click(view, view.qt_position([-7, 7, 0]), extend)
+    assert len(w.part_selection.items) == 5
+    assert w.sketch_display.multiple == {holes, base} and len(view.overlays) == 1
+    QApplication.processEvents()
+    assert w.selection_label.width() >= w.selection_label.sizeHint().width()
+    w.start_feature("Pad")
+    assert w.panel.target == "profile" and w.panel.sketch.currentData() is None
+    assert not w.panel.ok.isEnabled() and "Select a sketch" in w.statusBar().currentMessage()
+    w.cancel_command()
+    assert len(w.part_selection.items) == 5
+    w.sketch_action.trigger()
+    assert w.state == "AwaitSupport" and "Select a plane" in w.statusBar().currentMessage()
+    assert not w.part_selection.items and not view.overlays
+    w.escape()
+    assert len(w.part_selection.items) == 5 and not w.history.undo_stack
+
+
+def test_cancel_restores_hidden_sketch_without_changing_visibility(window):
+    w, view = window, window.viewport
+    view.set_view("top")
+    sid = w.history.document.sketches[1]["id"]
+    w.sketch_display.toggle(sid)
+    click(view, view.qt_position([13, 10, 10]))
+    QTest.keyClick(view, Qt.Key.Key_Space)
+    assert sid not in w.sketch_display.actors
+    click(view, view.qt_position([50, 0, 10]), Qt.KeyboardModifier.ControlModifier)
+    before = w.part_selection.items
+    assert [p.kind for p in before] == ["sketch", "edge"]
+    w.start_feature("Chamfer")
+    assert "1 sketch" in w.panel.skipped.text()
+    w.cancel_command()
+    assert w.part_selection.items == before and sid not in w.sketch_display.actors
 
 
 def test_face_and_tree_rollover_preserve_selection_and_history(window):

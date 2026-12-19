@@ -34,10 +34,26 @@ class Preselection(QObject):
             widget.installEventFilter(self)
 
     def _active(self):
-        return (self.window.state in ("Idle", "AwaitSupport") and self.window.history
-                and not self.window.busy and not self.view.navigating)
+        w = self.window
+        picking = w.state in ("Idle", "AwaitSupport") or (
+            w.dressup_command and w.dressup_command.ready and not w.preview_active)
+        return picking and w.history and not w.busy and not self.view.navigating
+
+    def _side(self, key, x, y):
+        """An adjacent face under the pointer defines Length 1, when available."""
+        if key[0] != "edge":
+            return None
+        boundary = self.view.snapshot["boundary_refs"][key[1]]
+        hit = self.view.pick(x, y, "face")
+        if hit and boundary:
+            face = self.view.snapshot["faces"][hit.index]
+            side = face["feature"], face["role"]
+            if list(side) in boundary["faces"]:
+                return side
 
     def _pick(self, x, y):
+        if self.window.dressup_command:
+            return self.window.dressup_command.pick(x, y)
         support = self.window.state == "AwaitSupport"
         mode = "face" if support else self.view.mode
         if mode == "all":
@@ -61,7 +77,7 @@ class Preselection(QObject):
             if key[0] == "plane" or (self.window.state == "Idle" and key[0] in ("feature", "sketch", "body")):
                 return key
 
-    def _owner(self, key):
+    def owner(self, key):
         kind, index = key
         snapshot = self.view.snapshot
         if kind == "face":
@@ -103,6 +119,8 @@ class Preselection(QObject):
     def _highlight(self, key, color):
         kind, index = key
         view = self.view
+        if self.window.part_selection.contains(key):
+            return
         if kind == "sketch":
             self.sketches.hover(index, render=False)
         elif kind == "plane" and self.window.selected_key != key:
@@ -113,11 +131,9 @@ class Preselection(QObject):
             self.actor = view.add_mesh(datum.mapper.dataset, name="preselected_plane", color=color, opacity=.16,
                                        lighting=False, pickable=False, reset_camera=False, render=False)
         elif kind == "edge":
-            if view.selection != Selection(view.generation, kind, index):
-                self.actor = view.edge_highlight(index, color, 4)
+            self.actor = view.edge_highlight(index, color, 4)
         elif kind == "point":
-            if view.selection != Selection(view.generation, kind, index):
-                self.actor = view.point_highlight(index, color, 9)
+            self.actor = view.point_highlight(index, color, 9)
         elif kind in ("face", "feature", "body") and view.data is not None:
             field = "body_id" if kind == "body" else "feature"
             ids = [index] if kind == "face" else [
@@ -127,6 +143,9 @@ class Preselection(QObject):
             view.hover_faces(ids, QColor(color).getRgb()[:3])
 
     def clear(self, *, render=True):
+        command = self.window.dressup_command
+        if command:
+            command.overlay.clear_hover()
         if self.hovered is None:
             return
         kind, index = self.hovered
@@ -158,26 +177,35 @@ class Preselection(QObject):
             return
         self.hovered = key
         self.generation = self.view.generation
+        message = ""
+        if self.window.dressup_command:
+            self.error, message = self.window.dressup_command.hover(key)
         if self.window.state == "AwaitSupport" and key[0] == "face":
             self.error = support_error(self.view.snapshot, self.view.snapshot["faces"][key[1]])
         if self.error:
             self.view.set_tool_cursor(Qt.CursorShape.ForbiddenCursor)
         color = UNAVAILABLE if self.error else HOVER
-        owner = self._owner(key)
+        owner = self.owner(key)
         self.tree.set_preselection(owner, "#bdcad7" if self.error else color)
         self._highlight(key, color)
-        self.window.hint(self, self.error or self._message(key, owner))
+        self.window.hint(self, self.error or message or self._message(key, owner))
         self.view.render()
 
-    def click(self, x, y):
+    def click(self, x, y, *, toggle=False):
         if not self._active():
+            return True
+        command = self.window.dressup_command
+        if command and command.overlay.click(x, y):
             return True
         key = self._pick(x, y)
         self.clear()
-        if not key:
+        if command:
+            if key:
+                command.toggle(key, self._side(key, x, y))
+        elif self.window.state == "Idle":
+            self.window.part_selection.pick(key, toggle=toggle, side=self._side(key, x, y) if key else None)
+        elif not key:
             self.view.select(None)
-        elif key[0] == "sketch":
-            self.sketches.select(key[1])
         elif key[0] == "plane":
             self.view.select(None)
             self.view.plane_selected.emit(key[1])
@@ -196,16 +224,27 @@ class Preselection(QObject):
             self.clear()
             if (kind == QEvent.Type.MouseButtonDblClick and obj is self.view.interactor
                     and event.button() == Qt.MouseButton.LeftButton and not self.view.pointer.buttons
+                    and not event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
                     and self.window.state == "Idle" and self._active()):
                 key = self._pick(event.position().x(), event.position().y())
                 if key and key[0] == "sketch":
                     self.window._open_sketch(None, key[1])
                     return True
         elif kind == QEvent.Type.MouseMove:
-            if event.buttons() or self.view.pointer.buttons or not self._active():
+            command = self.window.dressup_command
+            if (event.buttons() or self.view.pointer.buttons or not self._active()
+                    or command and obj is self.tree.viewport()):
                 self.clear()
             elif obj is self.tree.viewport():
                 self._hover(self._tree_pick(event.position().toPoint()))
             else:
-                self._hover(self._pick(event.position().x(), event.position().y()))
+                x, y = event.position().x(), event.position().y()
+                if command and command.overlay.hit(x, y) is not None:
+                    if self.hovered:
+                        self.clear()
+                    command.overlay.hover(x, y)
+                else:
+                    if command:
+                        command.overlay.clear_hover()
+                    self._hover(self._pick(x, y))
         return False

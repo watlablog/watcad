@@ -10,6 +10,7 @@ from .references import LINEAR, check_profile_side, fixed_frame, prepare_referen
 
 TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
+DRESS_UP_KINDS = ("EdgeFillet", "Chamfer")
 
 
 def rectangle(x, y, width, height):
@@ -157,6 +158,18 @@ class PartDocument:
         self.features.append(feature)
         return feature
 
+    def add_dress_up(self, kind, targets=(), *, body_id=0, **parameters):
+        """Store the selected objects. Resolve the actual perimeter at each rebuild."""
+        if kind not in DRESS_UP_KINDS:
+            raise ValueError("Choose Edge Fillet or Chamfer.")
+        feature = {"id": self.allocate(), "name": self._name(kind), "body_id": body_id,
+                   "kind": kind, "targets": deepcopy(list(targets)), "tangent": True,
+                   "reverse": False, "flipped": [], "radius": 1., "length1": 1.,
+                   "length2": 1., "angle": 45., "mode": "angle"}
+        feature.update(parameters)
+        self.features.append(feature)
+        return feature
+
     def before_feature(self, identifier):
         """Replay all bodies up to, but excluding, the edited feature."""
         previous = self.clone()
@@ -208,6 +221,18 @@ class PartDocument:
                     raise ValueError("An axis needs two finite, different points.")
         features = []
         for feature in sorted(self.features, key=lambda f: f["id"]):
+            if feature["kind"] in DRESS_UP_KINDS:
+                if not feature["targets"]:
+                    raise ValueError(f"{feature['name']}: Select an edge or a face.")
+                owner = feature["body_id"]
+                for target in feature["targets"]:
+                    kind, body, _, roles = target["key"]
+                    if (kind not in ("edge", "face") or body != owner or not roles
+                            or any(fid not in seen or feature_ids[fid] != owner for fid, _ in roles)):
+                        raise ValueError(f"{feature['name']}: Select earlier geometry in the target body.")
+                features.append(deepcopy(feature))
+                seen.add(feature["id"])
+                continue
             if feature["kind"] not in KINDS:
                 raise ValueError("Unknown feature type.")
             try:
@@ -275,7 +300,28 @@ def sample_document():
     return document
 
 
-def evaluate(document):
+def evaluate(document, *, recovery_for=None):
+    """Validate the complete draft, including later consumers of rebuilt faces."""
+    from .dependencies import DependencyGraph
+    from .rebuild import RebuildFailure, recovery_options, verify_properties
+    try:
+        snapshot = _evaluate_document(document)
+        verify_properties(document, snapshot)
+        if diagnostics := snapshot.get("rebuild_diagnostics"):
+            graph = DependencyGraph(document)
+            snapshot["rebuild_diagnostics"] = {fid: report.with_dependents(graph)
+                                               for fid, report in diagnostics.items()}
+        return snapshot
+    except RebuildFailure as error:
+        error.diagnostic = error.diagnostic.with_dependents(DependencyGraph(document))
+        if error.diagnostic.feature_id == recovery_for:
+            # Only the active edit can propose a parameter change. Trial
+            # evaluations never request further proposals.
+            error.options = recovery_options(document, error, evaluate)
+        raise
+
+
+def _evaluate_document(document):
     """Resolve projections in history order before building their consumers."""
     linked = sorted(s["id"] for s in document.sketches if s.get("external_refs"))
     if not linked:
@@ -305,9 +351,13 @@ def evaluate(document):
 
 def _evaluate_native(document):
     from . import _watcad_native
+    from .rebuild import rebuild
     from .viewdata import DisplayData, assemble_snapshot
     features, sketches = document.payload()
-    snapshot = _watcad_native.evaluate_document(features, sketches)
+    if any(f["kind"] in DRESS_UP_KINDS for f in features):
+        snapshot = rebuild(features, sketches)
+    else:
+        snapshot = _watcad_native.evaluate_document(features, sketches)
     native = snapshot["bodies"]
     snapshot["bodies"] = {
         b["id"]: native.get(b["id"], {"mesh": None, "metrics": None, "faces": [], "edge_refs": []})
