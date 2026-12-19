@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from watcad.document import PartDocument, rectangle, sample_document
 from watcad.preselection import HOVER, UNAVAILABLE, support_error
 from watcad.ui import ViewerWindow
 from watcad.viewport import BODY_COLOR, SELECTED_COLOR
@@ -122,11 +123,23 @@ def test_plane_preview_uses_faint_fill_without_stealing_clicks(window):
     assert window.preselection.hovered is None
     click(view, (10, 10))
     assert window.selected_support is None and not view.overlays
+    for mode in ("face", "edge", "point"):
+        window.mode_combo.setCurrentIndex(window.mode_combo.findData(mode))
+        move(view, pos)
+        assert window.preselection.hovered is None
+        click(view, pos)
+        assert window.selected_support is None
+    window.start_sketch()
+    assert view.mode == "face"
+    click(view, pos)
+    assert window.state == "Sketcher" and window.panel.sketch["support"] == {"plane": "XY"}
+    window.cancel_command()
+    assert view.mode == "point"
 
 
 def test_edge_preselection_navigation_and_feature_exclusion(window):
     view = window.viewport
-    window.mode_combo.setCurrentIndex(1)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("edge"))
     pos = view.qt_position([100, 30, 10])
     move(view, pos)
     edge = view.pick(*pos)
@@ -155,7 +168,7 @@ def test_invalid_support_has_reason_and_does_not_select(window):
     view.set_rotation_center(*view.qt_position([85, 45, 10]))
     view.camera.parallel_scale = 14
     view.redraw()
-    window.mode_combo.setCurrentIndex(1)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("edge"))
     window.start_sketch()
     assert view.mode == "face"
     offset = 3 / np.sqrt(2)
@@ -185,3 +198,167 @@ def test_support_requires_a_unique_planar_tag():
     assert "ambiguous" in support_error({"faces": [face, dict(face)]}, face)
     face["role"] = 0
     assert "ambiguous" in support_error({"faces": [face]}, face)
+
+
+def test_all_prioritizes_real_corners_then_edges_then_faces(window):
+    view = window.viewport
+    assert view.mode == "all" and view.point_markers is None
+    corner = view.qt_position([100, 60, 10])
+    move(view, corner)
+    point = view.pick(*corner)
+    assert point.kind == "point" and window.preselection.hovered == ("point", point.index)
+    assert window.tree.preselected == ("body", 0) and not window.tree.currentItem()
+    actor = window.preselection.actor
+    assert not actor.pickable and actor.prop.color.hex_rgb == HOVER
+    assert "X 100.000    Y 60.000    Z 10.000 mm" in window.statusBar().currentMessage()
+    capture(window, "corner")
+    click(view, corner)
+    assert view.selection == point and not view.highlight_actor.pickable
+    assert np.array_equal(view.highlight_actor.prop.color.int_rgb, SELECTED_COLOR)
+    assert window.tree.currentItem() is window.items["body", 0]
+    assert not window.delete_action.isEnabled() and window.selected_support is None
+    assert f"Point {point.index + 1} / PartBody" in window.selection_label.text()
+    QApplication.processEvents()  # Let the status bar allocate space for all three coordinates.
+    assert window.selection_label.width() >= window.selection_label.sizeHint().width()
+    capture(window, "corner-selected")
+    for xyz, expected in [([100, 30, 10], "edge"), ([50, 30, 10], "face")]:
+        pos = view.qt_position(xyz)
+        move(view, pos)
+        assert window.preselection.hovered[0] == expected
+        click(view, pos)
+        assert view.selection.kind == expected
+        capture(window, "all-" + expected)
+    assert window.selected_support["role"] == 2
+    assert not window.history.undo_stack and not window.history.dirty
+
+
+def test_corners_take_precedence_over_datums_and_follow_the_camera(window):
+    doc = PartDocument()
+    profile = doc.add_sketch({"plane": "XY"}, [rectangle(0, 0, 40, 20)])
+    doc.add_feature("Pad", profile["id"], length=5, reverse=True)
+    window._reset(doc)
+    ready(window)
+    view = window.viewport
+    view.set_view("top")
+    pos = view.qt_position([0, 0, 0])
+    assert view.pick_datum(*pos)
+    for xyz, kind in [([0, 0, 0], "point"), ([8, 0, 0], "edge"), ([8, 7, 0], "plane")]:
+        cursor = view.qt_position(xyz)
+        move(view, cursor)
+        assert window.preselection.hovered[0] == kind
+        click(view, cursor)
+        if kind == "plane":
+            assert window.selected_support == {"plane": "XY"}
+        else:
+            assert view.selection.kind == kind
+    view.rotate(15, 20)
+    view.pan(30, 40)
+    cursor = view.qt_position([40, 20, 0])
+    click(view, cursor)
+    assert view.selection.kind == "point"
+    assert np.allclose(view.data.corner_points[view.selection.index], [40, 20, 0])
+
+
+def test_point_filter_visibility_hit_radius_and_mode_restore(window):
+    view = window.viewport
+    modes = window.mode_combo
+    modes.setCurrentIndex(modes.findData("point"))
+    assert view.point_markers is not None and not view.point_markers.pickable
+    capture(window, "point-mode")
+    click(view, view.qt_position([100, 60, 10]))
+    QApplication.processEvents()
+    assert view.selection.kind == "point" and view.point_markers is not None
+    capture(window, "point-chosen")
+    view.set_view("top")
+    # The cylinder's arbitrary seam, an ordinary edge and a face are not points.
+    for xyz in ([13, 10, 10], [100, 30, 10], [50, 30, 10]):
+        pos = view.qt_position(xyz)
+        move(view, pos)
+        assert window.preselection.hovered is None
+        click(view, pos)
+        assert view.selection is None
+    for zoom in (0., -.35):
+        view.zoom(zoom)
+        x, y = view.qt_position([100, 60, 10])
+        assert view.pick(x + 7.5, y) is None
+        # An off-model cursor may still hit the nearest visible corner.
+        hit = view.pick(x + 6.5, y)
+        assert hit.kind == "point" and np.allclose(view.data.corner_points[hit.index], [100, 60, 10])
+    click(view, (x, y))
+    assert view.selection == hit
+    window.start_sketch()
+    assert window.state == "AwaitSupport" and view.mode == "face"
+    assert view.point_markers is view.highlight_actor is None
+    click(view, view.qt_position([50, 30, 10]))
+    assert window.state == "Sketcher"
+    window.cancel_command()
+    assert view.mode == "point" and view.point_markers is not None
+    assert not view.select(hit)
+    modes.setCurrentIndex(modes.findData("edge"))
+    assert view.point_markers is None
+    assert view.pick(*view.qt_position([100, 60, 10])).kind == "edge"
+    view.set_view("iso")
+    click(view, view.qt_position([100, 30, 10]))
+    assert view.selection.kind == "edge"
+    capture(window, "edge-mode")
+    modes.setCurrentIndex(modes.findData("face"))
+    click(view, view.qt_position([99.9, 59.9, 10]))
+    assert view.selection.kind == "face"
+    capture(window, "face-mode")
+
+
+def test_point_occlusion_across_bodies_and_after_undo(window):
+    doc = PartDocument()
+    base = doc.add_sketch({"plane": "XY"}, [rectangle(20, 20, 60, 40)])
+    doc.add_feature("Pad", base["id"], length=10)
+    owner = doc.add_body()["id"]
+    inner = doc.add_sketch({"plane": "XY"}, [rectangle(30, 30, 30, 20)], body_id=owner)
+    doc.add_feature("Pad", inner["id"], length=5)
+    window._reset(doc)
+    ready(window)
+    view = window.viewport
+    view.set_view("top")
+    pos = view.qt_position([60, 50, 5])
+    assert view.pick(*pos).kind == "face"
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("point"))
+    assert view.pick(*pos) is None
+    window.toggle_body(0)
+    click(view, pos)
+    old = view.selection
+    assert old.kind == "point" and view.data.point_body_ids[old.index] == owner
+    assert "Body.2" in window.selection_label.text() and window.active_body_id == 0
+    assert window.tree.currentItem() is window.items["body", owner]
+    QTest.keyClick(window.tree, Qt.Key.Key_Delete)
+    assert window.delete_dialog is None
+    window.toggle_body(owner)
+    assert view.data is None and view.point_markers is None and view.pick(*pos) is None
+    window.toggle_body(owner)
+    assert not view.select(old)
+    click(view, view.qt_position([60, 50, 5]))
+    old = view.selection
+    window.insert_body()
+    window.undo()
+    assert view.selection is None and not view.select(old) and view.point_markers is not None
+    window.redo()
+    assert not view.select(old)
+
+
+def test_visible_sketch_beats_coincident_corner_in_all_only(window):
+    doc = sample_document()
+    sid = doc.add_sketch({"feature": doc.features[0]["id"], "role": 2},
+                         [rectangle(75, 30, 25, 30)])["id"]
+    window._reset(doc)
+    ready(window)
+    view = window.viewport
+    view.set_view("top")
+    corner = view.qt_position([100, 60, 10])
+    move(view, corner)
+    assert window.preselection.hovered == ("sketch", sid)
+    click(view, corner)
+    assert window.selected_key == ("sketch", sid)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("point"))
+    click(view, corner)
+    assert view.selection.kind == "point" and window.selected_key is None
+    QTest.mouseDClick(view, Qt.MouseButton.LeftButton, pos=QPoint(*map(round, corner)))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=QPoint(*map(round, corner)))
+    assert window.state == "Idle" and view.selection.kind == "point"

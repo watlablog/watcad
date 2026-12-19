@@ -1,6 +1,6 @@
 """Window-modal tree dialogs. All edits remain tentative until a rebuild succeeds."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QHeaderView,
@@ -20,10 +20,10 @@ def _label(text):
 class DeleteDialog(QDialog):
     """List the exact deletion, keeping isolate and cascade choices reversible."""
 
-    def __init__(self, window, keys):
+    def __init__(self, window, plan: Deletion):
         super().__init__(window)
         self.owner = window
-        self.plan = Deletion(window.history.document, window.history.snapshot, keys)
+        self.plan = plan
         self.busy = False
         self.setWindowTitle("Delete")
         self.setWindowModality(Qt.WindowModality.WindowModal)
@@ -72,15 +72,26 @@ class DeleteDialog(QDialog):
         row.addStretch()
         self.cancel = QPushButton("Cancel")
         self.cancel.clicked.connect(self.reject)
-        self.apply = QPushButton("Apply")
-        self.apply.clicked.connect(self._apply)
+        self.delete_button = QPushButton("Delete")
+        self.delete_button.clicked.connect(self._delete)
         row.addWidget(self.cancel)
-        row.addWidget(self.apply)
+        row.addWidget(self.delete_button)
         layout.addLayout(row)
-        for button in (self.isolate, self.delete_dependent, self.reset, self.apply):
+        for button in (self.isolate, self.delete_dependent, self.reset, self.cancel):
             button.setAutoDefault(False)
-        self.cancel.setDefault(True)
+        self.delete_button.setDefault(True)
+        # Item views can consume Return before it reaches the dialog default.
+        for widget in (self, self.summary, self.issues, *self.findChildren(QPushButton)):
+            widget.installEventFilter(self)
         self._refresh()
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)):
+            if not event.isAutoRepeat():
+                self.delete_button.click()
+            return True
+        return super().eventFilter(obj, event)
 
     def _refresh(self):
         self.summary.clear()
@@ -111,7 +122,7 @@ class DeleteDialog(QDialog):
         self.isolate.setEnabled(not self.busy and issue is not None and issue.can_isolate)
         self.delete_dependent.setEnabled(not self.busy and issue is not None)
         self.reset.setEnabled(not self.busy)
-        self.apply.setEnabled(not self.busy and not self.plan.issues and not self.plan.rebuild_error)
+        self.delete_button.setEnabled(not self.busy and not self.plan.issues and not self.plan.rebuild_error)
         if self.busy:
             text = "Checking the remaining geometry…"
         elif self.plan.rebuild_error:
@@ -121,7 +132,7 @@ class DeleteDialog(QDialog):
         elif self.plan.issues:
             text = "This element cannot be isolated. Delete it too, reset your choices or cancel."
         else:
-            text = "Apply rebuilds the part and records one undo step. Cancel discards all choices."
+            text = "Press Enter or click Delete to rebuild the part in one undo step. Cancel discards all choices."
         self.status.setText(text)
 
     def _resolve(self, action):
@@ -134,10 +145,10 @@ class DeleteDialog(QDialog):
         self.plan.reset()
         self._refresh()
 
-    def _apply(self):
-        if self.apply.isEnabled():
+    def _delete(self):
+        if self.delete_button.isEnabled():
             self.set_busy(True)
-            self.owner.evaluate_deletion(self, self.plan.draft())
+            self.owner.evaluate_deletion(self.plan, self)
 
     def set_busy(self, busy):
         self.busy = busy

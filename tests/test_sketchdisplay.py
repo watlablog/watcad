@@ -83,7 +83,7 @@ def test_curve_hover_click_deselect_and_space(window):
     assert not window.history.dirty
 
 
-def test_surface_occlusion_edge_filter_and_support_selection(window):
+def test_surface_occlusion_solid_filters_and_support_selection(window):
     doc = PartDocument()
     base = doc.add_sketch({"plane": "XY"}, [rectangle(20, 20, 40, 30)])
     doc.add_feature("Pad", base["id"])
@@ -99,9 +99,13 @@ def test_surface_occlusion_edge_filter_and_support_selection(window):
     assert view.selection.kind == "face"
     edge = point(window, 110, 35)
     assert layer.pick(edge.x(), edge.y()) == outside["id"]
-    window.mode_combo.setCurrentIndex(1)
-    assert layer.pick(edge.x(), edge.y()) is None
-    window.mode_combo.setCurrentIndex(0)
+    for mode in ("face", "edge", "point"):
+        window.mode_combo.setCurrentIndex(window.mode_combo.findData(mode))
+        assert layer.pick(edge.x(), edge.y()) is None
+        QTest.mouseDClick(view, Qt.MouseButton.LeftButton, pos=edge)
+        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=edge)
+        assert window.state == "Idle" and window.selected_key is None
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("all"))
     window.start_sketch()
     assert window.state == "AwaitSupport"
     assert layer.pick(edge.x(), edge.y()) is None
@@ -129,6 +133,7 @@ def test_feature_preview_commit_history_and_manual_visibility(window):
     first, other = two_sketches(window)
     layer = window.sketch_display
     layer.toggle(other)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("point"))
     window.start_feature("Pad")
     QTest.mouseClick(window.viewport, Qt.MouseButton.LeftButton, pos=point(window, 40, 20))
     assert window.panel.sketch.currentData() == first
@@ -137,6 +142,7 @@ def test_feature_preview_commit_history_and_manual_visibility(window):
     assert window.preview_active
     assert set(layer.actors) == {first}
     window.cancel_command()
+    assert window.mode_combo.currentData() == window.viewport.mode == "point"
     assert set(layer.actors) == {first}
     window.start_feature("Pad")
     window.panel.sketch.setCurrentIndex(window.panel.sketch.findData(first))
@@ -155,6 +161,7 @@ def test_feature_preview_commit_history_and_manual_visibility(window):
     assert set(layer.actors) == {first}
     window.open_sample()
     ready(window)
+    assert window.mode_combo.currentData() == window.viewport.mode == "all"
     assert not layer.actors
 
 

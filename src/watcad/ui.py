@@ -19,6 +19,7 @@ from .chrome import SpecificationTree, tool_icon
 from .document import History, KINDS, PartDocument, sample_document
 from .panels import FeaturePanel
 from .parttree import PartTree
+from .dependencies import Deletion
 from .dependencyui import DeleteDialog, ParentsDialog
 from .viewdata import assemble_snapshot
 from .preselection import Preselection, support_error
@@ -126,8 +127,6 @@ class ViewerWindow(QMainWindow):
             action = self._action(kind, lambda k=kind: self.start_feature(k), icon=kind)
             self.feature_actions.append(action)
             self.part_toolbar.addAction(action)
-        menus["Insert"].addAction(self.sketch_action)
-        menus["Insert"].addActions(self.feature_actions)
         # The expandable palette opens toward the model space from the right.
         palette = QToolButton()
         palette.setObjectName("FeaturePalette")
@@ -159,8 +158,8 @@ class ViewerWindow(QMainWindow):
         view.addSeparator()
         view.addWidget(QLabel("Selection "))
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem("Face", "face")
-        self.mode_combo.addItem("Edge", "edge")
+        for mode in ("all", "face", "edge", "point"):
+            self.mode_combo.addItem(mode.title(), mode)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         view.addWidget(self.mode_combo)
         self.workbench = QLabel("  Part Design  ")
@@ -230,6 +229,7 @@ class ViewerWindow(QMainWindow):
         for action in self.feature_actions:
             action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and idle)
+        self._update_point_markers()
         self.sketch_toolbar.setEnabled(not busy)
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
@@ -286,6 +286,7 @@ class ViewerWindow(QMainWindow):
             self.items = {}
             self.history = History(document, snapshot)
             self.state = "Idle"
+            self._selection_mode("all")
             self._show_document()
             self.viewport.set_view("iso")
             self._set_busy(False)
@@ -398,7 +399,17 @@ class ViewerWindow(QMainWindow):
         self.viewport.mode = self.mode_combo.currentData()
         self.viewport.cancel_navigation()
         self.viewport.select(None)
+        self._update_point_markers()
         self._prompt()
+
+    def _update_point_markers(self):
+        self.viewport.set_point_markers(self.mode_combo.isEnabled() and self.viewport.mode == "point")
+
+    def point_label(self, index):
+        owner = self.visible_snapshot["point_body_ids"][index]
+        name = self.history.document.body(owner)["name"]
+        x, y, z = self.viewport.data.corner_points[index]
+        return f"Point {index + 1} / {name}    X {x:z.3f}    Y {y:z.3f}    Z {z:z.3f} mm"
 
     def _tree_selected(self, item, previous):
         if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
@@ -473,7 +484,12 @@ class ViewerWindow(QMainWindow):
         with QSignalBlocker(self.tree):
             self.tree.setCurrentItem(None)
         if selection is not None:
-            self.selection_label.setText(f"{selection.kind.title()} {selection.index + 1}")
+            item = None
+            if selection.kind == "point":
+                self.selection_label.setText(self.point_label(selection.index))
+                item = self.items["body", self.visible_snapshot["point_body_ids"][selection.index]]
+            else:
+                self.selection_label.setText(f"{selection.kind.title()} {selection.index + 1}")
             if selection.kind == "face":
                 face = self.visible_snapshot["faces"][selection.index]
                 reason = support_error(self.visible_snapshot, face)
@@ -485,9 +501,9 @@ class ViewerWindow(QMainWindow):
                     self.statusBar().showMessage(reason)
                     return
                 item = self.items.get(("feature", face["feature"]))
-                if item:
-                    with QSignalBlocker(self.tree):
-                        self.tree.setCurrentItem(item)
+            if item:
+                with QSignalBlocker(self.tree):
+                    self.tree.setCurrentItem(item)
         else:
             self.selection_label.setText("No selection")
         self._prompt()
@@ -602,6 +618,8 @@ class ViewerWindow(QMainWindow):
             return
         self.preselection.clear()
         self.viewport.cancel_navigation()
+        if self.viewport.selection is not None and self.viewport.selection.kind == "point":
+            self.viewport.select(None)
         document = self.history.document
         self.draft_document = document.clone()
         if identifier is None:
@@ -879,7 +897,15 @@ class ViewerWindow(QMainWindow):
             return
         self.preselection.clear()
         self.viewport.cancel_navigation()
-        dialog = self.delete_dialog = DeleteDialog(self, self.part_tree.keys())
+        plan = Deletion(self.history.document, self.history.snapshot, self.part_tree.keys())
+        if plan.issues:
+            self._show_delete_dialog(plan)
+        else:
+            # Only the rebuild can tell whether later operations still work.
+            self.evaluate_deletion(plan)
+
+    def _show_delete_dialog(self, plan):
+        dialog = self.delete_dialog = DeleteDialog(self, plan)
         self.state = "Deleting"
         self._set_busy(False)
         self._prompt()
@@ -900,9 +926,10 @@ class ViewerWindow(QMainWindow):
         dialog.finished.connect(finished)
         dialog.open()
 
-    def evaluate_deletion(self, dialog, draft):
+    def evaluate_deletion(self, plan, dialog=None):
         if self.busy or dialog is not self.delete_dialog:
             return
+        draft = plan.draft()
         self._set_busy(True)
         self.statusBar().showMessage("Rebuilding the remaining features…")
 
@@ -910,12 +937,23 @@ class ViewerWindow(QMainWindow):
             if dialog is not self.delete_dialog:
                 return
             self._set_busy(False)
-            if error:
-                dialog.failed(error)
-                self._prompt()
+            if error or snapshot is None:
+                error = error or "The remaining geometry could not be built."
+                if dialog is not None:
+                    dialog.failed(error)
+                    self._prompt()
+                else:
+                    plan.failed(error)
+                    if plan.issues:
+                        self._show_delete_dialog(plan)
+                    else:
+                        self._error(plan.rebuild_error)
                 return
             self.history.commit(draft, snapshot)
-            dialog.accept()
+            if dialog is None:
+                self._show_document()
+            else:
+                dialog.accept()
 
         self.kernel.submit(draft, completed)
 

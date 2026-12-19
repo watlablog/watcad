@@ -296,7 +296,7 @@ class SketchDisplay(QObject):
         if not self.actors or window.busy or window.state not in ("Idle", "FeatureDefinition"):
             return None
         view = self.view
-        if view.mode == "edge" and window.state == "Idle":
+        if window.state == "Idle" and view.mode != "all":
             return None
         width, height = view.render_window.GetSize()
         if not width or not height:
@@ -345,11 +345,4 @@ class SketchDisplay(QObject):
                     self.hover(sid if sid is not None and panel.sketch.findData(sid) >= 0 else None)
                 elif obj is self.view.interactor:
                     self.hover(self.pick(event.position().x(), event.position().y()))
-        elif (kind == QEvent.Type.MouseButtonDblClick and obj is self.view.interactor
-              and event.button() == Qt.MouseButton.LeftButton and not self.view.pointer.buttons
-              and window.state == "Idle"):
-            sid = self.pick(event.position().x(), event.position().y())
-            if sid is not None:
-                window._open_sketch(None, sid)
-                return True
         return False

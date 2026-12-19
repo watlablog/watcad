@@ -48,6 +48,7 @@ class CADViewport(Viewport):
             self.clear()
             self.enable_lightkit()
             self.data = self.surface = self.body_actor = self.edge_actor = self.highlight_actor = None
+            self.point_markers = None
             self.generation += 1
             self.selection = None
             self.surface_picker.InitializePickList()

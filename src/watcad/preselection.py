@@ -40,14 +40,19 @@ class Preselection(QObject):
                 and not self.window.busy and not self.view.navigating)
 
     def _pick(self, x, y):
-        # Sketch, datum and body pickers all reject geometry behind the solid.
-        sid = self.sketches.pick(x, y)
-        if sid is not None:
-            return ("sketch", sid)
-        plane = self.view.pick_datum(x, y)
-        if plane:
-            return ("plane", plane)
-        hit = self.view.pick(x, y)
+        support = self.window.state == "AwaitSupport"
+        mode = "face" if support else self.view.mode
+        if mode == "all":
+            sid = self.sketches.pick(x, y)
+            if sid is not None:
+                return ("sketch", sid)
+        hit = self.view.pick(x, y, mode)
+        # A wireframe datum is picked across its interior. Let narrow targets
+        # (corners and edges) win there, then prefer the datum to a solid face.
+        if (support or mode == "all") and (hit is None or hit.kind == "face"):
+            plane = self.view.pick_datum(x, y)
+            if plane:
+                return ("plane", plane)
         if hit:
             return hit.kind, hit.index
 
@@ -63,6 +68,8 @@ class Preselection(QObject):
         snapshot = self.view.snapshot
         if kind == "face":
             return ("feature", snapshot["faces"][index]["feature"])
+        if kind == "point":
+            return ("body", snapshot["point_body_ids"][index])
         if kind == "edge":
             edge = snapshot["edge_refs"][index]
             if edge:
@@ -75,7 +82,9 @@ class Preselection(QObject):
     def _message(self, key, owner):
         kind, index = key
         row = self.window.items.get(owner)
-        if kind == "plane":
+        if kind == "point":
+            label = self.window.point_label(index)
+        elif kind == "plane":
             label = row.text(0)
         elif kind == "body":
             return row.text(0) + "  —  Right-click to define as work object or press Space to hide or show."
@@ -108,6 +117,9 @@ class Preselection(QObject):
         elif kind == "edge":
             if view.selection != Selection(view.generation, kind, index):
                 self.actor = view.edge_highlight(index, color, 4)
+        elif kind == "point":
+            if view.selection != Selection(view.generation, kind, index):
+                self.actor = view.point_highlight(index, color, 9)
         elif kind in ("face", "feature", "body") and view.data is not None:
             field = "body_id" if kind == "body" else "feature"
             ids = [index] if kind == "face" else [
@@ -188,6 +200,13 @@ class Preselection(QObject):
                     QEvent.Type.Wheel, QEvent.Type.NativeGesture, QEvent.Type.FocusOut,
                     QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
             self.clear()
+            if (kind == QEvent.Type.MouseButtonDblClick and obj is self.view.interactor
+                    and event.button() == Qt.MouseButton.LeftButton and not self.view.pointer.buttons
+                    and self.window.state == "Idle" and self._active()):
+                key = self._pick(event.position().x(), event.position().y())
+                if key and key[0] == "sketch":
+                    self.window._open_sketch(None, key[1])
+                    return True
         elif kind == QEvent.Type.MouseMove:
             if event.buttons() or self.view.pointer.buttons or not self._active():
                 self.clear()

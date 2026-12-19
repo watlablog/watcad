@@ -20,6 +20,8 @@ from .viewdata import DisplayData, Selection
 BODY_COLOR = np.array([174, 194, 208], dtype=np.uint8)
 SELECTED_COLOR = np.array([255, 174, 60], dtype=np.uint8)
 AXES_VIEWPORT = (.78, .78, .98, .98)
+POINT_RADIUS = 7  # Hit radii in Qt logical pixels.
+EDGE_RADIUS = 6
 
 
 class Viewport(QtInteractor):
@@ -38,11 +40,12 @@ class Viewport(QtInteractor):
         self._pulse.setSingleShot(True)
         self._pulse.timeout.connect(self._sync_navigation)
         self.pointer = PointerState()
-        self.mode = "face"
+        self.mode = "all"
         self.generation = 0
         self.selection = None
         self.data = None
         self.body_actor = self.edge_actor = self.highlight_actor = None
+        self.point_markers = None
         self.rotation_center = np.zeros(3)
         self._disposed = False
         # Own input routing; never let VTK's default trackball process it twice.
@@ -109,7 +112,7 @@ class Viewport(QtInteractor):
         self.clear()
         # Plotter.clear() also removes all lights, including the initial kit.
         self.enable_lightkit()
-        self.highlight_actor = None
+        self.highlight_actor = self.point_markers = None
         faces = np.column_stack((np.full(len(data.triangles), 3), data.triangles)).ravel()
         self.surface = pv.PolyData(data.points.copy(), faces)
         self.surface.cell_data["face_id"] = data.face_ids.copy()
@@ -156,7 +159,9 @@ class Viewport(QtInteractor):
         if selection is not None:
             if selection.kind == "face":
                 colors[self.data.face_ids == selection.index] = SELECTED_COLOR
-            else:
+            elif selection.kind == "point":
+                self.highlight_actor = self.point_highlight(selection.index, SELECTED_COLOR / 255., 11)
+            elif selection.kind == "edge":
                 self.highlight_actor = self.edge_highlight(selection.index, SELECTED_COLOR / 255., 5)
         self.surface.cell_data["colors"] = colors
         self.selection_changed.emit(selection)
@@ -171,6 +176,32 @@ class Viewport(QtInteractor):
         actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
         actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -3)
         return actor
+
+    def _point_actor(self, points, color, size):
+        # Render the markers in a single depth-tested layer. They never
+        # participate in surface, boundary or rotation-center picking.
+        scale = self.render_window.GetSize()[0] / max(1, self.interactor.width())
+        actor = self.add_mesh(pv.PolyData(points.copy()), style="points", color=color,
+                              point_size=size * scale, render_points_as_spheres=True,
+                              pickable=False, lighting=False, reset_camera=False, render=False)
+        actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        actor.mapper.SetRelativeCoincidentTopologyPointOffsetParameter(-size)
+        return actor
+
+    def point_highlight(self, index, color, size):
+        return self._point_actor(self.data.corner_points[index:index + 1], color, size)
+
+    def set_point_markers(self, enabled):
+        if enabled and self.data is not None and len(self.data.corner_points):
+            if self.point_markers is not None:
+                return
+            self.point_markers = self._point_actor(self.data.corner_points, "#ffffff", 5)
+        elif self.point_markers is not None:
+            self.remove_actor(self.point_markers, reset_camera=False, render=False)
+            self.point_markers = None
+        else:
+            return
+        self.render()
 
     def display_position(self, point):
         self.renderer.SetWorldPoint(*point, 1.)
@@ -214,15 +245,51 @@ class Viewport(QtInteractor):
         self._sync_navigation("pivot", 400)
 
     def pick(self, x, y, mode=None):
-        if self.data is None:
+        if self.data is None or min(self.render_window.GetSize()) <= 0:
             return None
-        if (mode or self.mode) == "face":
+        mode = mode or self.mode
+        if mode in ("all", "point"):
+            point = self._pick_point(x, y)
+            if point is not None or mode == "point":
+                return point
+        if mode in ("all", "edge"):
+            edge = self._pick_edge(x, y)
+            if edge is not None or mode == "edge":
+                return edge
+        if mode in ("all", "face"):
             hit = self.pick_surface(x, y)
             return Selection(self.generation, "face", int(self.data.face_ids[hit[0]])) if hit else None
+        return None
+
+    def _pick_point(self, x, y):
+        points = self.data.corner_points
+        if not len(points):
+            return None
+        # Parallel projection is affine. Project all corners with four VTK
+        # calls, then check occlusion only within the cursor's hit radius.
+        origin = np.asarray(self.qt_position((0, 0, 0)))
+        basis = np.array([self.qt_position(axis) for axis in np.eye(3)]) - origin
+        projected = points @ basis + origin
+        delta = projected - (x, y)
+        distances = np.einsum("ij,ij->i", delta, delta)
+        nearby = np.flatnonzero(distances <= POINT_RADIUS ** 2)
+        if not len(nearby):
+            return None
+        # Coincident projections (e.g. the top and bottom of a plate) must
+        # resolve to the frontmost corner, even at a silhouette.
+        direction = np.asarray(self.camera.direction)
+        order = np.lexsort((points[nearby] @ direction, distances[nearby].round(8)))
+        for index in nearby[order]:
+            hit = self.pick_surface(*projected[index])
+            if hit is None or (points[index] - hit[1]) @ direction <= 1e-5:
+                return Selection(self.generation, "point", int(index))
+        return None
+
+    def _pick_edge(self, x, y):
         width, height = self.render_window.GetSize()
         # VTK tolerance is a fraction of the render-window diagonal.
         scale = width / max(1, self.interactor.width())
-        self.boundary_picker.SetTolerance(6 * scale / math.hypot(width, height))
+        self.boundary_picker.SetTolerance(EDGE_RADIUS * scale / math.hypot(width, height))
         px, py = self._display_xy(x, y)
         if not self.boundary_picker.Pick(px, py, 0., self.renderer):
             return None

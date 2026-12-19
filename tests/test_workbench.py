@@ -49,6 +49,15 @@ def window(app):
 
 
 def test_english_sample_tree_and_transparent_overlay(window):
+    insert = next(action.menu() for action in window.menuBar().actions() if action.text() == "Insert")
+    assert insert.actions() == [window.body_action]
+    tools = window.part_toolbar.actions()
+    assert all(action in tools for action in [window.body_action, window.sketch_action, *window.feature_actions])
+    palette = window.findChild(QToolButton, "FeaturePalette")
+    assert palette.menu().actions() == window.feature_actions
+    modes = window.mode_combo
+    assert [modes.itemText(i) for i in range(modes.count())] == ["All", "Face", "Edge", "Point"]
+    assert modes.currentData() == window.viewport.mode == "all"
     root = window.tree.topLevelItem(0)
     assert root.text(0) == "Part1"
     assert [root.child(i).text(0) for i in range(4)] == ["XY plane","YZ plane","ZX plane","PartBody"]
@@ -114,7 +123,9 @@ def test_pad_edit_preview_cancel_commit_and_undo(window):
 
 
 def test_new_part_numeric_sketch_pad_and_instruction(window):
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("point"))
     window.new_part(); wait_ready(window)
+    assert window.mode_combo.currentData() == window.viewport.mode == "all"
     assert window.history.snapshot["metrics"] is None
     window.tree.setCurrentItem(window.items[("plane","XY")])
     window.start_sketch()
@@ -757,7 +768,7 @@ def test_temporary_hint_restores_current_prompt_and_never_clears_new_error(windo
 
 
 def test_support_pick_keeps_face_mode_and_filters_unrelated_rows(window):
-    window.mode_combo.setCurrentIndex(1)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("edge"))
     window.start_sketch()
     assert window.mode_combo.currentData() == window.viewport.mode == "face"
     item = window.items[("feature", window.history.document.features[0]["id"])]

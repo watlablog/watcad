@@ -185,19 +185,62 @@ def test_work_object_and_multi_body_delete(window):
     click(w, body3, Qt.KeyboardModifier.ShiftModifier)
     assert set(w.part_tree.keys()) == {body2, body3}
     QTest.keyClick(w.tree, Qt.Key.Key_Backspace)
-    assert w.delete_dialog.plan.removed == {body2, body3}
-    w.delete_dialog.cancel.click()
+    assert w.delete_dialog is None
+    ready(w)
+    assert len(w.history.document.bodies) == 1 and w.active_body_id == 0
+    w.undo()
+    assert len(w.history.document.bodies) == 3 and w.active_body_id == second
     click(w, body2)
     click(w, body3, Qt.KeyboardModifier.ControlModifier)
     assert set(w.part_tree.keys()) == {body2, body3}
     w.delete_action.trigger()
-    w.delete_dialog.apply.click()
+    assert w.delete_dialog is None
     ready(w)
     assert len(w.history.document.bodies) == 1 and w.active_body_id == 0
     w.undo()
     assert len(w.history.document.bodies) == 3 and w.active_body_id == second
     w.redo()
     assert len(w.history.document.bodies) == 1 and w.active_body_id == 0
+
+
+def test_populated_body_is_deleted_silently_if_other_bodies_survive(window):
+    doc = PartDocument()
+    other = doc.add_body()["id"]
+    for owner in (0, other):
+        profile = doc.add_sketch({"plane": "XY"}, [rectangle(0, 0, 20, 10)], body_id=owner)
+        pad = doc.add_feature("Pad", profile["id"])
+        top = doc.add_sketch({"feature": pad["id"], "role": 2}, [rectangle(4, 2, 6, 5)], body_id=owner)
+        doc.add_feature("Pocket", top["id"], through_all=True)
+    window._reset(doc)
+    ready(window)
+    window.define_in_work_object(other)
+    click(window, ("body", other))
+    QTest.keyClick(window.tree, Qt.Key.Key_Delete)
+    assert window.delete_dialog is None
+    ready(window)
+    assert window.delete_dialog is None and window.active_body_id == 0
+    assert window.history.document.sketches == doc.sketches[:2]
+    assert window.history.document.features == doc.features[:2]
+    window.undo()
+    assert window.history.document == doc and window.active_body_id == other
+    assert not window.history.undo_stack
+
+
+def test_later_operation_can_rebuild_without_confirmation(window):
+    doc = PartDocument()
+    profile = doc.add_sketch({"plane": "XY"}, [rectangle(0, 0, 12, 8)])
+    first = doc.add_feature("Pad", profile["id"])
+    last = doc.add_feature("Pad", profile["id"], reverse=True, length=5)
+    window._reset(doc)
+    ready(window)
+    click(window, ("feature", first["id"]))
+    window.delete_selected()
+    assert window.delete_dialog is None
+    ready(window)
+    assert window.delete_dialog is None and window.history.document.features == [last]
+    assert window.history.snapshot["metrics"]["volume"] == pytest.approx(480)
+    window.undo()
+    assert window.history.document == doc
 
 
 def test_pocket_delete_releases_input_and_cancel_drops_pending_rebuild(window):
@@ -207,14 +250,14 @@ def test_pocket_delete_releases_input_and_cancel_drops_pending_rebuild(window):
     key = ("feature", pocket["id"])
     click(w, key)
     QTest.keyClick(w.tree, Qt.Key.Key_Delete)
-    assert w.delete_dialog.plan.removed == {key}
-    capture(w, "pocket-delete", w.delete_dialog)
-    w.delete_dialog.apply.click()
-    w.delete_dialog.cancel.click()
+    assert w.delete_dialog is None and w.busy
+    w.escape()
     assert not w.busy and w.state == "Idle" and w.history.document is original
+    click(w, key)
     w.delete_selected()
-    w.delete_dialog.apply.click()
+    assert w.delete_dialog is None
     ready(w)
+    assert w.delete_dialog is None
     assert len(w.history.document.features) == 1 and w.history.document.sketches == original.sketches
     assert pocket["sketch_id"] in w.sketch_display.actors
     capture(w, "pocket-kept")
@@ -232,7 +275,10 @@ def test_pad_delete_resolves_support_and_missing_stock(window):
     click(w, ("feature", pad["id"]))
     QTest.keyClick(w.tree, Qt.Key.Key_Delete)
     dialog = w.delete_dialog
-    assert len(dialog.plan.issues) == 2 and not dialog.apply.isEnabled()
+    assert len(dialog.plan.issues) == 2 and not dialog.delete_button.isEnabled()
+    assert dialog.delete_button.text() == "Delete" and not dialog.cancel.isDefault()
+    QTest.keyClick(dialog.issues, Qt.Key.Key_Return)
+    assert not w.busy and w.history.document is original and w.delete_dialog is dialog
     capture(w, "delete", dialog)
     dialog.isolate.click()
     dialog.reset.click()
@@ -242,11 +288,14 @@ def test_pad_delete_resolves_support_and_missing_stock(window):
     dialog = w.delete_dialog
     assert dialog.isolate.isEnabled()
     dialog.isolate.click()
-    assert not dialog.isolate.isEnabled() and not dialog.apply.isEnabled()
+    assert not dialog.isolate.isEnabled() and not dialog.delete_button.isEnabled()
     dialog.delete_dependent.click()
-    assert dialog.apply.isEnabled()
+    assert dialog.delete_button.isEnabled() and dialog.delete_button.isDefault()
     capture(w, "isolate", dialog)
-    dialog.apply.click()
+    dialog.summary.setFocus()
+    QTest.keyClick(dialog.summary, Qt.Key.Key_Return)
+    assert w.busy and not dialog.delete_button.isEnabled()
+    QTest.keyClick(dialog, Qt.Key.Key_Return)
     ready(w)
     assert not w.history.document.features and len(w.history.document.sketches) == 2
     assert w.history.document.sketch(sid)["support"] == {"isolated": frame}
@@ -268,14 +317,21 @@ def test_invalid_rebuild_stays_tentative_until_resolved(window):
     ready(window)
     click(window, ("feature", doc.features[1]["id"]))
     window.delete_selected()
-    dialog = window.delete_dialog
-    dialog.apply.click()
+    assert window.delete_dialog is None and window.busy
     ready(window)
-    assert dialog.isVisible() and not dialog.apply.isEnabled()
+    dialog = window.delete_dialog
+    assert dialog.isVisible() and not dialog.delete_button.isEnabled()
     assert dialog.plan.issues[0].key == ("feature", doc.features[2]["id"])
     assert window.history.document == doc and not window.history.undo_stack
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert window.delete_dialog is None and window.history.document == doc
+    window.delete_selected()
+    ready(window)
+    dialog = window.delete_dialog
     dialog.delete_dependent.click()
-    dialog.apply.click()
+    dialog.cancel.setFocus()
+    assert dialog.delete_button.isDefault() and not dialog.cancel.isDefault()
+    QTest.keyClick(dialog.cancel, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
     ready(window)
     assert len(window.history.document.features) == 1
     assert window.history.document.sketches == doc.sketches
@@ -313,10 +369,26 @@ def test_delete_body_with_construction_line_keeps_reversed_pad(window):
     dialog = w.delete_dialog
     assert dialog.plan.issues[0].key == ("feature", pad["id"])
     dialog.isolate.click()
-    dialog.apply.click()
+    dialog.delete_button.click()
+    dialog.cancel.click()
+    assert not w.busy and w.history.document == doc and not w.history.undo_stack
+    w.delete_selected()
+    dialog = w.delete_dialog
+    dialog.isolate.click()
+    dialog.delete_button.click()
     ready(w)
     assert w.active_body_id == 0
     assert w.history.snapshot["metrics"]["centroid"] == pytest.approx([2, 5, -4])
     assert w.history.document.features[0]["direction_ref"]["kind"] == "isolated"
     w.undo()
     assert w.active_body_id == owner and w.history.document == doc
+    # Selecting both ends of the reference leaves no broken dependency.
+    click(w, ("body", owner))
+    click(w, ("feature", pad["id"]), Qt.KeyboardModifier.ControlModifier)
+    w.delete_action.trigger()
+    assert w.delete_dialog is None
+    ready(w)
+    assert w.delete_dialog is None and w.history.document.sketches == [profile]
+    assert not w.history.document.features and w.active_body_id == 0
+    w.undo()
+    assert w.history.document == doc and not w.history.undo_stack

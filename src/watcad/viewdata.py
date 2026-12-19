@@ -9,11 +9,11 @@ import numpy as np
 def assemble_snapshot(snapshot, hidden=()):
     """Flatten visible meshes for VTK only. Each body keeps its own BRep result.
 
-    Face and edge indices are local to this view generation. Reference lookup
+    Face, edge and point indices are local to this view generation. Reference lookup
     always uses feature/role IDs or the original body data, even when hidden.
     """
-    faces, edges, edge_owners = [], [], []
-    mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals", "edges")}
+    faces, edges, edge_owners, point_owners = [], [], [], []
+    mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals", "edges", "corner_points")}
     for body_id, result in snapshot["bodies"].items():
         part = result["mesh"]
         if body_id in hidden or not part:
@@ -25,19 +25,21 @@ def assemble_snapshot(snapshot, hidden=()):
         faces.extend({**f, "body_id": body_id, "index": f["index"] + face_offset} for f in result["faces"])
         edges.extend(result["edge_refs"])
         edge_owners.extend([body_id] * len(part["edges"]))
-        for key in ("points", "face_normals", "edges"):
+        # Coincident corners in distinct bodies remain independently selectable.
+        point_owners.extend([body_id] * len(part["corner_points"]))
+        for key in ("points", "face_normals", "edges", "corner_points"):
             mesh[key].extend(part[key])
         mesh["triangles"].extend((np.asarray(part["triangles"]) + vertex_offset).tolist()
                                  if vertex_offset else part["triangles"])
         mesh["triangle_face_ids"].extend(i + face_offset for i in part["triangle_face_ids"])
     return {**snapshot, "mesh": mesh if faces else None, "faces": faces, "edge_refs": edges,
-            "edge_body_ids": edge_owners}
+            "edge_body_ids": edge_owners, "point_body_ids": point_owners}
 
 
 @dataclass(frozen=True)
 class Selection:
     generation: int
-    kind: Literal["face", "edge"]
+    kind: Literal["face", "edge", "point"]
     index: int
 
 
@@ -48,6 +50,8 @@ class DisplayData:
     face_ids: np.ndarray
     normals: np.ndarray
     edges: tuple[np.ndarray, ...]
+    corner_points: np.ndarray
+    point_body_ids: np.ndarray
 
     @classmethod
     def from_snapshot(cls, snapshot: dict) -> "DisplayData":
@@ -57,9 +61,17 @@ class DisplayData:
             return result
 
         mesh = snapshot["mesh"]
+        corners = array(mesh["corner_points"], float)
+        if corners.shape == (0,):
+            corners = corners.reshape(0, 3)
+        # The standalone single-solid viewer has no document or body table.
+        owners = snapshot.get("point_body_ids", [0] * len(corners))
+        if (corners.shape != (len(corners), 3) or not np.isfinite(corners).all()
+                or np.shape(owners) != (len(corners),)):
+            raise ValueError("Invalid display corner mapping.")
         data = cls(array(mesh["points"], float), array(mesh["triangles"], np.int64),
                    array(mesh["triangle_face_ids"], np.int64), array(mesh["face_normals"], float),
-                   tuple(array(edge, float) for edge in mesh["edges"]))
+                   tuple(array(edge, float) for edge in mesh["edges"]), corners, array(owners, np.int64))
         if (data.triangles.ndim != 2 or data.triangles.shape[1] != 3
                 or data.face_ids.shape != (len(data.triangles),)
                 or data.normals.shape != (len(data.triangles), 3)
@@ -72,6 +84,8 @@ class DisplayData:
             return False
         if selection.kind == "face":
             return bool(np.any(self.face_ids == selection.index))
+        if selection.kind == "point":
+            return 0 <= selection.index < len(self.corner_points)
         return selection.kind == "edge" and 0 <= selection.index < len(self.edges)
 
 

@@ -95,7 +95,7 @@ def test_cylinder_edge_selection_and_hidden_edge(window):
     viewport = window.viewport
     # Visible portion of the far wall through the top opening, viewed from +XYZ.
     point = (10 - 3 / np.sqrt(2), 10 - 3 / np.sqrt(2), 9.5)
-    hit = viewport.pick(*viewport.qt_position(point))
+    hit = viewport.pick(*viewport.qt_position(point), "face")
     assert hit and hit.kind == "face"
     normals = viewport.data.normals[viewport.data.face_ids == hit.index]
     assert np.allclose(normals[:, 2], 0, atol=1e-6)
