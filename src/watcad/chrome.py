@@ -1,11 +1,11 @@
 """Compact tool icons and a transparent specification tree over the scene."""
 
-from PySide6.QtCore import QByteArray, QPoint, QRect, QTimer, Qt
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-    QToolButton, QTreeWidget,
+    QStyleOptionToolButton, QToolButton, QToolTip, QTreeWidget,
 )
 
 
@@ -79,7 +79,6 @@ _SHAPES = {
         + _path("M24 2v10M19 7h10", "#f7fcff", 4) + _path("M24 2v10M19 7h10", _BLUE)
     ),
     "Sketch": _path("M5 7h20v19H5z", fill="#faf2ba") + _path("m11 23 13-17 3 3-13 17-4 1z", fill="#df934b"),
-    "Geometry": _path("M4 21 12 4 24 21Z", fill="#fff1a6") + '<circle cx="21" cy="17" r="8" fill="#92d4ed"/>' + _CORNER,
     "Line": _path("M5 26 27 6", _BLUE, 2.5) + _nodes((5, 26), (27, 6)),
     "Profile": _path("M4 24 9 6 25 9 28 21 17 27Z", _BLUE) + _nodes((4, 24), (9, 6), (25, 9), (28, 21), (17, 27)),
     "Rectangle": _path("M5 7h22v18H5Z", _BLUE) + _path("M5 20h5v5", _INK, 1.4) + _nodes((5, 7), (27, 25)),
@@ -125,12 +124,6 @@ _SHAPES = {
     "Construction": _path("M4 11h24", _BLUE, 2.4) + _path("M4 22h5m5 0h4m5 0h5", _BLUE, 2.4),
     "Numeric": _path("M5 3h22v26H5z", fill="#f5f9fa") + _path("M9 7h14v5H9z", _BLUE, 1.6, "#a4d9ee")
                + _path("M10 18h1m5 0h1m5 0h1M10 24h1m5 0h1m5 0h1", _INK, 3),
-    "SketchBasedFeatures": (
-        _path("m3 17 12-7 15 7-12 8z", fill="#bde3fa")
-        + _path("m9 7 8-4 10 5v10l-8 5-10-5z", fill="#e8bd69")
-        + _path("m9 7 10 5 8-4-10-5z", fill="#ffdf93")
-        + _path("M19 12v11") + _CORNER
-    ),
     "Pad": (
         _path("M3 15 16 9 29 15 16 21Z", fill="#ffdf8c")
         + _path("M3 15v9l13 6v-9Z", fill="#eeb74b") + _path("M16 21v9l13-6v-9Z", fill="#bc7522")
@@ -163,46 +156,177 @@ def tool_icon(name):
     return QIcon(pixmap)
 
 
-class ToolPalette(QFrame):
-    """A row of commands that opens to the left of a right-hand toolbar."""
+def highlight_tool(button, active, repeat=False):
+    """Command activity is independent of whether the popup is open."""
+    if (button.property("activeTool"), button.property("repeat")) == (active, repeat):
+        return
+    button.setProperty("activeTool", active)
+    button.setProperty("repeat", repeat)
+    button.style().unpolish(button)
+    button.style().polish(button)
+    button.update()
 
-    def __init__(self, opener):
+
+class PaletteButton(QToolButton):
+    """The icon runs the current tool. Only the lower-left corner opens the list."""
+
+    expand_requested = Signal()
+
+    def __init__(self, bar, name, title):
+        super().__init__(bar)
+        self.group_title = title
+        self.corner_pressed = False
+        self.setObjectName(name)
+        self.setIconSize(bar.iconSize())
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAccessibleDescription(f"Open {title} with the lower-left arrow.")
+        bar.addWidget(self)
+
+    def corner(self):
+        return QRect(0, self.height() - 13, 13, 13)
+
+    def paintEvent(self, event):
+        # A feature definition prevents a second launch. Keep the current
+        # feature legible in full color while the rest of the bar is disabled.
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        if self.property("activeTool"):
+            option.state |= QStyle.StateFlag.State_Enabled
+        with QPainter(self) as painter:
+            self.style().drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option, painter, self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            triangle = QPainterPath()
+            triangle.moveTo(2, self.height()-2)
+            triangle.lineTo(2, self.height()-11)
+            triangle.lineTo(11, self.height()-2)
+            triangle.closeSubpath()
+            painter.strokePath(triangle, QPen(QColor("#f4f7fa"), 2))
+            color = _BLUE if self.corner_pressed else _INK
+            painter.fillPath(triangle, QColor(color if self.isEnabled() else "#8997a8"))
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip and self.corner().contains(event.pos()):
+            QToolTip.showText(event.globalPos(), self.group_title, self, self.corner())
+            return True
+        return super().event(event)
+
+    def nextCheckState(self):
+        # Only the popup's visibility changes the checked state.
+        pass
+
+    def mousePressEvent(self, event):
+        self.corner_pressed = (event.button() == Qt.MouseButton.LeftButton
+                               and self.corner().contains(event.position().toPoint()))
+        if self.corner_pressed:
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.corner_pressed and event.button() == Qt.MouseButton.LeftButton:
+            self.corner_pressed = False
+            self.update()
+            event.accept()
+            if self.corner().contains(event.position().toPoint()):
+                self.expand_requested.emit()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class ToolPalette(QFrame):
+    """A session-local command followed by the complete, fixed-order tool list."""
+
+    def __init__(self, bar, name, title):
+        opener = PaletteButton(bar, name, title)
         super().__init__(opener, Qt.WindowType.Popup)
         self.opener = opener
-        opener.setCheckable(True)
-        opener.clicked.connect(self._toggle)
+        self.buttons = {}
+        self.last_action = None
         self.setObjectName("ToolPalette")
         self.setStyleSheet("""
             QFrame#ToolPalette { background: #d6dbe2; border: 1px solid #8997a8; }
             QToolButton { padding: 1px; }
-            QToolButton:hover { background: #edf2f7; border-color: #8b9daf; }
+            QToolButton#CurrentCommand { background: #e5ebf1; border-right: 1px solid #8997a8; }
+            QToolButton:hover, QToolButton#CurrentCommand:hover { background: #edf2f7; border-color: #8b9daf; }
             QToolButton:pressed { background: #bcd7ed; border-color: #567c9e; }
+            QToolButton[activeTool="true"], QToolButton#CurrentCommand[activeTool="true"] {
+                background: #ffb553; border: 1px solid #965014;
+            }
         """)
         row = QHBoxLayout(self)
         row.setContentsMargins(2, 2, 2, 2)
         row.setSpacing(0)
+        self.current_button = self._button()
+        self.current_button.setObjectName("CurrentCommand")
+        opener.installEventFilter(self)
+        opener.expand_requested.connect(self._toggle)
+        opener.clicked.connect(lambda: self.current_button.defaultAction().trigger())
 
-    def add_command(self, action, *, close_on_trigger=True):
+    def _button(self):
         button = QToolButton(self)
-        button.setDefaultAction(action)
         button.setIconSize(self.opener.iconSize())
         button.setFixedSize(button.iconSize().width() + 6, button.iconSize().height() + 8)
-        button.setAccessibleName(action.text())
+        button.installEventFilter(self)
         self.layout().addWidget(button)
-        # Release the popup's input grab before opening a definition panel.
-        if close_on_trigger:
-            action.triggered.connect(self.hide)
         return button
 
-    def _toggle(self, checked):
-        if not checked:
+    def add_command(self, action):
+        button = self._button()
+        button.setDefaultAction(action)
+        button.setAccessibleName(action.text())
+        self.buttons[action.data()] = button
+        # Connect before the command handler so popup input is released
+        # and the icon is updated even if the command opens a modal panel.
+        action.triggered.connect(lambda checked=False: self._choose(action))
+        if self.last_action is None:
+            self.last_action = action
+            self._display(action)
+
+    def _display(self, action):
+        old = self.current_button.defaultAction()
+        if old is action:
+            return
+        if old is not None:
+            self.current_button.removeAction(old)
+        self.current_button.setDefaultAction(action)
+        self.current_button.setAccessibleName(action.text())
+        self.opener.setIcon(action.icon())
+        self.opener.setToolTip(action.text())
+        self.opener.setAccessibleName(action.text())
+
+    def _choose(self, action):
+        self.last_action = action
+        self._display(action)
+        self.hide()
+
+    def sync(self, tool=None, repeat=False):
+        active = self.buttons.get(tool)
+        # Tree edits can temporarily show a different feature without
+        # changing the last command explicitly picked on the toolbar.
+        self._display(active.defaultAction() if active else self.last_action)
+        for button in (self.opener, self.current_button):
+            highlight_tool(button, active is not None, active is not None and repeat)
+        for button in self.buttons.values():
+            highlight_tool(button, button is active, button is active and repeat)
+
+    def eventFilter(self, obj, event):
+        if (obj is self.opener and event.type() in (QEvent.Type.Hide, QEvent.Type.EnabledChange)
+                and self.isVisible()):
+            self.hide()
+        return super().eventFilter(obj, event)
+
+    def _toggle(self):
+        if self.isVisible():
             self.hide()
             return
+        self.opener.setChecked(True)
         self.adjustSize()
         origin = self.opener.mapToGlobal(QPoint(0, 0))
         center = self.opener.mapToGlobal(self.opener.rect().center())
         screen = (QApplication.screenAt(center) or self.opener.screen()).availableGeometry()
-        x = origin.x() - self.width()
+        x = origin.x() + self.opener.width() - self.width()
         y = origin.y() + (self.opener.height() - self.height()) // 2
         self.move(max(screen.left(), min(x, screen.right() + 1 - self.width())),
                   max(screen.top(), min(y, screen.bottom() + 1 - self.height())))

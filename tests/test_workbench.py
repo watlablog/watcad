@@ -55,7 +55,8 @@ def test_english_sample_tree_and_transparent_overlay(window):
     assert len(tools) == 2 and tools[0] == window.sketch_action
     opener = window.part_toolbar.widgetForAction(tools[1])
     assert opener is window.feature_palette.opener
-    assert opener.toolTip() == opener.accessibleName() == "Sketch-Based Features"
+    assert opener.toolTip() == opener.accessibleName() == "Pad"
+    assert opener.icon().cacheKey() == window.feature_actions[0].icon().cacheKey()
     assert not opener.icon().isNull() and opener.iconSize() == QSize(26, 26)
     assert not window.feature_palette.isVisible()
     modes = window.mode_combo
@@ -73,6 +74,11 @@ def test_english_sample_tree_and_transparent_overlay(window):
     assert not window.tree.mask().contains(QPoint(20,window.tree.height()-20))
     assert window.viewport.isValid()
     assert window.history.snapshot["metrics"]["volume"] == pytest.approx(58869.026645, rel=1e-6)
+    # F3 is a window shortcut. After the viewer tests macOS may still be
+    # activating this window even though the modeling worker has finished.
+    window.activateWindow()
+    window.viewport.setFocus()
+    assert QTest.qWaitForWindowActive(window, 5000)
     QTest.keyClick(window.viewport,Qt.Key.Key_F3)
     assert not window.tree.isVisible()
     QTest.keyClick(window.viewport,Qt.Key.Key_F3)
@@ -265,14 +271,24 @@ def test_shaft_and_groove_from_gui(window):
         window.grab().save(str(Path(os.environ["WATCAD_GUI_ARTIFACTS"])/"shaft-groove.png"))
 
 
-def open_palette(window):
-    palette = window.feature_palette
-    QTest.mouseClick(palette.opener, Qt.MouseButton.LeftButton)
+def expand_palette(palette):
+    opener = palette.opener
+    QTest.mouseClick(opener, Qt.MouseButton.LeftButton, pos=QPoint(4, opener.height() - 4))
     QApplication.processEvents()
     assert palette.isVisible() and QApplication.activePopupWidget() is palette
-    assert palette.opener.isChecked()
+    assert opener.isChecked()
+
+
+def open_palette(window):
+    palette = window.feature_palette
+    expand_palette(palette)
     row = palette.layout()
-    return [row.itemAt(i).widget() for i in range(row.count())]
+    assert row.count() == 1 + len(window.feature_actions)
+    assert row.itemAt(0).widget() is palette.current_button
+    assert palette.current_button.toolTip() == palette.opener.toolTip()
+    buttons = [row.itemAt(i).widget() for i in range(1, row.count())]
+    assert [b.defaultAction() for b in buttons] == window.feature_actions
+    return buttons
 
 
 def capture_palette(window, name):
@@ -294,13 +310,15 @@ def capture_palette(window, name):
 def test_feature_flyout_opens_toward_model(window):
     palette = window.feature_palette
     buttons = open_palette(window)
-    assert palette.geometry().right() < palette.opener.mapToGlobal(QPoint()).x()
+    assert palette.geometry().left() < palette.opener.mapToGlobal(QPoint()).x()
+    assert palette.geometry().contains(palette.opener.mapToGlobal(palette.opener.rect().center()))
     assert palette.opener.screen().availableGeometry().contains(palette.geometry())
-    assert [b.defaultAction() for b in buttons] == window.feature_actions
-    assert [b.toolTip() for b in buttons] == ["Pad", "Pocket", "Shaft", "Groove"]
+    row = [palette.current_button, *buttons]
+    assert [b.toolTip() for b in row] == ["Pad", "Pad", "Pocket", "Shaft", "Groove"]
+    assert row[0].defaultAction() is row[1].defaultAction()
     assert all(b.isVisible() and not b.icon().isNull() and b.iconSize() == QSize(26, 26)
-               and b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly for b in buttons)
-    assert all(a.y() == b.y() and a.geometry().right() < b.x() for a, b in zip(buttons, buttons[1:]))
+               and b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly for b in row)
+    assert all(a.y() == b.y() and a.geometry().right() < b.x() for a, b in zip(row, row[1:]))
     capture_palette(window, "features")
     pocket = buttons[1]
     pos = pocket.rect().center()
@@ -322,13 +340,12 @@ def test_palette_dismissal_preserves_selection_and_work_object(window):
     window.tree.setCurrentItem(window.items[key])
     QApplication.processEvents()
     palette = window.feature_palette
-    for dismiss in ("escape", "outside", "opener"):
+    for dismiss in ("escape", "outside"):
         open_palette(window)
         if dismiss == "escape":
             QTest.keyClick(palette, Qt.Key.Key_Escape)
         else:
-            target = window.viewport if dismiss == "outside" else palette.opener
-            pos = target.mapToGlobal(target.rect().center())
+            pos = window.viewport.mapToGlobal(window.viewport.rect().center())
             QTest.mouseClick(window.windowHandle(), Qt.MouseButton.LeftButton, pos=window.mapFromGlobal(pos))
         QApplication.processEvents()
         assert not palette.isVisible() and not palette.opener.isChecked(), dismiss
@@ -341,20 +358,62 @@ def test_palette_dismissal_preserves_selection_and_work_object(window):
     assert palette.opener.isEnabled()
 
 
-def test_palette_starts_each_feature_once_and_keeps_group_icon(window):
-    opener = window.feature_palette.opener
-    icon_key = opener.icon().cacheKey()
-    for index, kind in enumerate(("Pad", "Pocket", "Shaft", "Groove")):
-        button = open_palette(window)[index]
-        triggered = QSignalSpy(button.defaultAction().triggered)
+def test_palette_starts_each_feature_once_and_remembers_last_pick(window):
+    palette = window.feature_palette
+    opener = palette.opener
+    signals = [QSignalSpy(action.triggered) for action in window.feature_actions]
+
+    def activate(button, index):
+        kind = window.feature_actions[index].text()
+        counts = [spy.count() for spy in signals]
+        counts[index] += 1
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-        assert triggered.count() == 1
-        assert not window.feature_palette.isVisible()
+        assert [spy.count() for spy in signals] == counts
+        assert not palette.isVisible()
         assert not opener.isChecked() and not opener.isEnabled()
+        assert opener.property("activeTool")
+        assert opener.toolTip() == opener.accessibleName() == kind
+        assert opener.icon().cacheKey() == window.feature_actions[index].icon().cacheKey()
         assert isinstance(window.panel, FeaturePanel) and window.panel.feature["kind"] == kind
         assert window.panel.sketch.currentData() is None
         window.cancel_command()
-        assert opener.isEnabled() and opener.icon().cacheKey() == icon_key
+        assert opener.isEnabled() and not opener.property("activeTool")
+        assert opener.toolTip() == kind
+
+    activate(opener, 0)
+    for index in (1, 2, 3, 0):
+        counts = [spy.count() for spy in signals]
+        buttons = open_palette(window)
+        assert [spy.count() for spy in signals] == counts and window.panel is None
+        activate(buttons[index], index)
+        activate(opener, index)
+        buttons = open_palette(window)
+        assert [b.toolTip() for b in buttons] == ["Pad", "Pocket", "Shaft", "Groove"]
+        assert palette.current_button.defaultAction() is buttons[index].defaultAction()
+        activate(palette.current_button, index)
+
+
+def test_last_feature_survives_document_and_workbench_changes(window):
+    QTest.mouseClick(open_palette(window)[1], Qt.MouseButton.LeftButton)
+    assert window.panel.feature["kind"] == "Pocket"
+    capture_palette(window, "active-pocket")
+    window.cancel_command()
+    window.new_part()
+    wait_ready(window)
+    window._open_sketch({"plane": "XY"})
+    assert window.sketch_tools.palettes["Geometry"].opener.toolTip() == "Line"
+    window.cancel_command()
+    open_palette(window)
+    assert window.feature_palette.current_button.toolTip() == "Pocket"
+    capture_palette(window, "features-pocket")
+    QTest.keyClick(window.feature_palette, Qt.Key.Key_Escape)
+    assert window.feature_palette.opener.toolTip() == "Pocket"
+    window.open_sample()
+    wait_ready(window)
+    window.start_feature("Pad", window.history.document.features[0]["id"])
+    assert window.feature_palette.opener.toolTip() == "Pad"
+    window.cancel_command()
+    assert window.feature_palette.opener.toolTip() == "Pocket"
 
 
 def test_escape_cancels_feature_or_active_sketch_tool(window):
@@ -574,9 +633,8 @@ def test_live_rectangle_press_drag_click_and_cache(window):
     palette = window.sketch_tools.palettes["Geometry"]
 
     def choose_rectangle():
-        QTest.mouseClick(palette.opener, Qt.MouseButton.LeftButton)
+        expand_palette(palette)
         QTest.mouseClick(palette.buttons["rectangle"], Qt.MouseButton.LeftButton)
-        QTest.qWait(QApplication.doubleClickInterval() + 50)
         assert palette.opener.property("activeTool") and editor.tool == "rectangle"
 
     choose_rectangle()
@@ -609,7 +667,7 @@ def test_live_rectangle_press_drag_click_and_cache(window):
 def test_live_repeat_flyout_and_shift_bypass(window):
     editor = empty_sketch(window)
     palette = window.sketch_tools.palettes["Geometry"]
-    QTest.mouseClick(palette.opener, Qt.MouseButton.LeftButton)
+    expand_palette(palette)
     QTest.mouseClick(palette.buttons["point"], Qt.MouseButton.LeftButton)
     QTest.mouseDClick(palette.buttons["point"], Qt.MouseButton.LeftButton)
     assert editor.tool == "point" and editor.repeat and palette.opener.property("repeat")

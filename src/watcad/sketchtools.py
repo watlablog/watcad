@@ -1,10 +1,10 @@
 """Sketcher toolbar and repeatable commands in horizontal icon palettes."""
 
-from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, QEvent, QSettings, Qt
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QApplication, QCheckBox, QToolButton
 
-from .chrome import ToolPalette, tool_icon
+from .chrome import ToolPalette, highlight_tool, tool_icon
 from .sketchui import DIMENSIONS, SketchEditor
 
 
@@ -37,79 +37,70 @@ class SketchButton(QToolButton):
         super().mouseDoubleClickEvent(event)
 
 
-def _highlight(button, active, repeat):
-    # The opener's checked state belongs to the popup, independently of the
-    # command that is currently active on the canvas.
-    if (button.property("activeTool"), button.property("repeat")) == (active, repeat):
-        return
-    button.setProperty("activeTool", active)
-    button.setProperty("repeat", repeat)
-    button.style().unpolish(button)
-    button.style().polish(button)
-    button.update()
-
-
 class SketchPalette(ToolPalette):
-    """Resolve a click once, before a preselection can trigger a constraint."""
+    """Start immediately and upgrade a double click to continuous drawing."""
 
     def __init__(self, window, title, entries):
-        opener = SketchButton(window.sketch_toolbar, title, title)
-        super().__init__(opener)
-        opener.setObjectName(title + "Palette")
+        super().__init__(window.sketch_toolbar, title + "Palette", title)
         self.window_owner = window
-        self.buttons = {}
-        self.pending = None
-        self.timer = QTimer(self, singleShot=True)
-        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.timer.timeout.connect(self._accept)
-        opener.installEventFilter(self)
+        self.click_time = QElapsedTimer()
+        self.consume_release = False
+        window.viewport.installEventFilter(self)
         for key, label in entries.items():
             action = QAction(tool_icon(key.title()), label, self)
             action.setData(key)
             action.setToolTip(label)
-            button = self.add_command(action, close_on_trigger=False)
-            self.buttons[key] = button
-            button.installEventFilter(self)
-            action.triggered.connect(lambda checked=False, b=button: self._choose(b))
+            self.add_command(action)
+            action.triggered.connect(lambda checked=False, k=key: window.set_sketch_tool(k))
 
-    def _choose(self, button):
-        # Commit as soon as the pointer leaves for the canvas. Keep the
-        # button depressed while a second click can still arrive on it.
-        self.pending = button
-        button.setDown(True)
-        self.timer.start(QApplication.doubleClickInterval())
-
-    def _accept(self, repeat=False):
-        if self.pending is None:
-            return
-        key = self.pending.defaultAction().data()
-        # A native popup can send a synchronous Leave as it disappears.
-        self._clear_pending()
-        self.hide()
-        self.window_owner.set_sketch_tool(key, repeat=repeat)
+    def _repeat(self, action):
+        self.click_time.invalidate()
+        self._choose(action)
+        editor = self.window_owner.panel
+        if isinstance(editor, SketchEditor) and editor.tool == action.data() and not editor.solving:
+            editor.repeat = True
+            editor.draw()
+        else:
+            self.window_owner.set_sketch_tool(action.data(), repeat=True)
 
     def eventFilter(self, obj, event):
-        if obj is self.opener:
-            if event.type() in (QEvent.Type.Hide, QEvent.Type.EnabledChange) and self.isVisible():
-                self.hide()
-        elif (event.type() == QEvent.Type.MouseButtonDblClick
-              and event.button() == Qt.MouseButton.LeftButton):
-            self.pending = obj
-            self._accept(repeat=True)
+        kind = event.type()
+        press, double = QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick
+        if kind not in (press, double, QEvent.Type.MouseButtonRelease):
+            return super().eventFilter(obj, event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        view = self.window_owner.viewport
+        if kind == QEvent.Type.MouseButtonRelease:
+            if obj is view and self.consume_release:
+                self.consume_release = False
+                return True
+            if obj is not view and obj is not self.opener and self.isVisible() and obj.isDown():
+                self.click_pos = event.globalPosition().toPoint()
+                self.click_time.start()
+            return False
+
+        # The first click hides the popup. The second can reach the canvas
+        # underneath as a new press because it belongs to another native window.
+        if obj is view or obj is self.opener:
+            self.consume_release = False
+            if self.click_time.isValid():
+                elapsed = self.click_time.elapsed()
+                self.click_time.invalidate()
+                delta = event.globalPosition().toPoint() - self.click_pos
+                editor = self.window_owner.panel
+                if (elapsed <= QApplication.doubleClickInterval()
+                        and delta.manhattanLength() <= QApplication.styleHints().mouseDoubleClickDistance()
+                        and isinstance(editor, SketchEditor) and editor.tool == self.last_action.data()):
+                    self.consume_release = obj is view
+                    self._repeat(self.last_action)
+                    return True
+            if obj is view or self.opener.corner().contains(event.position().toPoint()):
+                return False
+        if kind == double:
+            self._repeat(self.last_action if obj is self.opener else obj.defaultAction())
             return True
-        elif obj is self.pending and event.type() == QEvent.Type.Leave:
-            self._accept()
-        return super().eventFilter(obj, event)
-
-    def _clear_pending(self):
-        self.timer.stop()
-        if self.pending is not None:
-            self.pending.setDown(False)
-            self.pending = None
-
-    def hideEvent(self, event):
-        self._clear_pending()
-        super().hideEvent(event)
+        return False
 
 
 class SketchTools:
@@ -188,14 +179,11 @@ class SketchTools:
 
     def sync(self, editor):
         self.construction.setEnabled(editor.tool != "constraints")
-        _highlight(self.select, editor.tool == "Select", False)
-        _highlight(self.dimension, editor.tool in DIMENSIONS, editor.tool in DIMENSIONS and editor.repeat)
-        _highlight(self.constraints, editor.tool == "constraints", False)
+        highlight_tool(self.select, editor.tool == "Select", False)
+        highlight_tool(self.dimension, editor.tool in DIMENSIONS, editor.tool in DIMENSIONS and editor.repeat)
+        highlight_tool(self.constraints, editor.tool == "constraints", False)
         self.radius_action.setVisible(editor.dimensions.circle_mode)
-        _highlight(self.trim, editor.tool == "trim", editor.tool == "trim" and editor.repeat)
+        highlight_tool(self.trim, editor.tool == "trim", editor.tool == "trim" and editor.repeat)
         for palette in self.palettes.values():
-            active = editor.tool in palette.buttons
-            _highlight(palette.opener, active, active and editor.repeat)
-            for key, button in palette.buttons.items():
-                _highlight(button, key == editor.tool, key == editor.tool and editor.repeat)
+            palette.sync(editor.tool, editor.repeat)
         self.construction.setChecked(editor.construction)

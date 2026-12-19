@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QLocale, QPoint, QSignalBlocker, QSize, Qt, Q
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFormLayout, QLabel, QMainWindow,
-    QMessageBox, QToolBar, QToolButton,
+    QMessageBox, QToolBar,
 )
 
 from .appearance import AppearanceController
@@ -98,6 +98,7 @@ class ViewerWindow(QMainWindow):
                            "QToolButton { padding: 3px; border: 1px solid transparent; border-radius: 1px; }"
                            "QToolButton:hover { background: #edf2f7; border-color: #8b9daf; }"
                            "QToolButton#FeaturePalette:checked { background: #bcd7ed; border-color: #567c9e; }"
+                           'QToolButton#FeaturePalette[activeTool="true"] { background: #ffb553; border: 1px solid #965014; }'
                            "QStatusBar { background: #d6dbe2; color: #243448; }")
         menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Help")}
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
@@ -122,17 +123,11 @@ class ViewerWindow(QMainWindow):
         menus["Insert"].addAction(self.body_action)
         self.sketch_action = self._action("Sketch", self.start_sketch, icon="Sketch")
         self.part_toolbar.addAction(self.sketch_action)
-        opener = QToolButton(self.part_toolbar)
-        opener.setObjectName("FeaturePalette")
-        opener.setIcon(tool_icon("SketchBasedFeatures"))
-        opener.setIconSize(self.part_toolbar.iconSize())
-        opener.setToolTip("Sketch-Based Features")
-        opener.setAccessibleName(opener.toolTip())
-        self.part_toolbar.addWidget(opener)
-        self.feature_palette = ToolPalette(opener)
+        self.feature_palette = ToolPalette(self.part_toolbar, "FeaturePalette", "Sketch-Based Features")
         self.feature_actions = []
         for kind in KINDS:
             action = QAction(tool_icon(kind), kind, self)
+            action.setData(kind)
             self.feature_palette.add_command(action)
             action.triggered.connect(lambda checked=False, k=kind: self.start_feature(k))
             self.feature_actions.append(action)
@@ -246,6 +241,7 @@ class ViewerWindow(QMainWindow):
         self.new_action.setEnabled(available and idle)
         self.sample_action.setEnabled(available and idle)
         self.sketch_action.setEnabled(available and idle)
+        self.feature_palette.sync(self.panel.feature["kind"] if isinstance(self.panel, FeaturePanel) else None)
         self.feature_palette.opener.setEnabled(available and idle)
         if not (available and idle):
             self.feature_palette.hide()
@@ -383,7 +379,7 @@ class ViewerWindow(QMainWindow):
                 text = ("Set the length" if self.panel.linear else "Set the angle") + " or click the arrow to reverse. Choose Preview or OK."
         elif self.selected_key and self.selected_key[0] == "sketch":
             if self.history.document.sketch(self.selected_key[1]).get("body_id", 0) == self.active_body_id:
-                text = "Open Sketch-Based Features, double-click to edit, or press Space to hide or show the sketch."
+                text = "Click a feature or its corner arrow, double-click to edit, or press Space to hide or show the sketch."
             else:
                 text = "To use this profile, right-click its body and choose Define In Work Object."
         elif self.selected_key and self.selected_key[0] == "body":
