@@ -3,7 +3,9 @@
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
+import re
 
+from .external import feature_ids
 from .references import LINEAR, PLANES, feature_reference
 
 
@@ -16,6 +18,8 @@ class Link:
     source: Key
     target: Key
     role: str
+    # An external projection can fail independently of the support plane.
+    projection: int | None = None
 
 
 class DependencyGraph:
@@ -44,6 +48,10 @@ class DependencyGraph:
                     self._link(("plane", support["plane"]), key, "Support")
                 elif "feature" in support:
                     self._link(("feature", support["feature"]), key, "Support")
+                for identifier, record in obj.get("external_refs", {}).items():
+                    for fid in sorted(feature_ids(record)):
+                        source = "Center" if record["center"] else record["key"][2].title()
+                        self._link(("feature", fid), key, f"External {identifier} · {source}", identifier)
                 continue
             self._link(("sketch", obj["sketch_id"]), key, "Profile")
             ref = feature_reference(document, obj)
@@ -66,8 +74,8 @@ class DependencyGraph:
                 self._link(previous[owner], key, ORDER)
             previous[owner] = key
 
-    def _link(self, source, target, role):
-        link = Link(source, target, role)
+    def _link(self, source, target, role, projection=None):
+        link = Link(source, target, role, projection)
         self._parents[target].append(link)
         self._children[source].append(link)
 
@@ -110,6 +118,7 @@ class Issue:
     key: Key
     reason: str
     can_isolate: bool
+    projections: tuple[int | None, ...] = (None,)
 
 
 class Deletion:
@@ -131,14 +140,18 @@ class Deletion:
             if key[0] == "body":
                 self.removed.update(self.graph.members[key])
         self.isolated = set()
+        self._frozen = defaultdict(set)
         self._check()
 
-    def _can_isolate(self, key):
-        if key in self.isolated:
+    def _can_isolate(self, key, projections=(None,)):
+        if self._frozen.get(key, set()).intersection(projections):
             return False
         obj = self.graph.nodes[key]
         if key[0] == "sketch":
-            return "feature" in obj["support"] and key[1] in self.snapshot.get("frames", {})
+            if None in projections and ("feature" not in obj["support"] or key[1] not in self.snapshot.get("frames", {})):
+                return False
+            return all(obj.get("external_refs", {}).get(i, {}).get("geometry")
+                       for i in projections if i is not None)
         ref = feature_reference(self.document, obj)
         return (ref["kind"] in ("face", "edge", "line") and
                 key[1] in self.snapshot.get("resolved_refs", {}))
@@ -153,7 +166,8 @@ class Deletion:
             obj = self.graph.nodes[key]
             owner = obj.get("body_id", 0)
             lost = [link for link in self.graph.parents(key) if link.source in self.removed
-                    and link.role != ORDER and (key not in self.isolated or link.role == "Profile")]
+                    and link.role != ORDER
+                    and (link.projection not in self._frozen.get(key, ()) or link.role == "Profile")]
             if key[0] == "feature" and obj["kind"] in ("Pad", "Shaft"):
                 solids.add(owner)
             if any(link.role == "Profile" for link in lost):
@@ -161,9 +175,13 @@ class Deletion:
             elif key[0] == "feature" and owner not in solids:
                 self.issues.append(Issue(key, "There is no earlier solid to cut in this body.", False))
             elif lost:
-                names = ", ".join(self.graph.label(link.source) for link in lost)
-                role = "Support face" if lost[0].role == "Support" else lost[0].role
-                self.issues.append(Issue(key, f"{role} depends on {names}.", self._can_isolate(key)))
+                projections = tuple(dict.fromkeys(link.projection for link in lost))
+                details = []
+                for role in dict.fromkeys(link.role for link in lost):
+                    names = ", ".join(self.graph.label(link.source) for link in lost if link.role == role)
+                    label = "Support face" if role == "Support" else role
+                    details.append(f"{label} depends on {names}.")
+                self.issues.append(Issue(key, " ".join(details), self._can_isolate(key, projections), projections))
 
     def failed(self, message):
         """Handle a split face, missing edge or failed operation after a trial rebuild."""
@@ -178,12 +196,19 @@ class Deletion:
             self.rebuild_error = message
             return
         reason = reason.strip() or message
-        self.issues.append(Issue(key, reason, self._can_isolate(key)))
+        match = re.match(r"External (\d+)\b", reason)
+        projections = (int(match.group(1)),) if match else (None,)
+        can_isolate = self._can_isolate(key, projections)
+        if key[0] == "sketch" and not match and "support" not in reason.lower():
+            can_isolate = False
+        self.issues.append(Issue(key, reason, can_isolate, projections))
 
     def isolate(self, key):
-        if not any(i.key == key and i.can_isolate for i in self.issues):
+        issue = next((i for i in self.issues if i.key == key and i.can_isolate), None)
+        if not issue:
             raise ValueError("This dependency cannot be isolated.")
         self.isolated.add(key)
+        self._frozen[key].update(issue.projections)
         self._check()
 
     def delete_dependent(self, key):
@@ -191,6 +216,7 @@ class Deletion:
             raise ValueError("Choose a dependent element with an error.")
         self.removed.add(key)
         self.isolated.discard(key)
+        self._frozen.pop(key, None)
         self._check()
 
     def summary(self):
@@ -205,7 +231,10 @@ class Deletion:
                     reason = "Body member"
                 yield key, "Delete", reason
             elif key in self.isolated:
-                yield key, "Isolate", "Keep the current position and orientation"
+                if self._frozen[key] - {None}:
+                    yield key, "Isolate", "Keep the last valid geometry of the missing references"
+                else:
+                    yield key, "Isolate", "Keep the current position and orientation"
             elif key in profiles:
                 yield key, "Keep", "Input sketch"
             elif key in affected:
@@ -219,8 +248,12 @@ class Deletion:
         draft.sketches = [s for s in draft.sketches if ("sketch", s["id"]) not in self.removed]
         draft.features = [f for f in draft.features if ("feature", f["id"]) not in self.removed]
         for sketch in draft.sketches:
-            if ("sketch", sketch["id"]) in self.isolated:
+            frozen = self._frozen.get(("sketch", sketch["id"]), set())
+            if None in frozen:
                 sketch["support"] = {"isolated": deepcopy(self.snapshot["frames"][sketch["id"]])}
+            for identifier in frozen - {None}:
+                record = sketch["external_refs"][identifier]
+                record.update(key=None, isolated=True)
         for feature in draft.features:
             if ("feature", feature["id"]) in self.isolated:
                 field = "direction_ref" if feature["kind"] in LINEAR else "axis_ref"

@@ -8,6 +8,8 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+import numpy as np
+
 from watcad import sketch as sk
 from watcad.document import PartDocument
 from watcad.ui import ViewerWindow
@@ -21,15 +23,19 @@ def ready(window):
         raise RuntimeError(window.statusBar().currentMessage())
 
 
-def measure(window, count):
-    editor = window.panel
-    view = window.viewport
+def rectangles(count):
     data = sk.normalize(PartDocument().add_sketch({"plane": "XY"}, []))
     for i in range(count):
         row, col = divmod(i, 5)
         x, y = -70 + col*30, -45 + row*20
         sk.add_rectangle(data, [x, y], [x+20, y+10], dimensions=True)
-    editor.session.commit(data)
+    return data
+
+
+def measure(window, count):
+    editor = window.panel
+    view = window.viewport
+    editor.session.commit(rectangles(count))
     editor.set_tool("rectangle")
     QTest.qWait(150)
 
@@ -72,6 +78,64 @@ def measure(window, count):
         editor.escape()
 
 
+def measure_drag(window):
+    """Track an existing free endpoint while unrelated dimensions stay visible."""
+    editor, view = window.panel, window.viewport
+    data = rectangles(25)
+    line = sk.add_line(data, [78, -39], [90, -27], auto=False)
+    handle = sk.endpoints(data, line)[1]
+    editor.session.commit(data)
+    editor.set_tool("Select")
+    QTest.qWait(150)
+    canvas = editor.annotations
+    original = canvas.paintEvent
+    frames, durations, errors = [], [], []
+    left = Qt.MouseButton.LeftButton
+    no_button = Qt.MouseButton.NoButton
+    QTest.mousePress(view, left, pos=QPointF(*editor.screen([90, -27])).toPoint())
+    if editor.drag_ref != handle:
+        raise RuntimeError("Drag benchmark failed to acquire the free endpoint.")
+
+    def record(event):
+        original(event)
+        if editor.drag_ref == handle:
+            position = tuple(canvas.handles[handle])
+            if not frames or frames[-1] != position:
+                frames.append(position)
+                errors.append(editor.projection.distance(expected, position))
+
+    canvas.paintEvent = record
+    start = perf_counter()
+    try:
+        for i in range(150):
+            expected = [90 - i*.03, -25 + i*.35]
+            point = QPointF(*editor.screen(expected))
+            move = QMouseEvent(QEvent.Type.MouseMove, point, point, no_button, left,
+                               Qt.KeyboardModifier.NoModifier)
+            before = perf_counter()
+            QApplication.sendEvent(view, move)
+            durations.append((perf_counter()-before)*1000)
+            QApplication.processEvents()
+        elapsed = perf_counter() - start
+        if len(frames) < 2:
+            raise RuntimeError("Drag preview did not move while the mouse was held.")
+        times = sorted(durations[2:])
+        print(f"100 lines + free line   drag median {median(times):.2f} ms   p95 {times[140]:.2f} ms"
+              f"   {len(frames)}/150 distinct positions painted   {len(frames)/elapsed:.1f} updates/s"
+              f"   max tracking error {max(errors):.3f} px", flush=True)
+        release = QMouseEvent(QEvent.Type.MouseButtonRelease, point, point, left, no_button,
+                              Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(view, release)
+        deadline = perf_counter() + 15
+        while editor.solving and perf_counter() < deadline:
+            QTest.qWait(10)
+        if editor.solving or not np.allclose(sk.position(editor.sketch, handle), expected):
+            raise RuntimeError("The released endpoint did not match the final preview.")
+    finally:
+        canvas.paintEvent = original
+        editor.escape()
+
+
 def main():
     app = QApplication.instance() or QApplication(["sketch-benchmark"])
     window = ViewerWindow()
@@ -85,6 +149,7 @@ def main():
         print(f"Window {window.width()} × {window.height()}   DPR {window.devicePixelRatioF()}")
         for count in (0, 1, 25):
             measure(window, count)
+        measure_drag(window)
     finally:
         window.close()
         app.processEvents()

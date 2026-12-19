@@ -5,14 +5,18 @@ from copy import deepcopy
 
 
 def _sketch_loop(connection):
+    from .constraintchoices import choices
     from .sketch import solve
+    from .sketchpriority import solve_selected
+    operations = {"solve": solve, "relations": choices, "selected": solve_selected}
     while True:
         try:
-            request, (sketch, drag) = connection.recv()
+            request, (operation, args) = connection.recv()
         except EOFError:
             return
         try:
-            connection.send((request, solve(sketch, drag), None))
+            result = operations[operation](*args)
+            connection.send((request, result, None))
         except Exception as error:
             connection.send((request, None, str(error)))
 
@@ -92,9 +96,17 @@ class SketchProcess(ModelingProcess):
     def __init__(self):
         super().__init__(_sketch_loop)
 
-    def submit(self, sketch, callback, drag=None):
+    def check_relations(self, sketch, refs, wanted, callback):
+        return self._queue("relations", (sketch, refs, wanted), callback)
+
+    def submit(self, sketch, callback, drag=None, *, dimension=None):
+        if dimension and not dimension.get("reference") and len(dimension["refs"]) == 2:
+            return self._queue("selected", deepcopy((sketch, [dimension])), callback)
+        return self._queue("solve", deepcopy((sketch, drag)), callback)
+
+    def _queue(self, operation, args, callback):
         self.counter += 1
-        self.pending = (self.counter, (deepcopy(sketch), deepcopy(drag)))
+        self.pending = (self.counter, (operation, args))
         self.callback = callback
         self._send()
         return self.counter

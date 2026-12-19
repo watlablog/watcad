@@ -23,6 +23,7 @@
 #include <SmLine.h>
 #include <SmVertex.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <map>
@@ -153,7 +154,8 @@ py::list section(SmBrep* brep)
 
 // A corner needs two distinct, non-tangent boundary edges. The endpoints of
 // closed curves, periodic seams and smooth face splits are not corners.
-std::vector<Point> corner_points(const SmTArray<SmEdge*>& edges)
+std::vector<Point> corner_points(const SmTArray<SmEdge*>& edges,
+                                 std::vector<SmVertex*>* ordered_vertices)
 {
     constexpr double angle_tol_deg = 1e-4;
     std::vector<Point> result;
@@ -168,13 +170,15 @@ std::vector<Point> corner_points(const SmTArray<SmEdge*>& edges)
             if (inserted || !it->second || vertex->AreEdgesTangent(it->second, edge, angle_tol_deg))
                 continue;
             result.push_back(xyz(vertex->GetPoint()));
+            if (ordered_vertices) ordered_vertices->push_back(vertex);
             it->second = nullptr; // Already emitted, even if more edges meet here.
         }
     }
     return result;
 }
 
-py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr)
+py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
+              std::vector<SmVertex*>* ordered_vertices = nullptr)
 {
     SmTArray<SmFace*> faces;
     check(SmApiGetFaces(brep, faces), "SmApiGetFaces");
@@ -246,7 +250,7 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr)
     result["triangle_face_ids"] = source_faces;
     result["face_normals"] = normals;
     result["edges"] = boundaries;
-    result["corner_points"] = corner_points(source_edges);
+    result["corner_points"] = corner_points(source_edges, ordered_vertices);
     return result; // All arrays are copies; no borrowed native pointers escape.
 }
 

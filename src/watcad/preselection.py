@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor
 
 from .sketchcanvas import HOVER
 from .viewdata import Selection
-from .viewport import BODY_COLOR
 
 
 UNAVAILABLE = "#8592a0"
@@ -128,9 +127,9 @@ class Preselection(QObject):
             # Tint the existing VTK cells to keep correct depth and occlusion.
             # Already selected faces stay orange, even on parent row rollover.
             colors = view.surface.cell_data["colors"]
-            mask = np.isin(view.data.face_ids, ids) & np.all(colors == BODY_COLOR, axis=1)
+            mask = np.isin(view.data.face_ids, ids) & ~view.selected_cells
             self.cells = np.flatnonzero(mask)
-            colors[self.cells] = QColor(color).getRgb()[:3]
+            colors[self.cells] = QColor(color).getRgb()[:colors.shape[1]]
 
     def clear(self, *, render=True):
         if self.hovered is None:
@@ -139,7 +138,7 @@ class Preselection(QObject):
         view = self.view
         if self.generation == view.generation:
             if self.cells is not None:
-                view.surface.cell_data["colors"][self.cells] = BODY_COLOR
+                view.surface.cell_data["colors"][self.cells] = view.base_colors[self.cells]
             if self.actor is not None:
                 view.remove_actor(self.actor, reset_camera=False, render=False)
             if self.plane is not None:

@@ -10,18 +10,16 @@ from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer
 from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QFrame, QPushButton
 
 from .cadview import to_world
-from . import sketch as sk
+from . import external, sketch as sk
+from .constraintpanel import ConstraintPanel
+from .graphics import prune_sketch_appearance
+from .sketchrefs import SketchReferences
 from .dimensions import DIMENSIONS, DimensionController
 from .sketchcanvas import SketchCanvas
+from .sketchdrag import SketchDrag
+from .sketchprojection import SketchProjection
 from .smartpick import SmartPick, apply_pick
 from .worker import SketchProcess
-
-CONSTRAINTS = {
-    "coincident": "Coincidence", "horizontal": "Horizontal", "vertical": "Vertical",
-    "parallel": "Parallel", "perpendicular": "Perpendicular", "concentric": "Concentricity",
-    "tangent": "Tangency", "equal": "Equal Length / Radius", "symmetry": "Symmetry", "fix": "Fix / Unfix",
-}
-
 
 class NumericInput(QFrame):
     """A child of the canvas, only visible during one numerical interaction."""
@@ -43,12 +41,17 @@ class NumericInput(QFrame):
         button=QPushButton("Apply",self); button.clicked.connect(self.accept)
         layout.addRow(title,button)
         self.adjustSize()
-        xy=editor.screen(editor.hover or [0,0])
-        self.move(max(4,min(int(xy[0])+18,editor.view.width()-self.width()-8)),
-                  max(4,min(int(xy[1])+16,editor.view.height()-self.height()-8)))
+        self.anchor = editor.hover if editor.hover is not None else [0, 0]
+        self.place()
         self.show(); self.raise_()
         first=next(iter(self.fields.values()))
         first.setFocus(); first.selectAll()
+
+    def place(self):
+        x, y = self.editor.screen(self.anchor)
+        view = self.editor.view
+        self.move(max(4, min(int(x)+18, view.width()-self.width()-8)),
+                  max(4, min(int(y)+16, view.height()-self.height()-8)))
 
     def accept(self):
         for box in self.fields.values():
@@ -81,6 +84,9 @@ class SketchEditor(QObject):
         self.provisional = []
         self.picker = SmartPick()
         self.dimensions = DimensionController(self)
+        self.dimensions.use_radius = window.sketch_tools.radius.isChecked()
+        self.relations = SketchReferences(self)
+        self.constraint_panel = ConstraintPanel(self)
         self.clear_guides()
         self.view.sketch_editor = self
         self.transform = None
@@ -96,24 +102,40 @@ class SketchEditor(QObject):
         return self.session.sketch
 
     @property
+    def selection_sketch(self):
+        return self.relations.working
+
+    @property
     def selection(self):
         return self.session.selection
 
     drawing = {"line", "rectangle", "circle", "arc", "profile", "axis", "point"}
 
     def screen(self, p):
-        return np.array([self.origin[0]+self.scale*p[0], self.origin[1]-self.scale*p[1]])
+        return self.projection.screen(p)
+
+    def unproject(self, point):
+        return self.projection.unproject(point)
 
     def update_transform(self):
         view = self.view
-        key = view.camera.GetMTime(), view.width(), view.height()
-        if key != self.transform:
-            self.transform = key
-            self.origin = view.qt_position(view.sketch_frame["o"])
-            self.scale = max(1, view.height()) / (2 * view.camera.parallel_scale)
-            self.annotations.background = None
-            return True
-        return False
+        key = (view.camera.GetMTime(), view.width(), view.height(),
+               view.render_window.GetSize(), view.devicePixelRatioF())
+        if self.closed or key == self.transform or min(view.render_window.GetSize()) <= 0:
+            return False
+        self.transform = key
+        previous = getattr(self, "projection", None)
+        self.projection = SketchProjection.from_view(view)
+        self.scale = self.projection.scale
+        self.annotations.background = None
+        self.label_hits = []
+        self.picker.reset()
+        if self.input:
+            self.input.place()
+        if previous and previous.edge_on != self.projection.edge_on:
+            self.suspend_hover()
+            self.feedback()
+        return True
 
     def ensure_visible(self):
         bounds = self.view.rect().adjusted(12, 12, -12, -12)
@@ -123,14 +145,24 @@ class SketchEditor(QObject):
 
     def fit(self):
         curves = self.annotations.curves.values()
-        points = np.vstack([sk.samples(e) for e in curves]) if curves else np.array([[-50,-50], [50,50]])
+        points = (np.vstack([sk.samples(e) for e in curves]) if curves else
+                  np.array([[-50, -50], [-50, 50], [50, 50], [50, -50]]))
         view = self.view
-        center = to_world(view.sketch_frame, [(points.min(0)+points.max(0))/2])[0]
+        self.update_transform()
+        projected = points @ self.projection.matrix.T
+        middle = (projected.min(0)+projected.max(0))/2
+        xy = ((points.min(0)+points.max(0))/2 if self.projection.edge_on
+              else self.projection.inverse @ middle)
+        center = to_world(view.sketch_frame, [xy])[0]
         offset = center - np.array(view.camera.focal_point)
         view.camera.position = np.array(view.camera.position) + offset
         view.camera.focal_point = center
         view.rotation_center = center
-        width, height = np.ptp(points, axis=0)
+        width, height = 2*np.max(np.abs(projected - self.projection.matrix @ xy), axis=0) / self.scale
+        if self.projection.edge_on:
+            # A segment parallel to the eye may project to just one pixel.
+            # Keep the full profile in frame on return to Normal View.
+            width, height = np.maximum([width, height], np.ptp(points, axis=0))
         view.camera.parallel_scale = max(1., height*.65, width*.65*view.height()/max(1, view.width()))
         view.redraw()
         self.draw()
@@ -157,6 +189,9 @@ class SketchEditor(QObject):
 
     def shutdown(self):
         self.closed = True
+        self.constraint_panel.close_preview()
+        self.constraint_panel.deleteLater()
+        self.window.sketch_tools.radius_action.setVisible(False)
         self.view.removeEventFilter(self)
         self.queue.clear()
         self.timer.stop()
@@ -178,6 +213,8 @@ class SketchEditor(QObject):
                 and self.hover is not None and math.dist(self.hover, self.pending[0]) < sk.DIST_TOL)
 
     def prompt(self):
+        if self.projection.edge_on:
+            return "Sketch plane is edge-on. Rotate the view or use Normal View."
         if self.solving:
             return "Solving sketch constraints…"
         if self.input:
@@ -186,20 +223,18 @@ class SketchEditor(QObject):
             return self.hover_error
         if self.dimensions.active:
             return self.dimensions.prompt()
-        if self.tool in CONSTRAINTS or self.tool in DIMENSIONS:
+        if self.tool == "constraints":
+            return self.constraint_panel.prompt()
+        if self.tool in DIMENSIONS:
             required = 1 if self.tool == "dimension" else sk.constraint_count(self.tool)
             count = len([r for r in self.selection if r[0] != "c"])
             if self.tool == "dimension" and count:
                 required = 2
-            if self.tool == "symmetry" and count == 2:
-                text = "Select the symmetry axis."
-            else:
-                name = CONSTRAINTS.get(self.tool, DIMENSIONS.get(self.tool))
-                which = ("first", "second", "next")[min(count, 2)]
-                text = f"Select the {which} element for {name}. ({count}/{required})"
+            which = ("first", "second", "next")[min(count, 2)]
+            text = f"Select the {which} element for {DIMENSIONS[self.tool]}. ({count}/{required})"
         else:
             text = {
-                "Select": "Select elements. Shift-click to add or remove. Drag a point or dimension label.",
+                "Select": "Select one or more (Ctrl/Command), then open Constraints.",
                 "point": "Click a point position.",
                 "line": "Click the endpoint." if self.pending else "Click the first line point.",
                 "rectangle": "Click the opposite corner or enter Width and Height." if self.pending else "Click the first corner.",
@@ -227,6 +262,14 @@ class SketchEditor(QObject):
                     text = f"{self.drag_pick.label}  ·  {text}"
             elif self.dimensions.tooltip:
                 text = self.dimensions.tooltip
+            if self.tool == "Select" and (ref := self.drag_ref or self.preselection):
+                if ref in self.annotations.circle_centers:
+                    text = "Drag the center to move the circle without resizing it."
+                    if self.drag_pick and self.drag_pick.kind:
+                        text = f"{self.drag_pick.label}  ·  {text} Shift disables snapping."
+                elif ref[0] == "e" and self.annotations.curves.get(ref[1], {}).get("kind") == "circle":
+                    radius = self.annotations.curves[ref[1]]["radius"]
+                    text = f"Drag the rim to resize about the center.  ·  R {radius:.6g} mm  ·  Ø {2*radius:.6g} mm"
         if self.repeat:
             text += "  Repeat · Esc to stop."
         dof = self.session.result.dof
@@ -246,7 +289,7 @@ class SketchEditor(QObject):
         self.numeric_anchor = self.numeric_arc_start = False
         self.pending, self.picks = [], []
         self.profile_ends = None
-        self.drag_ref = self.drag_label = self.drag_before = None
+        self.drag = self.drag_ref = self.drag_label = self.drag_before = None
         self.dimensions.cancel()
 
     def set_tool(self, tool, repeat=False):
@@ -254,16 +297,22 @@ class SketchEditor(QObject):
             self.defer(lambda: self.set_tool(tool, repeat))
             return
         self.close_input()
+        if self.tool == "constraints":
+            self.constraint_panel.close_preview()
         if self.drag_label is not None:
             self.session.sketch = self.drag_before
         self.clear_guides()
         self.problem = []
         self.tool, self.repeat = tool, repeat
-        selecting = tool in CONSTRAINTS or tool in DIMENSIONS
-        # A newly drawn rectangle has all four lines highlighted. No command
-        # accepts that whole group as a single constraint or dimension.
+        selecting = tool in DIMENSIONS
+        # Preserve the selected set for the panel, even when the user needs
+        # to remove one or more elements before a relation becomes available.
         prior = self.selection.copy()
         self.selection.clear()
+        if tool == "constraints":
+            self.selection.extend(r for r in prior if r[0] != "c")
+            self.constraint_panel.refresh()
+            return
         if selecting and len(prior) <= (2 if tool == "dimension" else sk.constraint_count(tool)):
             for ref in prior:
                 if ref[0] == "c":
@@ -274,7 +323,7 @@ class SketchEditor(QObject):
                 self.selection.append(ref)
         self.draw()
         if selecting and not self.hover_error:
-            self.try_constraint()
+            self.dimensions.begin(self.tool)
 
     def finish_operation(self):
         self.clear_guides()
@@ -293,17 +342,19 @@ class SketchEditor(QObject):
             return
         self.update_transform()
         self.annotations.setGeometry(self.view.rect())
-        self.annotations.refresh(sketch or self.sketch)
+        preview = self.constraint_panel.preview
+        self.annotations.refresh(sketch or (preview.sketch if preview else self.sketch))
         if self.input:
             self.input.raise_()
         self.window.sketch_tools.sync(self)
+        self.window.appearance.refresh()
         self.feedback()
 
     def feedback(self):
         if self.closed or self.view.navigating or self.window.busy:
             return
         cursor = Qt.CursorShape.ArrowCursor
-        if self.hover_error or self.dimensions.hover_error:
+        if self.projection.edge_on or self.hover_error or self.dimensions.hover_error:
             cursor = Qt.CursorShape.ForbiddenCursor
         elif self.tool == "trim":
             cursor = self.annotations.trim_cursor
@@ -311,6 +362,8 @@ class SketchEditor(QObject):
             cursor = Qt.CursorShape.CrossCursor
         elif self.dimensions.active:
             cursor = Qt.CursorShape.PointingHandCursor if self.dimensions.candidate else Qt.CursorShape.SizeAllCursor
+        elif any(r and r[0] in ("external", "h", "v") for r in (self.drag_ref, self.preselection)):
+            cursor = Qt.CursorShape.PointingHandCursor
         elif self.drag_ref and self.drag_ref != sk.ORIGIN:
             cursor = Qt.CursorShape.ClosedHandCursor
         elif self.preselection and self.preselection != sk.ORIGIN:
@@ -350,7 +403,7 @@ class SketchEditor(QObject):
                     # labels and solved positions without pushing an undo step.
                     self.worker.cancel()
                     self.session.sketch = self.drag_before
-                    self.drag_ref = self.drag_label = self.drag_before = None
+                    self.drag = self.drag_ref = self.drag_label = self.drag_before = None
                     self.draw()
                 else:
                     self.feedback()
@@ -366,49 +419,68 @@ class SketchEditor(QObject):
         else:
             point = self.view.navigation_position
             if point is not None and self.view.rect().contains(point.toPoint()) and not self.input:
-                self.pointer("hover", *self.view.plane_coordinates(point.x(), point.y()), False)
+                xy = self.view.plane_coordinates(point.x(), point.y())
+                if xy is not None:
+                    self.pointer("hover", *xy, False)
             self.feedback()
 
     def hit(self, xy, include_labels=True):
+        projection = self.projection
+        if xy is None or projection.edge_on:
+            return None
+        cursor = self.screen(xy)
+        self.relations.reason = ""
+        allow_3d = self.tool in ("Select", "constraints", "dimension")
+        if allow_3d and self.view.mode in ("point", "edge"):
+            return self.relations.pick(xy)
         if include_labels:
-            cursor = QPointF(*self.screen(xy))
             for rect, identifier in reversed(self.label_hits):
-                if rect.contains(cursor):
+                if rect.contains(QPointF(*cursor)):
                     return ("c", identifier)
         if self.tool != "trim":
-            closest = min(self.annotations.handles.items(), key=lambda pair: math.dist(xy, pair[1]))
-            if math.dist(xy, closest[1])*self.scale < 8:
-                return closest[0]
-        radius = 7/self.scale
+            handle, point = min(self.annotations.handles.items(), key=lambda pair: projection.distance(xy, pair[1]))
+            distance = projection.distance(xy, point)
+            if distance < 8:
+                if self.tool == "Select":
+                    centers = self.annotations.circle_centers
+                    if handle == sk.ORIGIN:
+                        handle = next((r for r in centers if self.annotations.handles[r] == point), handle)
+                    # On small or tilted circles the center's pick tolerance
+                    # can cover the rim. Compare the two in screen pixels.
+                    if handle in centers:
+                        rim = centers[handle]
+                        nearest = projection.nearest(xy, self.annotations.curves[rim[1]], min(distance, 7.))
+                        if nearest is not None and projection.distance(xy, nearest) < distance:
+                            return rim
+                return handle
+        best, limit = None, 7.
         for key, curve in reversed(self.annotations.curves.items()):
-            if curve["kind"] == "line":
-                a, b = curve["points"]
-                dx, dy = b[0]-a[0], b[1]-a[1]
-                t = ((xy[0]-a[0])*dx + (xy[1]-a[1])*dy)/max(dx*dx+dy*dy, 1e-20)
-                t = min(1., max(0., t))
-                distance = math.hypot(a[0]+t*dx-xy[0], a[1]+t*dy-xy[1])
-            elif curve["kind"] in ("arc", "circle"):
-                distance = abs(math.dist(xy, curve["center"])-curve["radius"])
-                if curve["kind"] == "arc" and not sk._on(curve, xy):
-                    continue
-            else:
+            if curve["kind"] == "point":
                 continue
-            if distance < radius:
-                return ("e", key)
-        # A common label position is centered on a datum. Allow the datum
-        # as the first reference, but keep it out of the placement gesture.
-        if (self.tool in CONSTRAINTS or self.tool in DIMENSIONS) and not self.dimensions.active:
-            if abs(xy[1])*self.scale < 5:
-                return sk.H_AXIS
-            if abs(xy[0])*self.scale < 5:
-                return sk.V_AXIS
+            point = projection.nearest(xy, curve, limit)
+            if point is not None and (distance := projection.distance(xy, point)) < limit:
+                best, limit = ("e", key), distance
+        if best:
+            return best
+        # Only the finite arrows and labels are pickable. Constraint
+        # evaluation still uses the exact infinite H and V lines.
+        if (self.tool in ("Select", "constraints") or self.tool in DIMENSIONS) and not self.dimensions.active:
+            for i, ref in enumerate((sk.H_AXIS, sk.V_AXIS)):
+                tip, label = projection.axis(i)
+                direction = tip - projection.origin
+                t = np.clip((cursor - projection.origin) @ direction / (direction @ direction), 0, 1)
+                if math.dist(cursor, label) < 9 or math.dist(cursor, projection.origin + t*direction) < 5:
+                    return ref
+        if allow_3d and self.view.mode == "all":
+            return self.relations.pick(xy)
         return None
 
     def refresh_pick(self, bypass=False):
-        if self.raw is None or self.tool not in self.drawing:
+        if self.projection.edge_on or self.raw is None or self.tool not in self.drawing:
             return
         self.pick = self.picker.pick(self.sketch, self.raw, 1/self.scale, self.tool, self.pending,
-                                     grid=self.spacing if self.grid else None, auto=self.auto, bypass=bypass)
+                                     grid=self.spacing if self.grid else None, auto=self.auto, bypass=bypass,
+                                     projection=self.projection)
         self.hover = self.pick.xy
         self.annotations.update()
         self.feedback()
@@ -430,9 +502,11 @@ class SketchEditor(QObject):
         while self.queue and not self.solving and not self.closed and not self.window.busy:
             self.queue.popleft()[1]()
 
-    def apply(self, candidate, done=None, reject_redundant=False, fallback=None):
+    def apply(self, candidate, done=None, reject_redundant=False, fallback=None, *, dimension=None):
         if self.solving:
             return
+        external.prune(candidate)
+        prune_sketch_appearance(candidate)
         self.solving = True
         self.problem = []
         self.window.statusBar().showMessage(self.prompt())
@@ -451,12 +525,17 @@ class SketchEditor(QObject):
             self.provisional = []
             if error or not result.success:
                 self.queue.clear()
+                if self.tool in DIMENSIONS:
+                    self.selection.clear()
+                    self.finish_operation()
                 self.show_error(error or result.message, () if error else result.problem)
                 return
             if reject_redundant and result.dof == old_dof:
-                self.queue.clear()
-                self.show_error("The constraint is redundant. The sketch already defines this relationship.")
-                return
+                last = candidate["constraints"][-1]
+                # A solved, redundant measure can still be kept as a label.
+                last["reference"] = True
+                last["value"] = sk.measure(candidate, last["kind"], last["refs"])
+                result = replace(self.session.result, sketch=candidate)
             self.session.commit(candidate, result)
             self.selection.clear()
             if done:
@@ -466,17 +545,20 @@ class SketchEditor(QObject):
             self.draw()
             self.drain()
 
-        self.worker.submit(candidate, completed)
+        self.worker.submit(candidate, completed, dimension=dimension)
 
-    def pointer(self, stage, h, v, dragged, shift=None):
+    def pointer(self, stage, h, v, dragged, shift=None, multi=None):
         if shift is None:
             shift = bool(self.view.sketch_modifiers & Qt.KeyboardModifier.ShiftModifier)
+        if multi is None:
+            multi = bool(self.view.sketch_modifiers & (Qt.KeyboardModifier.ControlModifier |
+                                                        Qt.KeyboardModifier.MetaModifier))
         if self.solving:
-            self.defer(lambda: self.pointer(stage, h, v, dragged, shift), move=stage in ("hover", "move"))
+            self.defer(lambda: self.pointer(stage, h, v, dragged, shift, multi), move=stage in ("hover", "move"))
             return
         self.update_transform()
         raw = [h, v]
-        if self.input or (self.view.navigating and stage == "hover"):
+        if self.projection.edge_on or self.input or (self.view.navigating and stage == "hover"):
             return
         self.hover_hidden = False
         if self.dimensions.pointer(stage, raw, dragged):
@@ -502,8 +584,8 @@ class SketchEditor(QObject):
             return
         if stage == "hover":
             ref = self.hit(raw, include_labels=self.tool == "Select")
-            self.hover_error = ""
-            if self.tool != "Select" and ref:
+            self.hover_error = self.relations.reason
+            if self.tool in DIMENSIONS and ref:
                 self.hover_error = self.selection_error(ref, shift)
                 if self.hover_error:
                     ref = None
@@ -515,7 +597,20 @@ class SketchEditor(QObject):
             self.feedback()
             return
         if self.tool == "Select":
-            self.select_or_drag(stage, raw, dragged, shift)
+            self.select_or_drag(stage, raw, dragged, shift, multi)
+        elif self.tool == "constraints":
+            if stage == "press":
+                ref = self.hit(raw, include_labels=False)
+                if not ref and self.relations.reason:
+                    self.hover_error = self.relations.reason
+                    self.feedback()
+                    return
+                self.clear_hover()
+                if self._select(ref, multi or shift):
+                    self.constraint_panel.refresh()
+                else:
+                    self.annotations.update()
+                    self.feedback()
         elif stage == "release":
             ref = self.hit(raw, include_labels=False)
             if ref:
@@ -531,7 +626,7 @@ class SketchEditor(QObject):
                     self.selection.remove(ref)
                 self.hover = raw
                 self.draw()
-                self.try_constraint()
+                self.dimensions.begin(self.tool)
 
     def selection_error(self, ref, shift):
         if shift and ref in self.selection:
@@ -543,24 +638,32 @@ class SketchEditor(QObject):
                 return "Select a different element."
             return ""
         try:
-            sk.check_selection(self.sketch, self.tool, [*self.selection, ref], partial=True)
+            sk.check_selection(self.selection_sketch, self.tool, [*self.selection, ref], partial=True)
         except sk.SketchError as error:
             return str(error)
         return ""
 
-    def select_or_drag(self, stage, raw, dragged, shift):
+    def _select(self, ref, multi):
+        """Keep the relative order of survivors and append reselected elements."""
+        previous = self.selection.copy()
+        if not multi:
+            self.selection[:] = [] if ref is None else [ref]
+        elif ref is not None:
+            if ref in self.selection:
+                self.selection.remove(ref)
+            else:
+                self.selection.append(ref)
+        return self.selection != previous
+
+    def select_or_drag(self, stage, raw, dragged, shift, multi=False):
         if stage == "press":
             ref = self.hit(raw)
             self.clear_hover()
-            if ref is None:
-                self.selection.clear()
-            elif shift:
-                if ref in self.selection:
-                    self.selection.remove(ref)
-                else:
-                    self.selection.append(ref)
-            else:
-                self.selection[:] = [ref]
+            self._select(ref, multi or shift)
+            if multi:
+                # A Ctrl/Command-click changes the set without moving geometry.
+                ref = None
+            self.drag = None
             self.drag_ref, self.drag_start, self.drag_label = ref, raw, None
             self.drag_before = self.sketch
             self.draw()
@@ -571,7 +674,7 @@ class SketchEditor(QObject):
             self.hover_error = ""
             self.feedback()
             self.annotations.update()
-        if not ref or ref == sk.ORIGIN or not dragged:
+        if not ref or ref[0] in ("external", "o", "h", "v") or not dragged:
             return
         if ref[0] == "c":
             after = deepcopy(self.drag_before)
@@ -586,50 +689,52 @@ class SketchEditor(QObject):
             self.draw()
             return
         before = self.drag_before
-        if sk.is_point(before, ref):
+        if self.drag is None:
+            self.drag = SketchDrag(before, ref, self.drag_start)
+            self.annotations.background = None
+        drag = self.drag
+        if drag.point:
+            # Existing geometry tracks the mouse continuously between snaps.
+            # Grid rounding is only for placing new geometry.
             target = self.picker.pick(before, raw, 1/self.scale, "point", [],
-                                      grid=self.spacing if self.grid else None, auto=self.auto, bypass=shift, exclude=ref)
+                                      grid=None, auto=self.auto, bypass=shift,
+                                      exclude=ref, projection=self.projection)
             if stage == "move":
                 self.raw, self.drag_pick = raw, target
                 self.annotations.update()
                 self.feedback()
-            targets = (ref, target.xy)
-        elif ref[0] == "e":
-            refs = sk.endpoints(before, ref)
-            e = sk.entity(before, ref)
-            if e["kind"] == "arc":
-                refs.append(("p", e["center"]))
-            offset = np.subtract(raw, self.drag_start)
-            targets = [(r, (sk.position(before, r)+offset).tolist()) for r in refs]
-        else:
-            return
+            raw = target.xy
+        targets = drag.targets(raw)
 
-        def preview(result, error):
-            if self.closed or self.drag_ref != ref:
+        def preview(part, error):
+            if self.closed or self.drag is not drag or self.drag_ref is None:
                 return
-            if error or not result.success:
-                self.hover_error = error or "Cannot move here without breaking constraints."
-                self.feedback()
+            self.hover_error = error or ""
+            if error:
                 self.annotations.update()
-                return
-            self.hover_error = ""
-            self.draw(result.sketch)
+            else:
+                self.annotations.preview_drag(part)
+            self.feedback()
 
         def released(result, error):
-            self.solving = False
-            if self.closed:
+            if self.closed or self.drag is not drag:
                 return
+            self.drag = None
+            self.solving = False
             if error or not result.success:
                 self.queue.clear()
-                self.show_error(error or "The point cannot move while preserving its constraints.",
+                self.show_error(error or result.message or "Cannot drag without breaking constraints.",
                                 () if error else result.problem)
                 return
             self.session.commit(before, result)
             self.draw()
             self.drain()
 
-        self.solving = stage == "release"
-        self.worker.submit(before, released if self.solving else preview, drag=targets)
+        if stage == "release":
+            self.solving = True
+            drag.finish(self.worker, targets, released)
+        else:
+            drag.preview(self.worker, targets, preview)
 
     def trim(self, stage, raw):
         ref = self.hit(raw, include_labels=False)
@@ -642,7 +747,8 @@ class SketchEditor(QObject):
             self.feedback()
             return
         try:
-            candidate, self.preview, self.removed = sk.trim(self.sketch, ref, raw)
+            point = self.projection.nearest(raw, self.annotations.curves[ref[1]], 7.)
+            candidate, self.preview, self.removed = sk.trim(self.sketch, ref, point)
             self.cuts = sk.trim_intersections(self.sketch, ref)
             if not any(e["id"] == ref[1] for e in candidate["entities"]):
                 self.trim_warning = "Delete entire element"
@@ -780,6 +886,8 @@ class SketchEditor(QObject):
             next(iter(self.input.fields.values())).lineEdit().insert(text)
 
     def numeric(self):
+        if self.tool == "constraints":
+            return
         if self.solving:
             self.defer(self.numeric)
             return
@@ -787,12 +895,8 @@ class SketchEditor(QObject):
         if self.dimensions.numeric():
             return
         xy = self.hover or [0., 0.]
-        if self.tool == "Select":
-            self.try_constraint(force_dimension=True)
-            self.dimensions.numeric()
-            return
-        if self.tool in CONSTRAINTS or self.tool in DIMENSIONS:
-            self.try_constraint()
+        if self.tool == "Select" or self.tool in DIMENSIONS:
+            self.dimensions.begin("dimension" if self.tool == "Select" else self.tool)
             self.dimensions.numeric()
             return
         if self.tool not in self.drawing:
@@ -822,31 +926,6 @@ class SketchEditor(QObject):
             self.open_input([("X (mm)", xy[0]), ("Y (mm)", xy[1])],
                             lambda v: self.create_click([v["X (mm)"], v["Y (mm)"]], numeric=True))
 
-    def try_constraint(self, force_dimension=False):
-        if force_dimension or self.tool in DIMENSIONS:
-            self.dimensions.begin("dimension" if force_dimension else self.tool)
-            return
-        refs = [r for r in self.selection if r[0] != "c"]
-        kind = self.tool
-        required = sk.constraint_count(kind)
-        if len(refs) < required:
-            return
-        if len(refs) > required:
-            self.show_error(f"Select exactly {required} element(s). Shift-click to remove extra selections.")
-            return
-        try:
-            candidate = deepcopy(self.sketch)
-            if kind == "fix":
-                old = [c for c in candidate["constraints"] if c["kind"] == "fix" and c["refs"] == refs]
-                if old:
-                    candidate["constraints"] = [c for c in candidate["constraints"] if c not in old]
-                    self.apply(candidate)
-                    return
-            sk.add_constraint(candidate, kind, refs)
-            self.apply(candidate, reject_redundant=True)
-        except ValueError as error:
-            self.show_error(str(error))
-
     def edit_dimension(self, identifier, position=None):
         c = next(c for c in self.sketch["constraints"] if c["id"] == identifier)
         self.close_input()
@@ -854,6 +933,9 @@ class SketchEditor(QObject):
         if position is not None:
             self.hover = list(position)
         self.draw()
+        if c.get("reference"):
+            self.window.statusBar().showMessage("Reference dimension · Edit the driving geometry to change its value.")
+            return
         if "value" not in c:
             return
 
@@ -864,7 +946,7 @@ class SketchEditor(QObject):
             if changed["kind"] in ("length","radius","diameter") and value<=sk.EPS or changed["kind"] == "distance" and value<0:
                 raise sk.SketchError("Enter a positive dimension.")
             changed["value"]=value
-            self.apply(candidate)
+            self.apply(candidate, dimension=changed)
         field = "Value (deg)" if c["kind"] == "angle" else "Value (mm)"
         self.open_input([(field, c["value"])], apply, "Edit Dimension")
 
@@ -872,7 +954,7 @@ class SketchEditor(QObject):
         if self.solving:
             self.defer(self.delete)
             return
-        if not self.selection or self.input or self.dimensions.active:
+        if not self.selection or self.input or self.dimensions.active or self.tool == "constraints":
             return
         candidate=deepcopy(self.sketch)
         ids={r[1] for r in self.selection if r[0] == "e"}
@@ -880,9 +962,10 @@ class SketchEditor(QObject):
         ids.update(e["id"] for e in candidate["entities"] if any(e.get(k) in point_ids for k in ("p1","p2","center","point")))
         deleted_points={e[k] for e in candidate["entities"] if e["id"] in ids for k in ("p1","p2","center","point") if k in e}
         candidate["entities"]=[e for e in candidate["entities"] if e["id"] not in ids]
-        candidate["constraints"]=[c for c in candidate["constraints"] if ("c",c["id"]) not in self.selection and not any(r[1] in (deleted_points if r[0] == "p" else ids) for r in c["refs"])]
+        candidate["constraints"]=[c for c in candidate["constraints"] if ("c",c["id"]) not in self.selection and not any(r[1] in (deleted_points if r[0] == "p" else ids) for r in c["refs"] if r[0] != "external")]
         sk.prune_points(candidate)
-        self.apply(candidate)
+        if candidate != self.sketch:
+            self.apply(candidate)
 
     def undo(self):
         if self.solving:
@@ -905,6 +988,10 @@ class SketchEditor(QObject):
             self.close_input()
             return
         self.view._left_start = None
+        if self.drag and self.solving:
+            # The visible preview is still provisional until final validation.
+            self.solving = False
+            self.queue.clear()
         if self.solving:
             # Keep submitted clicks in order, including completed profile segments.
             self.defer(self.escape)

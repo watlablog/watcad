@@ -119,7 +119,8 @@ class SmartPick:
             # a short drag never snaps back to its own starting location.
             self._points = [item for item in self._points if math.dist(item[0], moving) > sk.DIST_TOL]
 
-    def pick(self, sketch, xy, mm_per_pixel, tool, pending, grid=1., auto=True, bypass=False, exclude=None):
+    def pick(self, sketch, xy, mm_per_pixel, tool, pending, grid=1., auto=True, bypass=False,
+             exclude=None, projection=None):
         raw = list(map(float, xy))
         fallback = raw if not grid or bypass else [round(v/grid)*grid for v in raw]
         if bypass or not auto:
@@ -130,6 +131,7 @@ class SmartPick:
         previous = self._previous if self._stage == stage else None
         self._stage = stage
         scale = max(mm_per_pixel, 1e-12)
+        pixels = projection.distance if projection else lambda a, b: math.dist(a, b) / scale
         start = pending[-1] if pending else None
         linear = pending and tool in ("line", "profile", "axis")
         radial = pending and tool in ("circle", "arc")
@@ -147,7 +149,7 @@ class SmartPick:
 
         def offer(p, kind, refs=(), guides=(), *, priority=0, tolerance=8):
             nonlocal score, best
-            dist = math.dist(p, raw) / scale
+            dist = pixels(p, raw)
             if dist > tolerance+4:
                 return
             if start is not None and math.dist(p, start) < sk.EPS:
@@ -170,9 +172,16 @@ class SmartPick:
         for p, kind, ref in self._points:
             offer(p, kind, (ref,))
         nearby = []
+        contacts = []
         for ref, e, u in self._curves:
-            if any(math.dist(p, raw) <= 12*scale for p in _contacts(raw, e, u)):
+            if projection:
+                point = projection.nearest(raw, e, 12)
+                candidates = [] if point is None else [point]
+            else:
+                candidates = [p for p in _contacts(raw, e, u) if pixels(p, raw) <= 12]
+            if candidates:
                 nearby.append((ref, e))
+                contacts.extend((ref, p) for p in candidates)
         # Reuse intersections as the pointer moves across the same curves.
         nearby_refs = tuple(ref for ref, _ in nearby)
         if self._nearby != nearby_refs:
@@ -193,29 +202,28 @@ class SmartPick:
                     for p in sk.intersections(locus, e):
                         offer(p, "coincident", (ref,))
             else:
-                if linear and math.dist(raw, start) > 5*scale:
-                    self._directions(start, raw, fallback, offer)
-                for ref, e in nearby:
-                    u = sk._unit(e) if e["kind"] == "line" else None
-                    for p in _contacts(raw, e, u):
-                        offer(p, "coincident", (ref,), priority=1, tolerance=5)
+                if linear and pixels(raw, start) > 5:
+                    self._directions(start, raw, grid, offer, pixels,
+                                     projection.project_line if projection else _project_line)
+                for ref, p in contacts:
+                    offer(p, "coincident", (ref,), priority=1, tolerance=5)
         self._previous = best
         return best
 
-    def _directions(self, start, raw, fallback, offer):
+    def _directions(self, start, raw, grid, offer, pixels, project_line):
         # Check the raw direction before rounding the unconstrained coordinate.
         # A short stroke must also fall inside a narrow angular cone.
-        limit = math.dist(start, raw)*math.sin(math.radians(6))
+        limit = pixels(start, raw)*math.sin(math.radians(6))
 
         def direction(kind, u, refs=(), contact=None):
-            p, t = _project_line(raw, start, u)
-            if math.dist(p, raw) > limit:
+            p, t = project_line(raw, start, u)
+            if pixels(p, raw) > limit:
                 return
             if contact is not None and contact > sk.DIST_TOL and t < contact:
                 return
-            if kind in ("horizontal", "vertical"):
+            if kind in ("horizontal", "vertical") and grid:
                 axis = int(kind == "vertical")
-                p[axis] = fallback[axis]
+                p[axis] = round(p[axis]/grid)*grid
             offer(p, kind, refs, ((start, p),), priority=1, tolerance=6)
 
         direction("horizontal", (1., 0.))

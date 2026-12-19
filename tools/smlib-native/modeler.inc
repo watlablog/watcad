@@ -87,6 +87,7 @@ Frame resolve_frame(const py::dict& support, SmBrep* body)
 }
 
 #include "references.inc"
+#include "topology.inc"
 
 Point rotate_vector(Point v, Point axis, double angle)
 {
@@ -120,7 +121,9 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
             };
             const bool start = capped && same_plane(f.o, f.n());
             const bool end = capped && same_plane(end_origin, end_normal);
-            if (start || end)
+            if (start && end && !linear)
+                role = half_turn_cap(faces[i], f, axis, entities);
+            else if (start || end)
                 role = start == end ? 0 : start ? 1 : 2;
             else
             {
@@ -143,6 +146,8 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
                 }
             }
         }
+        else
+            role = curved_wall_role(faces[i], f, entities);
         if(auto* old=faces[i]->FindAttribute(SM_AI_TAG)) faces[i]->RemoveAttribute(old);
         faces[i]->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
     }
@@ -272,10 +277,16 @@ public:
         if (body)
         {
             SmTArray<SmEdge*> edges;
+            std::vector<SmVertex*> vertices;
             result["metrics"] = last_metrics;
-            result["mesh"] = mesh(body.get(), &edges);
+            result["mesh"] = mesh(body.get(), &edges, &vertices);
             result["faces"] = face_metadata(body.get(), result["mesh"].cast<py::dict>());
             result["edge_refs"] = edge_refs(edges, result["faces"].cast<py::list>());
+            result["boundary_refs"] = boundary_refs(edges);
+            py::list corners;
+            for (const auto* vertex : vertices)
+                corners.append(py::cast(incident_roles(vertex)));
+            result["corner_refs"] = corners;
         }
         else
         {

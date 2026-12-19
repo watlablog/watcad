@@ -181,18 +181,19 @@ def test_failed_update_keeps_document_and_cancel_invalidates_job(window):
     assert window.history.document == original and window.panel is None
 
 
-def click_sketch(window, point):
+def click_sketch(window, point, modifier=Qt.KeyboardModifier.NoModifier):
     from watcad.cadview import to_world
     screen=window.viewport.qt_position(to_world(window.viewport.sketch_frame,[point])[0])
-    QTest.mouseClick(window.viewport,Qt.MouseButton.LeftButton,pos=QPoint(round(screen[0]),round(screen[1])))
+    QTest.mouseClick(window.viewport,Qt.MouseButton.LeftButton,modifier,pos=QPoint(round(screen[0]),round(screen[1])))
     wait_sketch(window)
 
 
 def wait_sketch(window):
     deadline=time.monotonic()+12
-    while isinstance(window.panel,SketchEditor) and window.panel.solving and time.monotonic()<deadline:
+    while (isinstance(window.panel,SketchEditor) and (window.panel.solving or window.panel.constraint_panel.pending)
+           and time.monotonic()<deadline):
         QTest.qWait(20)
-    assert not window.panel.solving, window.statusBar().currentMessage()
+    assert not window.panel.solving and not window.panel.constraint_panel.pending, window.statusBar().currentMessage()
     QApplication.processEvents()
 
 
@@ -397,21 +398,41 @@ def test_canvas_dimensions_no_definition_window_and_atomic_failure(window):
     original=deepcopy(editor.sketch)
     line=editor.sketch["entities"][0]
     editor.selection[:]=[("p",line["p1"]),("p",line["p2"])]
-    window.set_sketch_tool("dx")
-    assert editor.dimensions.active and editor.input is None
+    window.set_sketch_tool("dimension")
+    assert editor.dimensions.preview["reference"]
     editor.numeric()
-    assert editor.input is not None
-    next(iter(editor.input.fields.values())).setValue(50)
-    editor.input.accept(); wait_sketch(window)
+    assert editor.input is None
+    click_sketch(window,[18,-12])
+    wait_sketch(window)
+    assert editor.sketch["constraints"][-1]["reference"]
+    assert editor.tool == "Select"
+    editor.undo()
     assert editor.sketch == original
-    assert "could not" in window.statusBar().currentMessage().lower()
-    assert editor.problem
+    # A genuinely invalid driving edit must still roll back.
+    editor.edit_dimension(dimension["id"])
+    next(iter(editor.input.fields.values())).setValue(-1)
+    editor.input.accept()
+    assert editor.sketch == original
+    assert "positive" in window.statusBar().currentMessage().lower()
     editor.undo()
     assert np.linalg.norm(np.subtract(*sk.materialize(editor.sketch)[0]["points"])) == pytest.approx(20)
     editor.redo()
     assert np.linalg.norm(np.subtract(*sk.materialize(editor.sketch)[0]["points"])) == pytest.approx(35)
     if os.environ.get("WATCAD_GUI_ARTIFACTS"):
         editor.escape(); window.grab().save(str(Path(os.environ["WATCAD_GUI_ARTIFACTS"])/"dimensions.png"))
+
+
+def toggle_relation(window, kind):
+    if window.panel.tool != "constraints":
+        window.set_sketch_tool("constraints")
+    wait_sketch(window)
+    panel = window.panel.constraint_panel
+    assert panel.checks[kind].isEnabled()
+    panel.checks[kind].click()
+    wait_sketch(window)
+    assert panel.ok.isEnabled()
+    QTest.keyClick(window.viewport, Qt.Key.Key_Return)
+    assert window.panel.tool == "Select"
 
 
 def test_mouse_multiselection_parallel_and_tool_first_symmetry(window):
@@ -426,16 +447,18 @@ def test_mouse_multiselection_parallel_and_tool_first_symmetry(window):
     QTest.mouseClick(window.viewport,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.ShiftModifier,
                      QPoint(round(p[0]),round(p[1])))
     assert len(editor.selection)==2
-    window.set_sketch_tool("parallel"); wait_sketch(window)
+    toggle_relation(window, "parallel")
     a,b=sk.materialize(editor.sketch)
     assert abs(sk._cross(sk._unit(a),sk._unit(b)))<1e-6
     editor.escape()
     window.set_sketch_tool("point", repeat=True)
     click_sketch(window,[-10,-10]); click_sketch(window,[12,-12])
-    window.set_sketch_tool("symmetry")
-    click_sketch(window,[-10,-10]); click_sketch(window,[12,-12])
-    assert "symmetry axis" in window.statusBar().currentMessage()
-    click_sketch(window,[0,-25]); wait_sketch(window)
+    window.set_sketch_tool("constraints")
+    click_sketch(window,[-10,-10])
+    click_sketch(window,[12,-12],Qt.KeyboardModifier.ControlModifier)
+    click_sketch(window,[0,8],Qt.KeyboardModifier.MetaModifier)
+    assert editor.constraint_panel.refs[-1] == sk.V_AXIS
+    toggle_relation(window, "symmetry")
     pts=[sk.position(editor.sketch,("p",e["point"])) for e in editor.sketch["entities"] if e["kind"] == "point"]
     assert np.allclose(pts[0]*[-1,1],pts[1],atol=1e-6)
 
@@ -497,9 +520,9 @@ def test_numeric_coordinates_fix_unfix_and_reenter(window):
     editor.delete(); wait_sketch(window)
     assert editor.session.result.dof==3
     ref=("e",editor.sketch["entities"][0]["id"])
-    editor.selection[:]=[ref]; window.set_sketch_tool("fix"); wait_sketch(window)
+    editor.selection[:]=[ref]; toggle_relation(window, "fix")
     assert editor.session.result.dof==0
-    editor.selection[:]=[ref]; window.set_sketch_tool("fix"); wait_sketch(window)
+    editor.selection[:]=[ref]; toggle_relation(window, "fix")
     assert editor.session.result.dof==3
 
 
@@ -548,9 +571,15 @@ def move_sketch(editor, xy, pressed=False):
 
 def test_live_rectangle_press_drag_click_and_cache(window):
     editor = empty_sketch(window)
-    button = window.findChild(QToolButton, "RectanglePalette")
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    assert button.isChecked() and editor.tool == "rectangle"
+    palette = window.sketch_tools.palettes["Geometry"]
+
+    def choose_rectangle():
+        QTest.mouseClick(palette.opener, Qt.MouseButton.LeftButton)
+        QTest.mouseClick(palette.buttons["rectangle"], Qt.MouseButton.LeftButton)
+        QTest.qWait(QApplication.doubleClickInterval() + 50)
+        assert palette.opener.property("activeTool") and editor.tool == "rectangle"
+
+    choose_rectangle()
     view = window.viewport
     start, end = [-30, -20], [15, 10]
     before = editor.annotations.grab().toImage()
@@ -569,7 +598,7 @@ def test_live_rectangle_press_drag_click_and_cache(window):
     wait_sketch(window)
     assert editor.tool == "Select" and len(editor.selection) == 4
     assert sk.materialize(editor.sketch)[1]["points"][1] == end
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    choose_rectangle()
     click_sketch(window, [30, 10])
     move_sketch(editor, [50, 30])
     assert editor.hover == [50, 30] and editor.pending == [[30, 10]]
@@ -579,13 +608,11 @@ def test_live_rectangle_press_drag_click_and_cache(window):
 
 def test_live_repeat_flyout_and_shift_bypass(window):
     editor = empty_sketch(window)
-    button = window.findChild(QToolButton, "LinePalette")
-    action = next(a for a in button.menu().actions() if a.text() == "Point")
-    action.trigger()
-    assert button.key == "point" and editor.tool == "point"
-    editor.escape()
-    QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
-    assert editor.tool == "point" and editor.repeat and button.property("repeat")
+    palette = window.sketch_tools.palettes["Geometry"]
+    QTest.mouseClick(palette.opener, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(palette.buttons["point"], Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(palette.buttons["point"], Qt.MouseButton.LeftButton)
+    assert editor.tool == "point" and editor.repeat and palette.opener.property("repeat")
     move_sketch(editor, [.4, .3])
     assert editor.pick.kind == "origin" and editor.hover == [0, 0]
     QTest.keyPress(editor.view, Qt.Key.Key_Shift)
@@ -596,7 +623,7 @@ def test_live_repeat_flyout_and_shift_bypass(window):
         click_sketch(window, pos)
         assert editor.repeat and editor.tool == "point"
     QTest.keyClick(editor.view, Qt.Key.Key_Escape)
-    assert editor.tool == "Select" and not button.isChecked()
+    assert editor.tool == "Select" and not palette.opener.property("activeTool")
     assert len(editor.sketch["entities"]) == 2
 
 
@@ -636,7 +663,7 @@ def test_live_dimension_placement_selection_and_settings(window):
     c = editor.sketch["constraints"][-1]
     assert c["kind"] == "length" and c["label"] == pytest.approx([0, -23], abs=.2)
     assert editor.tool == "Select" and not editor.dimensions.active
-    actions = {a.data(): a for a in window.sketch_settings_menu.actions()}
+    actions = {a.data(): a for a in window.sketch_tools.settings.actions() if a.isCheckable()}
     actions["show_constraints"].setChecked(False)
     editor.annotations.grab()
     assert editor.label_hits

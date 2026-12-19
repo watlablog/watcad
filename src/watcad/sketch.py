@@ -45,6 +45,11 @@ def entity(sketch, reference):
 
 def position(sketch, reference):
     kind, identifier = reference
+    if kind == "external":
+        geometry = curve(sketch, reference)
+        if geometry["kind"] != "point":
+            raise SketchError("Select a 3D vertex or circle center.")
+        return np.asarray(geometry["points"][0], dtype=float)
     if kind == "o":
         return np.zeros(2)
     if kind == "p":
@@ -59,10 +64,14 @@ def position(sketch, reference):
 
 
 def is_point(sketch, ref):
+    if ref[0] == "external":
+        return curve(sketch, ref)["kind"] == "point"
     return ref[0] in ("p", "o", "start", "end") or (ref[0] == "e" and entity(sketch, ref)["kind"] == "point")
 
 
 def curve(sketch, ref):
+    if ref[0] == "external":
+        return sketch["external_refs"][ref[1]]["geometry"]
     if ref == H_AXIS:
         return {"kind": "line", "points": [[0., 0.], [1., 0.]], "construction": True}
     if ref == V_AXIS:
@@ -176,6 +185,7 @@ def normalize(sketch):
 
 def validate(sketch):
     ids = [e["id"] for e in sketch["entities"]] + [c["id"] for c in sketch["constraints"]] + list(sketch["points"])
+    ids.extend(sketch.get("external_refs", {}))
     if len(ids) != len(set(ids)):
         raise SketchError("Duplicate sketch identifiers.")
     for c in sketch["constraints"]:
@@ -314,13 +324,31 @@ def constraint_residual(sketch, c):
             return np.concatenate([reflect(p)-q for p,q in zip(a["points"],bp)])
         residual = list(reflect(a["center"])-b["center"]) + [a["radius"]-b["radius"]]
         if a["kind"] == "arc":
-            ap = [position(sketch, (k,refs[0][1])) for k in ("start","end")]
-            bp = [position(sketch, (k,refs[1][1])) for k in ("end","start")]
+            def endpoint(arc, key):
+                t = arc[key]
+                return np.array(arc["center"]) + arc["radius"] * np.array([math.cos(t), math.sin(t)])
+            ap = [endpoint(a, k) for k in ("start", "end")]
+            bp = [endpoint(b, k) for k in ("end", "start")]
             residual += np.concatenate([reflect(p)-q for p,q in zip(ap,bp)]).tolist()
         return residual
     if kind == "drag":
         return position(sketch,refs[0])-c["target"]
     raise SketchError(f"Unknown constraint: {kind}.")
+
+
+def measure(sketch, kind, refs):
+    # Distance and angle use the same signs and line directions as the solver.
+    if kind == "angle":
+        u, v = (_unit(curve(sketch, ref)) for ref in refs)
+        return math.degrees(math.atan2(_cross(u, v), np.dot(u, v)))
+    value = constraint_residual(sketch, {"kind": kind, "refs": refs, "value": 0})[-1]
+    return abs(float(value)) if kind == "distance" else float(value)
+
+
+def _refresh_measurements(sketch):
+    for c in sketch["constraints"]:
+        if c.get("reference"):
+            c["value"] = measure(sketch, c["kind"], c["refs"])
 
 
 # Each row describes one possible order of selections. Match a prefix while
@@ -357,6 +385,10 @@ def check_selection(sketch, kind, refs, *, partial=False):
         raise SketchError(f"Select {required} element(s) for {kind}.")
     if len(set(refs)) != len(refs):
         raise SketchError("Select different elements.")
+    if (len(refs) == required and any(ref[0] == "external" for ref in refs)
+            and all(ref[0] in ("external", "o", "h", "v") for ref in refs)
+            and kind not in ("length", "distance", "radius", "diameter", "dx", "dy", "angle")):
+        raise SketchError("Select at least one editable sketch element.")
     kinds = ["point" if is_point(sketch, r) else curve(sketch, r)["kind"] for r in refs]
     rows = _SELECTIONS[kind]
     for index, item in enumerate(kinds):
@@ -371,13 +403,17 @@ def check_selection(sketch, kind, refs, *, partial=False):
     return kinds
 
 
-def add_constraint(sketch, kind, refs, value=None, label=None):
+def add_constraint(sketch, kind, refs, value=None, label=None, *, reference=False):
     refs = [tuple(r) for r in refs]
     kinds = check_selection(sketch, kind, refs)
     dimensions = {"length", "distance", "radius", "diameter", "dx", "dy", "angle"}
     if kind in dimensions and (value is None or not math.isfinite(value) or kind in {"length","radius","diameter"} and value <= EPS or kind == "distance" and value < 0):
         raise SketchError("Enter a valid finite dimension.")
     c = {"id": allocate(sketch), "kind": kind, "refs": refs}
+    if reference:
+        if kind not in dimensions:
+            raise SketchError("Only dimensions can be reference measurements.")
+        c["reference"] = True
     if value is not None:
         c["value"] = float(value)
     if label is not None:
@@ -402,7 +438,8 @@ def add_constraint(sketch, kind, refs, value=None, label=None):
         ap,bp = [np.array(curve(sketch,r)["points"]) for r in refs[:2]]
         mirrored = np.array([o+2*np.dot(p-o,u)*u-(p-o) for p in ap])
         c["flip"] = np.linalg.norm(mirrored-bp[::-1]) < np.linalg.norm(mirrored-bp)
-    if any(old["kind"] == kind and old["refs"] == refs for old in sketch["constraints"]):
+    if not reference and any(not old.get("reference") and old["kind"] == kind and old["refs"] == refs
+                             for old in sketch["constraints"]):
         raise SketchError("This constraint already exists.")
     sketch["constraints"].append(c)
     return c
@@ -420,7 +457,29 @@ class SolveResult:
     redundant: list = field(default_factory=list)
 
 
-def solve(sketch, drag=None, timeout=2.):
+def _drag_conditions(sketch, targets):
+    """Separate the cursor goals from geometry held only during the gesture."""
+    locks, goals = [], []
+    held = {ref for ref, _ in targets}
+    axes = {c["refs"][2] for c in sketch["constraints"] if c["kind"] == "symmetry"}
+    for axis in sorted(axes):
+        if axis[0] == "e" and axis not in held and held.isdisjoint(endpoints(sketch, axis)):
+            locks.append({"kind": "fix", "refs": [axis], "fixed": _geometry_values(sketch, axis)})
+    for circle in sketch["entities"]:
+        if circle["kind"] == "circle" and ("p", circle["center"]) in held:
+            locks.append({"kind": "radius", "refs": [("e", circle["id"])], "value": circle["radius"]})
+    for ref, xy in targets:
+        if ref[0] == "e" and entity(sketch, ref)["kind"] == "circle":
+            center, = endpoints(sketch, ref)
+            origin = position(sketch, center)
+            locks.append({"kind": "fix", "refs": [center], "fixed": origin})
+            goals.append({"kind": "radius", "refs": [ref], "value": math.dist(origin, xy)})
+        else:
+            goals.append({"kind": "drag", "refs": [ref], "target": xy})
+    return locks, goals
+
+
+def solve(sketch, drag=None, timeout=2., *, placement=None):
     result = deepcopy(sketch)
     variables, initial = [], []
     for identifier,p in result["points"].items():
@@ -433,10 +492,25 @@ def solve(sketch, drag=None, timeout=2.):
     def update(x):
         for (kind,identifier,key),v in zip(variables,x):
             (result["points"][identifier] if kind == "point" else table[identifier])[key] = float(v)
-    constraints = deepcopy(result["constraints"])
+    # Reference annotations never contribute equations, even during drag.
+    required = [c for c in result["constraints"] if not c.get("reference")]
+    persistent_count = len(required)
+    # Selection preferences live for one solve. Keep them out of the sketch,
+    # error map and Jacobian used to report the actual degrees of freedom.
+    prefer_nearby = bool(drag) or placement is not None
+    temporary, goals = list(placement or ()), []
     if drag:
-        for index,(ref,target) in enumerate(drag if isinstance(drag,list) else [drag]):
-            constraints.append({"id":-1-index,"kind":"drag","refs":[tuple(ref)],"target":target})
+        targets = [(tuple(r), p) for r, p in (drag if isinstance(drag, list) else [drag])]
+        locks, goals = _drag_conditions(result, targets)
+        temporary.extend(locks)
+        if any(c["kind"] == "radius" and c["value"] <= EPS for c in goals):
+            return SolveResult(result, False, message="Radius must be positive.")
+        # A radius uses one equation, a point in the sketch plane uses two.
+        offsets = [np.asarray(constraint_residual(result, c)) for c in goals]
+        mouse_rows = sum(len(offset) for offset in offsets)
+    required.extend(dict(c, id=-i) for i, c in enumerate(temporary, 1))
+    constraints = required + goals
+    priority = 1.
     angular = {"parallel", "perpendicular", "angle"}
     scale = max(1., float(np.max(np.abs(initial))) if initial else 1.)
     def residual(x):
@@ -444,7 +518,14 @@ def solve(sketch, drag=None, timeout=2.):
         values = []
         for c in constraints:
             values.extend(np.atleast_1d(constraint_residual(result,c)) * (scale if c["kind"] in angular else 1))
-        return np.array(values, dtype=float)
+        values = np.array(values, dtype=float)
+        if drag:
+            # A mouse position is a preference. Of equally good motions,
+            # prefer the one that moves the remaining free geometry least.
+            values[:-mouse_rows] *= priority
+        if prefer_nearby:
+            return np.concatenate((values, np.subtract(x, initial) * 1e-5))
+        return values
     started = time.monotonic()
     def callback(_):
         if time.monotonic()-started > timeout:
@@ -452,39 +533,84 @@ def solve(sketch, drag=None, timeout=2.):
     try:
         validate(result)
         if not initial or not constraints:
+            _refresh_measurements(result)
             return SolveResult(result, True, len(initial), free=[e["id"] for e in result["entities"]])
         lower, upper = np.full(len(initial),-np.inf), np.full(len(initial),np.inf)
         for i, (_,_,key) in enumerate(variables):
             if key == "radius":
                 lower[i] = EPS * 1.001
+        # Track exactly which coordinates a relation may change. A bounded
+        # least-squares step can otherwise move unrelated free coordinates
+        # (e.g. the center of a circle while changing only its diameter).
+        columns = {variable: i for i, variable in enumerate(variables)}
+        def dependencies(ref, relation):
+            kind, identifier = ref
+            if kind in ("o", "h", "v", "external"):
+                return set()
+            if kind == "p":
+                return {columns["point", identifier, j] for j in (0, 1)}
+            e = table[identifier]
+            if relation in ("diameter", "radius", "equal") and e["kind"] in ("circle", "arc"):
+                return {columns["entity", identifier, "radius"]}
+            indices = {columns["point", e[k], j] for k in ("p1", "p2", "center", "point")
+                       if k in e for j in (0, 1)}
+            if relation != "concentric":
+                indices.update(columns["entity", identifier, key] for key in ("radius", "start", "end")
+                               if key in e and (kind == "e" or key in (kind, "radius")))
+            return indices
+        affected = [set().union(*(dependencies(r, c["kind"]) for r in c["refs"])) for c in constraints]
+        unused = sorted(set(range(len(initial))).difference(*affected))
         options={}
         if len(initial)>60:
             # Constraint locality limits numerical differentiation to a few
             # graph colors rather than two residual calls per coordinate.
-            def dependencies(ref):
-                kind,identifier=ref
-                if kind == "p":
-                    return {i for i,(t,key,_) in enumerate(variables) if t == "point" and key == identifier}
-                if kind in ("o","h","v"):
-                    return set()
-                e=table[identifier]
-                keys={e[k] for k in ("p1","p2","center","point") if k in e}
-                return {i for i,(t,key,_) in enumerate(variables) if t == "point" and key in keys or t == "entity" and key == identifier}
             counts=[len(np.atleast_1d(constraint_residual(result,c))) for c in constraints]
-            sparsity=lil_matrix((sum(counts),len(initial)),dtype=int); row=0
-            for c,count in zip(constraints,counts):
-                columns=sorted(set().union(*(dependencies(r) for r in c["refs"])))
-                sparsity[row:row+count,columns]=1; row+=count
+            rows = sum(counts) + (len(initial) if prefer_nearby else 0)
+            sparsity=lil_matrix((rows,len(initial)),dtype=int); row=0
+            for indices,count in zip(affected,counts):
+                sparsity[row:row+count,sorted(indices)]=1; row+=count
+            if prefer_nearby:
+                for i in range(len(initial)):
+                    sparsity[row+i,i] = 1
             options={"jac_sparsity":sparsity.tocsr(),"tr_solver":"lsmr"}
-        solution = least_squares(residual, initial, bounds=(lower,upper), method="trf", jac="3-point",
-                                 ftol=1e-11, xtol=1e-11, gtol=1e-11, max_nfev=120, callback=callback, **options)
+            if drag:
+                # Resolve the lower-weight mouse target even in a large
+                # connected profile with many active coincidence constraints.
+                options["tr_options"] = {"atol": 1e-14, "btol": 1e-14}
+        def fit(start):
+            # A second optimization of an already solved preview may drift
+            # along a free direction. Compute only its Jacobian for the DOF
+            # check when the residuals are well inside modeling tolerance.
+            settled = not drag and np.all(np.abs(residual(start)) <= min(DIST_TOL, ANGLE_TOL) * .01)
+            return least_squares(residual, start, bounds=(lower,upper), method="trf", jac="3-point",
+                                 ftol=1e-11, xtol=1e-11, gtol=1e-11, max_nfev=1 if settled else 120,
+                                 callback=callback, **options)
+        solution = fit(initial)
+        if drag and solution.status != -2:
+            hard_errors = solution.fun[:-(mouse_rows+len(initial))]
+            if np.any(np.abs(hard_errors) > DIST_TOL * .01):
+                # Off-path motion (e.g. a diagonal drag of a symmetric
+                # rectangle) needs a second fit along the allowed directions.
+                # Validate every actual constraint at normal tolerances below.
+                priority = 1e5
+                solution = fit(solution.x)
+        for i in unused:
+            solution.x[i] = initial[i]
         update(solution.x)
         validate(result)
-        errors = {c["id"]:float(np.max(np.abs(constraint_residual(result,c)))) for c in constraints}
-        failed = [c["id"] for c in constraints if errors[c["id"]] > (ANGLE_TOL if c["kind"] in angular else DIST_TOL)]
+        errors = {c["id"]:float(np.max(np.abs(constraint_residual(result,c)))) for c in required}
+        failed = [c["id"] for c in required if errors[c["id"]] > (ANGLE_TOL if c["kind"] in angular else DIST_TOL)]
         if failed:
             return SolveResult(deepcopy(sketch),False,errors=errors,problem=failed,
                                message="Constraints could not be satisfied. Check the highlighted constraints." if solution.status != -2 else "Sketch solving timed out. Reduce the edit and try again.")
+        if drag:
+            requested = max(np.linalg.norm(offset) for offset in offsets)
+            moved = max(np.linalg.norm(offset - constraint_residual(result, c))
+                        for offset, c in zip(offsets, goals))
+            if requested > DIST_TOL and moved <= DIST_TOL:
+                message = ("The current constraints prevent resizing this circle." if goals[0]["kind"] == "radius"
+                           else "No movement is possible in this direction.")
+                return SolveResult(deepcopy(sketch), False, message=message)
         for c in constraints:
             if c["kind"] == "coincident":
                 refs=c["refs"]
@@ -499,8 +625,8 @@ def solve(sketch, drag=None, timeout=2.):
                     return SolveResult(deepcopy(sketch),False,problem=[c["id"]],message="Identical circles do not define a tangent contact.")
                 if any(e["kind"] == "arc" and not _on(e,p) for e,p in contacts):
                     return SolveResult(deepcopy(sketch),False,problem=[c["id"]],message="The tangent contact lies outside the arc. Adjust its sweep first.")
-        # Diagnose the persistent system, excluding the temporary mouse target.
-        persistent_rows = sum(len(np.atleast_1d(constraint_residual(result,c))) for c in result["constraints"])
+        # Diagnose only the persistent constraints.
+        persistent_rows = sum(len(np.atleast_1d(constraint_residual(result,c))) for c in constraints[:persistent_count])
         jac = solution.jac[:persistent_rows]
         if issparse(jac):
             jac=jac.toarray()
@@ -515,7 +641,9 @@ def solve(sketch, drag=None, timeout=2.):
         free_points = {identifier for (kind,identifier,_),f in zip(variables,free_columns) if kind == "point" and f}
         free_entities = {identifier for (kind,identifier,_),f in zip(variables,free_columns) if kind == "entity" and f}
         free = [e["id"] for e in result["entities"] if e["id"] in free_entities or any(e.get(k) in free_points for k in ("p1","p2","center","point"))]
-        return SolveResult(result,True,len(initial)-rank,errors,free)
+        _refresh_measurements(result)
+        return SolveResult(result,True,len(initial)-rank,
+                           {c["id"]: errors[c["id"]] for c in required[:persistent_count]},free)
     except (ValueError, KeyError, StopIteration, FloatingPointError) as error:
         return SolveResult(deepcopy(sketch),False,message=f"Could not solve the sketch: {error}")
 
@@ -698,6 +826,14 @@ def trim(sketch, ref, xy):
                         if np.linalg.norm(position(candidate,new_ref)-p)<DIST_TOL),None)
             endpoint_map[old_ref]=match
     pieces = [("e", replacement["id"]) for replacement in replacements]
+    if ref in candidate.get("appearance", {}):
+        for piece in pieces[1:]:
+            candidate["appearance"][piece] = deepcopy(candidate["appearance"][ref])
+    for old_ref, new_ref in endpoint_map.items():
+        if old_ref in candidate.get("appearance", {}):
+            properties = candidate["appearance"].pop(old_ref)
+            if new_ref:
+                candidate["appearance"][new_ref] = properties
     links = []
     for piece in pieces:
         for endpoint in endpoints(candidate, piece):
@@ -754,6 +890,9 @@ def trim(sketch, ref, xy):
     for link in links:
         add_constraint(candidate, "coincident", link)
     prune_points(candidate)
+    if candidate.get("appearance"):
+        from .graphics import prune_sketch_appearance
+        prune_sketch_appearance(candidate)
     return candidate,removed,removed_ids
 
 

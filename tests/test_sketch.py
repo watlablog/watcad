@@ -296,3 +296,20 @@ def test_nonfinite_dimension_is_rejected_before_kernel_evaluation():
     c["value"]=float("nan")
     with pytest.raises(s.SketchError,match="finite"):
         document.payload()
+
+
+def test_reference_radius_follows_diameter_and_keeps_unrelated_coordinates():
+    draft = s.normalize({"entities": []})
+    circle = s.add_circle(draft, [-10, 9], 14)
+    s.add_constraint(draft, "diameter", [circle], 34)
+    s.add_constraint(draft, "radius", [circle], 14, reference=True)
+    solved = s.solve(draft)
+    assert solved.success and solved.dof == 2
+    assert s.curve(solved.sketch, circle)["center"] == [-10, 9]
+    assert solved.sketch["constraints"][-1]["value"] == pytest.approx(17)
+    assert draft["constraints"][-1]["value"] == 14
+    draft["constraints"].pop(0)
+    s.entity(draft, circle)["radius"] = 9
+    free = s.solve(draft)
+    assert free.success and free.dof == 3
+    assert free.sketch["constraints"][0]["value"] == 9

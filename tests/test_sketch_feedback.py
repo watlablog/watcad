@@ -53,8 +53,8 @@ def capture(editor, name):
         assert editor.window.grab().save(str(path / f"sketch-{name}.png"))
 
 
-def click(editor, xy):
-    QTest.mouseClick(editor.view, Qt.MouseButton.LeftButton, pos=QPoint(*map(round, editor.screen(xy))))
+def click(editor, xy, modifier=Qt.KeyboardModifier.NoModifier):
+    QTest.mouseClick(editor.view, Qt.MouseButton.LeftButton, modifier, pos=QPoint(*map(round, editor.screen(xy))))
     wait_for(lambda: not editor.solving)
 
 
@@ -94,24 +94,29 @@ def test_constraint_types_preserve_valid_references(editor):
     editor.set_tool("point", repeat=True)
     click(editor, [-30, 10])
     click(editor, [28, 12])
-    editor.set_tool("symmetry")
+    editor.set_tool("constraints")
+    panel = editor.constraint_panel
     click(editor, [-30, 10])
     first = editor.selection.copy()
     before = deepcopy(editor.sketch)
-    editor.pointer("hover", 0, 25, False)
-    assert editor.preselection is None and "point" in editor.prompt()
-    assert editor.view.cursor().shape() == Qt.CursorShape.ForbiddenCursor
-    click(editor, [0, 25])
-    assert editor.selection == first and editor.sketch == before
-    click(editor, [28, 12])
-    editor.pointer("hover", 0, 0, False)
-    assert editor.preselection is None and "axis" in editor.prompt()
-    click(editor, [0, 0])
-    assert len(editor.selection) == 2 and editor.sketch == before
-    editor.pointer("hover", 0, 25, False)
+    editor.pointer("hover", 0, 8, False)
     assert editor.preselection == sk.V_AXIS
     assert editor.view.cursor().shape() == Qt.CursorShape.PointingHandCursor
-    click(editor, [0, 25])
+    click(editor, [0, 8], Qt.KeyboardModifier.ControlModifier)
+    click(editor, [8, 0], Qt.KeyboardModifier.MetaModifier)
+    assert not panel.checks["symmetry"].isEnabled()
+    assert editor.sketch == before
+    click(editor, [8, 0], Qt.KeyboardModifier.MetaModifier)
+    assert editor.selection == [*first, sk.V_AXIS]
+    click(editor, [28, 12], Qt.KeyboardModifier.ControlModifier)
+    assert not panel.checks["symmetry"].isEnabled()
+    click(editor, [0, 8], Qt.KeyboardModifier.MetaModifier)
+    click(editor, [0, 8], Qt.KeyboardModifier.ControlModifier)
+    wait_for(lambda: not panel.pending)
+    assert panel.checks["symmetry"].isEnabled()
+    panel.checks["symmetry"].click()
+    wait_for(lambda: not panel.pending)
+    panel.ok.click()
     assert editor.sketch["constraints"][-1]["kind"] == "symmetry"
 
 
@@ -184,8 +189,13 @@ def test_drag_snap_and_failed_target_preserve_geometry(editor):
     editor.shift_changed(True)
     assert not editor.drag_pick.kind
     editor.escape()
-    editor.set_tool("fix")
+    editor.set_tool("constraints")
     click(editor, [15, 10])
+    wait_for(lambda: not editor.constraint_panel.pending)
+    editor.constraint_panel.checks["fix"].click()
+    wait_for(lambda: not editor.constraint_panel.pending)
+    editor.constraint_panel.ok.click()
+    assert editor.sketch["constraints"][-1]["kind"] == "fix"
     before = deepcopy(editor.sketch)
     editor.pointer("press", 15, 10, False)
     editor.pointer("move", 6, 5, True)

@@ -8,11 +8,13 @@ import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from watcad import sketch as sk
 from watcad.dimensions import DimensionController
+from watcad.sketchprojection import SketchProjection
 
 
 @pytest.fixture
@@ -20,8 +22,10 @@ def editor():
     sketch = sk.normalize({"entities": []})
     editor = Mock(sketch=sketch, selection=[], hover=None, input=None, label_hits=[],
                   preselection=None, problem=[], show_constraints=True, show_dimensions=True)
-    editor.screen = lambda p: [320, 270] + np.array(p) * [8, -8]
+    projection = SketchProjection([320, 270], [8, 0], [0, -8])
+    editor.screen, editor.unproject = projection.screen, projection.unproject
     editor.hit.return_value = None
+    editor.relations.reason = ""
     editor.dimensions = DimensionController(editor)
     return editor
 
@@ -148,7 +152,9 @@ def test_annotation_layers_hit_boxes_and_manual_placement(editor, app):
     editor.selection[:] = [circle]
     d.begin("radius")
     d.pointer("hover", [-16, 12], False)
-    with QPainter(image) as painter:
+    cached = QPixmap(image.size())
+    cached.fill(Qt.GlobalColor.transparent)
+    with QPainter(cached) as painter:
         d.paint(painter)
         hits = list(editor.label_hits)
         assert len(hits) == len(sketch["constraints"])
@@ -156,7 +162,8 @@ def test_annotation_layers_hit_boxes_and_manual_placement(editor, app):
             assert all(not rect.intersects(other) for other, _ in hits[:i])
         manual = next(rect for rect, ident in hits if ident == angle["id"])
         assert manual.center().toTuple() == pytest.approx(editor.screen([6, -4]))
-        d.paint_preview(painter)
+    with QPainter(image) as painter:
+        d.paint_overlay(painter, cached)
         assert editor.label_hits == hits
         editor.show_dimensions = False
         d.paint(painter)
@@ -178,7 +185,8 @@ def test_four_hole_sketch_stacks_projected_dimensions_without_mutation(editor, a
     sketch = sample_document().sketches[1]
     before = deepcopy(sketch)
     image = QImage(1024, 768, QImage.Format.Format_ARGB32)
-    editor.screen = lambda p: [90, 590] + np.array(p) * [8, -8]
+    projection = SketchProjection([90, 590], [8, 0], [0, -8])
+    editor.screen, editor.unproject = projection.screen, projection.unproject
     with QPainter(image) as painter:
         editor.dimensions.paint(painter, sketch)
     assert sketch == before
@@ -186,3 +194,91 @@ def test_four_hole_sketch_stacks_projected_dimensions_without_mutation(editor, a
     for kind, index in (("dx", 1), ("dy", 0)):
         levels = sorted(centers[c["id"]].toTuple()[index] for c in sketch["constraints"] if c["kind"] == kind)
         assert len(levels) == 4 and min(np.diff(levels)) >= 24
+
+
+def test_dimension_gap_preserves_the_scene_and_masks_crossing_leaders(editor, app):
+    # A second dimension's witness line goes through the first label.
+    d, sketch = editor.dimensions, editor.sketch
+    line = sk.add_line(sketch, [-24, 8], [24, 8], auto=False)
+    sk.add_constraint(sketch, "length", [line], 48, label=[0, 0])
+    cached = QPixmap(640, 540)
+    cached.fill(Qt.GlobalColor.transparent)
+    with QPainter(cached) as painter:
+        d.paint(painter)
+    rect, _ = editor.label_hits[0]
+    before = cached.toImage()
+    assert before.pixelColor(260, 270).alpha() > 0
+    assert before.pixelColor(int(rect.left()) + 3, 270).alpha() == 0
+    assert before.pixelColor(int(rect.left()) + 3, int(rect.top()) + 3).alpha() == 0
+    witness = sk.add_line(sketch, [0, 14], [22, 14], auto=False)
+    sk.add_constraint(sketch, "length", [witness], 22, label=[11, -12])
+    cached.fill(Qt.GlobalColor.transparent)
+    with QPainter(cached) as painter:
+        d.paint(painter)
+    after = cached.toImage()
+    assert after.pixelColor(320, 230).alpha() > 0
+    assert after.copy(rect.adjusted(4, 1, -4, -1).toRect()) == before.copy(rect.adjusted(4, 1, -4, -1).toRect())
+    output = QImage(640, 540, QImage.Format.Format_ARGB32)
+    output.fill(Qt.GlobalColor.transparent)
+    with QPainter(output) as painter:
+        d.paint_overlay(painter, cached, reserved=[QRectF(250, 260, 20, 20)])
+    assert output.pixelColor(260, 270).alpha() == 0
+    assert output.pixelColor(235, 270).alpha() > 0
+    assert cached.toImage() == after
+
+
+@pytest.mark.parametrize("h,v", [([6, 2], [-6, 4]), ([-6, 2], [6, 4])])
+def test_tilted_dimension_geometry_and_initial_placement(editor, app, monkeypatch, h, v):
+    from watcad import dimensions
+
+    # A rolled view can project H+V to zero in one component.
+    projection = SketchProjection([320, 270], h, v)
+    editor.screen, editor.unproject = projection.screen, projection.unproject
+    p = sk.point(editor.sketch, [20, 12])
+    editor.selection[:] = [sk.ORIGIN, p]
+    editor.dimensions.begin("dx")
+    assert np.isfinite(editor.hover).all() and editor.hover[0] == pytest.approx(10)
+    assert editor.dimensions.preview["value"] == 20
+    tips = []
+    monkeypatch.setattr(dimensions, "_arrow", lambda painter, tip, direction: tips.append(editor.unproject(tip)))
+    line = sk.add_line(editor.sketch, [0, 0], [0, 10], auto=False)
+    circle = sk.add_circle(editor.sketch, [0, 0], 5)
+    for kind, refs, hv, expected in (
+        ("dx", [sk.ORIGIN, p], [12, 25], [[0, 25], [20, 25]]),
+        ("dy", [sk.ORIGIN, p], [20, 7], [[20, 0], [20, 12]]),
+        ("diameter", [circle], [6, 8], [[-3, -4], [3, 4]]),
+        ("angle", [sk.H_AXIS, line], [6, 8], [[10, 0], [0, 10]]),
+    ):
+        tips.clear()
+        rect = QRectF(0, 0, 20, 10)
+        rect.moveCenter(QPointF(*editor.screen(hv)))
+        dimensions._dimension_lines(Mock(), editor.sketch, editor, {"kind": kind, "refs": refs}, rect)
+        assert np.allclose(tips, expected)
+
+
+def test_short_dimension_places_text_and_arrows_outside(editor, app, monkeypatch):
+    from watcad import dimensions
+
+    line = sk.add_line(editor.sketch, [0, 0], [1, 0], auto=False)
+    sk.add_constraint(editor.sketch, "length", [line], 1)
+    arrows = []
+    monkeypatch.setattr(dimensions, "_arrow", lambda painter, tip, direction: arrows.append((tip, direction)))
+    image = QImage(640, 540, QImage.Format.Format_ARGB32)
+    with QPainter(image) as painter:
+        editor.dimensions.paint(painter)
+    assert arrows[0][1][0] < 0 < arrows[1][1][0]
+    assert editor.label_hits[0][0].left() > arrows[1][0][0] + 7
+
+
+def test_rejected_second_3d_witness_does_not_place_the_first_measure(editor):
+    line = sk.add_line(editor.sketch, [0, 0], [15, 12], auto=False)
+    editor.selection[:] = [line]
+    editor.dimensions.begin("dimension")
+    editor.relations.reason = "This circular edge is tilted."
+    editor.dimensions.pointer("release", [8, 8], False)
+    assert editor.dimensions.prompt() == editor.relations.reason
+    assert editor.dimensions.active and editor.selection == [line]
+    editor.apply.assert_not_called()
+    editor.relations.reason = ""
+    editor.dimensions.pointer("release", [12, 20], False)
+    editor.apply.assert_called_once()

@@ -266,18 +266,20 @@ class FeatureView(QWidget):
 
     def _line_hit(self, cursor):
         best = None
-        limit = 7.
+        # Visible sketch lines can be picked through the body. Prefer the
+        # nearest one in depth when two lines project to the same location.
+        best_score = (math.inf, math.inf)
         for ref, points, _ in self.lines:
             a, b = self.project(points)
             distance, t = _distance(cursor, a, b)
-            if distance >= limit:
+            if distance >= 7.:
                 continue
             p = points[0]+(points[1]-points[0])*t
-            surface = self.view.pick_surface(*self.project(p))
-            if surface and (p-surface[1]) @ self.view.camera.direction > .05:
+            score = round(distance, 8), p @ self.view.camera.direction
+            if score >= best_score:
                 continue
             best = Hit(ref, [np.array([a, b])])
-            limit = distance
+            best_score = score
         return best
 
     def _hit(self, x, y):

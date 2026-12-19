@@ -7,21 +7,24 @@ import pyvista as pv
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QTreeWidgetItemIterator
-from vtkmodules.vtkRenderingCore import vtkCellPicker
+from vtkmodules.vtkRenderingCore import vtkCellPicker, vtkRenderer
 
 from .cadview import to_world
 from .document import outline
-from .sketch import materialize
+from .graphics import rgba, style
+from .sketch import materialize, position
 from .sketchcanvas import HOVER, NORMAL, SELECTED
+from .viewport import set_cell_colors
 
 
 HIDDEN = "#a3b3c6"
 
 
-def _mesh(sketch, frame, *, include_construction=False):
+def _mesh(sketch, frame, *, include_construction=False, cell_refs=None):
     """Batch all profile curves and isolated points into one pickable actor."""
     entities = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
     points, lines, vertices = [], [], []
+    curves, markers = [], []
     for entity in entities:
         # Explicit points are always construction geometry in the solver.
         if not include_construction and entity.get("construction") and entity["kind"] != "point":
@@ -31,6 +34,19 @@ def _mesh(sketch, frame, *, include_construction=False):
         points.extend(curve)
         cells = vertices if len(curve) == 1 else lines
         cells.extend([len(curve), *range(start, len(points))])
+        if entity["kind"] == "point":
+            markers.append(("p", entity["point"]))
+        else:
+            curves.append(("e", entity["id"]))
+    if cell_refs is not None:
+        # Endpoints and centers are normally editing handles. Draw them in
+        # 3D only when explicitly styled. VTK stores vertex cells first.
+        for ref in sketch.get("appearance", {}):
+            if ref[0] in ("p", "start", "end") and ref not in markers:
+                vertices.extend((1, len(points)))
+                points.append(position(sketch, ref))
+                markers.append(ref)
+        cell_refs.extend(markers + curves)
     if points:
         return pv.PolyData(to_world(frame, points), lines=np.asarray(lines, dtype=int),
                            verts=np.asarray(vertices, dtype=int))
@@ -45,6 +61,8 @@ class SketchDisplay(QObject):
         self.tree = window.tree
         self.tree_view = self.tree.viewport()
         self.actors = {}
+        self.cell_refs = {}
+        self.graphics = {}
         self.items = {}
         self.visible = {}
         self.selected = self.hovered = None
@@ -52,12 +70,67 @@ class SketchDisplay(QObject):
         self.hidden_by_body = set()
         self._history = None
         self._states = {}
+        # Keep the model's color but start a fresh depth buffer for sketches.
+        # Sketches still depth-test against each other, and the orientation
+        # marker occupies the next layer above them.
+        self.renderer = vtkRenderer()
+        self.renderer.SetLayer(1)
+        self.renderer.PreserveColorBufferOn()
+        self.renderer.PreserveDepthBufferOff()
+        self.renderer.InteractiveOff()
+        self.renderer.DrawOff()
+        self.renderer.SetActiveCamera(self.view.camera)
+        render_window = self.view.render_window
+        render_window.SetNumberOfLayers(max(3, render_window.GetNumberOfLayers()))
+        render_window.AddRenderer(self.renderer)
+        self._highlight = None
         self.picker = vtkCellPicker()
         self.picker.PickFromListOn()
         self.tree.setMouseTracking(True)
         self.view.interactor.setMouseTracking(True)
         for widget in (self.tree, self.tree_view, self.view.interactor):
             widget.installEventFilter(self)
+
+    def clear_highlight(self):
+        if self._highlight is not None:
+            self.renderer.RemoveActor(self._highlight)
+            self.view.overlays.remove(self._highlight)
+            self._highlight = None
+            if not self.actors:
+                self.renderer.DrawOff()
+
+    def clear(self):
+        self.clear_highlight()
+        self.picker.InitializePickList()
+        self.renderer.RemoveAllViewProps()
+        self.renderer.DrawOff()
+        self.actors.clear()
+        self.cell_refs.clear()
+
+    def dispose(self):
+        self.clear()
+        self.view.render_window.RemoveRenderer(self.renderer)
+
+    def reset_clipping_range(self):
+        # The main renderer cannot see the bounds of sketches on other
+        # planes. Include both layers in the shared camera's clipping range.
+        model = self.view.renderer
+        if not self.renderer.GetDraw():
+            model.ResetCameraClippingRange()
+            return
+        bounds = np.array([model.ComputeVisiblePropBounds(), self.renderer.ComputeVisiblePropBounds()])
+        bounds = bounds[bounds[:, 0] <= bounds[:, 1]]
+        if len(bounds):
+            low, high = bounds[:, ::2].min(axis=0), bounds[:, 1::2].max(axis=0)
+            model.ResetCameraClippingRange(np.column_stack((low, high)).ravel())
+
+    def _add_actor(self, mesh, *, pickable=True):
+        actor = pv.Actor(mapper=pv.DataSetMapper(mesh))
+        actor.prop.lighting = False
+        actor.pickable = pickable
+        self.renderer.AddActor(actor)
+        self.renderer.DrawOn()
+        return actor
 
     def _visibility(self):
         # History owns immutable document revisions. Keep visibility beside
@@ -90,11 +163,13 @@ class SketchDisplay(QObject):
         """Rebuild after a snapshot swap. A preview can move support frames,
         but only a committed feature may consume and hide its sketch.
         """
-        self.actors.clear()
-        self.picker.InitializePickList()
+        self.clear()
+        self.renderer.SetActiveCamera(self.view.camera)
+        self.view.renderer.axes_widget.GetRenderer().SetLayer(2)
         self.selected = self.hovered = None
         self.multiple.clear()
         self.visible = self._visibility()
+        self.graphics = self.window.history.document.appearance
         self.hidden_by_body = {s["id"] for s in self.window.history.document.sketches
                                if s.get("body_id", 0) in self.window.hidden_bodies}
         self.items = {}
@@ -110,22 +185,35 @@ class SketchDisplay(QObject):
             self.feature_selection_changed()
         self.view.redraw()
 
+    def _remove_actor(self, sid):
+        actor = self.actors.pop(sid)
+        self.cell_refs.pop(sid, None)
+        self.picker.DeletePickList(actor)
+        self.renderer.RemoveActor(actor)
+        if not self.actors:
+            self.renderer.DrawOff()
+
+    def refresh_markers(self, sketch_ids):
+        """Discard extra point cells after clearing endpoint or center styles."""
+        for sid in sketch_ids:
+            if sid in self.actors:
+                self._remove_actor(sid)
+                self._display(self.window.history.document.sketch(sid))
+
     def _display(self, sketch):
         sid = sketch["id"]
         hidden = sid in self.hidden_by_body
         if not hidden and self.visible[sid] and sid in self.view.snapshot["frames"]:
-            mesh = _mesh(sketch, self.view.snapshot["frames"][sid])
+            solved = self.view.snapshot.get("resolved_sketches", {}).get(sid, sketch)
+            solved = {**solved, "appearance": sketch.get("appearance", {})}
+            refs = self.cell_refs[sid] = []
+            mesh = _mesh(solved, self.view.snapshot["frames"][sid], cell_refs=refs)
             if mesh is not None:
-                actor = self.view.add_mesh(mesh, color=NORMAL, line_width=2, point_size=7,
-                                           lighting=False, reset_camera=False, render=False)
-                actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-                actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -4)
+                actor = self._add_actor(mesh)
                 self.actors[sid] = actor
                 self.picker.AddPickList(actor)
         elif sid in self.actors:
-            actor = self.actors.pop(sid)
-            self.picker.DeletePickList(actor)
-            self.view.remove_actor(actor, reset_camera=False, render=False)
+            self._remove_actor(sid)
         self._style(sid)
         for item in self.items[sid]:
             state = "Visible" if self.visible[sid] else "Hidden"
@@ -135,21 +223,39 @@ class SketchDisplay(QObject):
                 state += " · Isolated support"
             item.setToolTip(0, f"{state} — Space to toggle visibility. Double-click to edit.")
 
-    def _style(self, sid):
+    def set_graphics(self, properties, *, preview=False):
+        self.graphics = properties
+        for sid in self.actors:
+            self._style(sid, preview=preview)
+
+    def _style(self, sid, *, preview=False):
         if sid is None:
             return
         color, width = NORMAL, 2
         if not self.visible[sid] or sid in self.hidden_by_body:
             color = HIDDEN
-        elif sid == self.selected or sid in self.multiple:
+        elif not preview and (sid == self.selected or sid in self.multiple):
             color, width = SELECTED, 4
-        elif sid == self.hovered:
+        elif not preview and sid == self.hovered:
             color, width = HOVER, 3
+        tree_color = color
         if sid in self.actors:
-            prop = self.actors[sid].prop
+            actor = self.actors[sid]
+            actor.mapper.ScalarVisibilityOff()
+            prop = actor.prop
+            if color == NORMAL:
+                base = style(self.graphics, ("sketch", sid))
+                overrides = self.window.history.document.sketch(sid).get("appearance", {})
+                if overrides or base["transparency"]:
+                    colors = [rgba({**base, **overrides.get(ref, {})}) for ref in self.cell_refs[sid]]
+                    set_cell_colors(actor, np.asarray(colors, dtype=np.uint8))
+                color = base["color"]
+            # VTK line widths are physical pixels. Keep white contours
+            # legible over the light grey body on Retina displays.
+            width += max(0, self.view.devicePixelRatioF() - 1)
             prop.color, prop.line_width, prop.point_size = color, width, 5 + width
         for item in self.items[sid]:
-            item.setForeground(0, QBrush(QColor(color)))
+            item.setForeground(0, QBrush(QColor(tree_color)))
 
     def highlight_dependency(self, sid):
         """Preview even a consumed profile without changing its visibility or pick list."""
@@ -161,10 +267,8 @@ class SketchDisplay(QObject):
             return
         mesh = _mesh(sketch, history.snapshot["frames"][sid], include_construction=True)
         if mesh is not None:
-            actor = self.view.add_mesh(mesh, color=SELECTED, line_width=4, point_size=8,
-                                       lighting=False, pickable=False, reset_camera=False, render=False)
-            actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-            actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -5)
+            actor = self._highlight = self._add_actor(mesh, pickable=False)
+            actor.prop.color, actor.prop.line_width, actor.prop.point_size = SELECTED, 4, 8
             self.view.overlays.append(actor)
             self.view.redraw()
 
@@ -172,6 +276,7 @@ class SketchDisplay(QObject):
         """Keep the Part Design actors out of the Sketcher view."""
         self.view.pointer.cancel()
         self.hover(None)
+        self.renderer.DrawOff()
         for actor in self.actors.values():
             actor.SetVisibility(False)
 
@@ -302,11 +407,7 @@ class SketchDisplay(QObject):
         if not width or not height:
             return None
         self.picker.SetTolerance(6 * width / max(1, view.width()) / math.hypot(width, height))
-        if not self.picker.Pick(*view._display_xy(x, y), 0, view.renderer):
-            return None
-        point = np.asarray(self.picker.GetPickPosition())
-        surface = view.pick_surface(*view.qt_position(point))
-        if surface and np.dot(point - surface[1], view.camera.direction) > .05:
+        if not self.picker.Pick(*view._display_xy(x, y), 0, self.renderer):
             return None
         picked = self.picker.GetActor()
         sid = next((sid for sid, actor in self.actors.items() if actor == picked), None)

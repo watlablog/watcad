@@ -13,6 +13,7 @@ def assemble_snapshot(snapshot, hidden=()):
     always uses feature/role IDs or the original body data, even when hidden.
     """
     faces, edges, edge_owners, point_owners = [], [], [], []
+    boundaries, corners = [], []
     mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals", "edges", "corner_points")}
     for body_id, result in snapshot["bodies"].items():
         part = result["mesh"]
@@ -24,6 +25,8 @@ def assemble_snapshot(snapshot, hidden=()):
             raise ValueError("Incomplete body edge metadata.")
         faces.extend({**f, "body_id": body_id, "index": f["index"] + face_offset} for f in result["faces"])
         edges.extend(result["edge_refs"])
+        boundaries.extend(result.get("boundary_refs", [None] * len(part["edges"])))
+        corners.extend(result.get("corner_refs", [None] * len(part["corner_points"])))
         edge_owners.extend([body_id] * len(part["edges"]))
         # Coincident corners in distinct bodies remain independently selectable.
         point_owners.extend([body_id] * len(part["corner_points"]))
@@ -32,8 +35,12 @@ def assemble_snapshot(snapshot, hidden=()):
         mesh["triangles"].extend((np.asarray(part["triangles"]) + vertex_offset).tolist()
                                  if vertex_offset else part["triangles"])
         mesh["triangle_face_ids"].extend(i + face_offset for i in part["triangle_face_ids"])
-    return {**snapshot, "mesh": mesh if faces else None, "faces": faces, "edge_refs": edges,
-            "edge_body_ids": edge_owners, "point_body_ids": point_owners}
+    from .external import topology_keys
+    result = {**snapshot, "mesh": mesh if faces else None, "faces": faces, "edge_refs": edges,
+              "boundary_refs": boundaries, "corner_refs": corners,
+              "edge_body_ids": edge_owners, "point_body_ids": point_owners}
+    result["topology_keys"] = topology_keys(result)
+    return result
 
 
 @dataclass(frozen=True)

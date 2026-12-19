@@ -1,8 +1,10 @@
 """CAD viewport overlays, datum picking and a planar sketch input mode."""
 
+import sys
+
 import numpy as np
 import pyvista as pv
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from .references import PLANES
@@ -22,6 +24,7 @@ class CADViewport(Viewport):
     def __init__(self, parent=None):
         self.sketch_frame = None
         self._left_start = None
+        self._sketch_button = Qt.MouseButton.LeftButton
         self._left_moved = False
         self.sketch_editor = None
         self.sketch_display = None
@@ -37,6 +40,8 @@ class CADViewport(Viewport):
 
     def show_snapshot(self, snapshot):
         self.cancel_navigation()
+        if self.sketch_display:
+            self.sketch_display.clear()
         if self.preselection:
             self.preselection.clear()
         self.snapshot = snapshot
@@ -82,7 +87,9 @@ class CADViewport(Viewport):
         if self.preselection:
             self.preselection.clear()
         bounds = self.surface.bounds if self.data is not None else (-30, 30, -30, 30, -30, 30)
-        if self.sketch_editor is not None:
+        # In an empty Sketcher, frame the visible solid instead of an
+        # arbitrary square around the sketch origin.
+        if self.sketch_editor is not None and (self.sketch_editor.annotations.curves or self.data is None):
             self.sketch_editor.fit()
             return
         if self.sketch_display is not None and self.sketch_frame is None:
@@ -93,9 +100,22 @@ class CADViewport(Viewport):
         self.redraw()
 
     def clear_overlays(self):
+        if self.sketch_display:
+            self.sketch_display.clear_highlight()
         for actor in self.overlays:
             self.remove_actor(actor, reset_camera=False, render=False)
         self.overlays = []
+
+    def reset_clipping_range(self):
+        if self.sketch_display:
+            self.sketch_display.reset_clipping_range()
+        else:
+            super().reset_clipping_range()
+
+    def dispose(self):
+        if self.sketch_display and not self._disposed:
+            self.sketch_display.dispose()
+        super().dispose()
 
     def polyline(self, points, color="#ffd36b", width=2, opacity=1):
         points = np.asarray(points)
@@ -112,9 +132,11 @@ class CADViewport(Viewport):
         self.clear_overlays()
         self.sketch_frame = frame
         self.cancel_navigation()
-        if self.body_actor:
-            self.body_actor.prop.opacity = .2
-            self.edge_actor.prop.opacity = .3
+        if self.data is not None:
+            self.highlight_faces([])
+            if self.highlight_actor is not None:
+                self.remove_actor(self.highlight_actor, reset_camera=False, render=False)
+                self.highlight_actor = None
         for actor in self.datums.values():
             actor.SetVisibility(False)
         n = np.cross(frame["u"], frame["v"])
@@ -137,23 +159,46 @@ class CADViewport(Viewport):
         self._left_start = None
         self.clear_overlays()
 
-    @property
-    def rotation_enabled(self):
-        return self.sketch_frame is None
+    def redraw(self):
+        super().redraw()
+        editor = self.sketch_editor
+        if editor is not None and editor.update_transform():
+            editor.annotations.update()
 
-    def rotate(self, dx, dy):
-        if self.rotation_enabled:
-            super().rotate(dx, dy)
+    def normal_view(self):
+        if self.sketch_editor is None:
+            return
+        self.cancel_navigation()
+        frame = self.sketch_frame
+        n = np.cross(frame["u"], frame["v"])
+        xy = self.plane_coordinates(self.width() / 2, self.height() / 2)
+        if xy is not None:
+            center = to_world(frame, [xy])[0]
+        else:
+            # Edge-on, the centre ray has no unique intersection.
+            center = np.asarray(self.camera.focal_point)
+            center = center - n * np.dot(center-frame["o"], n)
+        self.camera.position = center + n * 300
+        self.camera.focal_point = center
+        self.camera.up = frame["v"]
+        self.rotation_center = center.copy()
+        self.redraw()
+        self.sketch_editor.feedback()
+
+    def pivot_at(self, x, y):
+        if self.sketch_editor is None:
+            return super().pivot_at(x, y)
+        xy = self.plane_coordinates(x, y)
+        if xy is None:
+            return self.rotation_center
+        return to_world(self.sketch_frame, [xy])[0]
 
     def plane_coordinates(self, x, y):
-        frame = self.sketch_frame
-        px, py = self._display_xy(x, y)
-        depth = self.display_position(frame["o"])[2]
-        self.renderer.SetDisplayPoint(px, py, depth)
-        self.renderer.DisplayToWorld()
-        point = np.array(self.renderer.GetWorldPoint())
-        offset = point[:3] / point[3] - frame["o"]
-        return float(np.dot(offset, frame["u"])), float(np.dot(offset, frame["v"]))
+        editor = self.sketch_editor
+        if editor is None:
+            return None
+        editor.update_transform()
+        return editor.unproject((x, y))
 
     def pick_datum(self, x, y):
         picker = vtkCellPicker()
@@ -168,6 +213,17 @@ class CADViewport(Viewport):
         return next((name for name, actor in self.datums.items() if actor == picker.GetActor()), None)
 
     def select_at(self, x, y):
+        if self.sketch_editor is not None:
+            # An empty Select press can become either a click or an orbit.
+            # Only release without dragging clears the sketch selection.
+            editor = self.sketch_editor
+            if (editor.tool == "Select" and not editor.projection.edge_on and not editor.input
+                    and not self.sketch_modifiers & (Qt.KeyboardModifier.ControlModifier |
+                                                     Qt.KeyboardModifier.MetaModifier |
+                                                     Qt.KeyboardModifier.ShiftModifier)):
+                editor.selection.clear()
+                editor.draw()
+            return
         if self.feature_view is not None:
             if not self.feature_view.click(x, y):
                 self.sketch_display.click(x, y)
@@ -181,7 +237,7 @@ class CADViewport(Viewport):
             return False
         kind = event.type()
         press, move, release = QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease
-        if self.sketch_frame is not None:
+        if self.sketch_editor is not None:
             if kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.UngrabMouse):
                 self._left_start = None
             if kind in (press, move, release, QEvent.Type.MouseButtonDblClick):
@@ -191,23 +247,38 @@ class CADViewport(Viewport):
             if self._left_start is not None:
                 if kind in (press, QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.NativeGesture):
                     return True
-                if kind == release and event.button() != Qt.MouseButton.LeftButton:
+                if kind == release and event.button() != self._sketch_button:
                     return True
                 if kind in (move, release):
                     self._left_moved |= (event.position() - self._left_start).manhattanLength() >= 4
                     if kind == release:
                         self._left_start = None
-                    self.sketch_pointer.emit("move" if kind == move else "release",
-                                             *self.plane_coordinates(event.position().x(), event.position().y()), self._left_moved)
+                    xy = self.plane_coordinates(event.position().x(), event.position().y())
+                    if xy is not None:
+                        self.sketch_pointer.emit("move" if kind == move else "release", *xy, self._left_moved)
                     return True
-            if (kind in (press, QEvent.Type.MouseButtonDblClick)
-                    and event.button() == Qt.MouseButton.LeftButton and not self.pointer.buttons):
+            if kind in (press, QEvent.Type.MouseButtonDblClick) and not self.pointer.buttons:
+                editor = self.sketch_editor
+                # macOS may deliver a physical Control-click as a right click.
+                if event.button() != Qt.MouseButton.LeftButton:
+                    control = (Qt.KeyboardModifier.ControlModifier if QCoreApplication.testAttribute(
+                        Qt.ApplicationAttribute.AA_MacDontSwapCtrlAndMeta) else Qt.KeyboardModifier.MetaModifier)
+                    if (sys.platform != "darwin" or event.button() != Qt.MouseButton.RightButton
+                            or not event.modifiers() & control or editor.tool not in ("Select", "constraints")):
+                        return super().eventFilter(obj, event)
                 self.setFocus()
                 self.cancel_navigation()
+                xy = self.plane_coordinates(event.position().x(), event.position().y())
+                if (xy is None or event.modifiers() & Qt.KeyboardModifier.AltModifier
+                        or (editor.tool == "Select" and editor.hit(xy) is None)):
+                    return super().eventFilter(obj, event)
                 self._left_start = event.position()
+                self._sketch_button = event.button()
                 self._left_moved = False
-                self.sketch_pointer.emit("press", *self.plane_coordinates(event.position().x(), event.position().y()), False)
+                self.sketch_pointer.emit("press", *xy, False)
                 return True
             if kind == move and not self.pointer.buttons and not self.navigating:
-                self.sketch_pointer.emit("hover", *self.plane_coordinates(event.position().x(), event.position().y()), False)
+                xy = self.plane_coordinates(event.position().x(), event.position().y())
+                if xy is not None:
+                    self.sketch_pointer.emit("hover", *xy, False)
         return super().eventFilter(obj, event)

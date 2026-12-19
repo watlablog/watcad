@@ -1,79 +1,115 @@
-"""Sketcher command groups. Main click uses the last command in each group."""
+"""Sketcher toolbar and repeatable commands in horizontal icon palettes."""
 
-from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QMenu, QToolButton
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtWidgets import QApplication, QCheckBox, QToolButton
 
-from .chrome import tool_icon
-from .sketchui import CONSTRAINTS, DIMENSIONS, SketchEditor
+from .chrome import ToolPalette, tool_icon
+from .sketchui import DIMENSIONS, SketchEditor
 
 
-SYMBOLS = {
-    "coincident": "⊙", "horizontal": "H", "vertical": "V", "parallel": "∥",
-    "perpendicular": "⊥", "concentric": "◎", "tangent": "T", "equal": "=",
-    "symmetry": "≡", "fix": "F", "length": "L", "distance": "↔", "dx": "ΔX",
-    "dy": "ΔY", "radius": "R", "diameter": "Ø", "angle": "∠", "numeric": "N",
-    "settings": "⚙",
+GEOMETRY = {
+    "line": "Line", "profile": "Profile", "rectangle": "Rectangle", "circle": "Circle",
+    "arc": "Arc", "point": "Point", "axis": "Construction Axis",
 }
 SETTINGS = (("Grid", "grid"), ("Auto Constraints", "auto"),
             ("Show Constraints", "show_constraints"), ("Show Dimensions", "show_dimensions"))
 
 
-def icon(key):
-    if key not in SYMBOLS:
-        return tool_icon(key.title())
-    pixmap = QPixmap(64, 64)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    with QPainter(pixmap) as painter:
-        font = painter.font()
-        font.setPixelSize(34 if len(SYMBOLS[key]) > 1 else 44)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QColor("#273a4a"))
-        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, SYMBOLS[key])
-    return QIcon(pixmap)
-
-
-def flyout(button):
-    menu = QMenu(button)
-    button.setMenu(menu)
-    menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: menu.move(
-        button.mapToGlobal(QPoint(-menu.sizeHint().width(), 0)))))
-    return menu
-
-
-class CommandButton(QToolButton):
-    def __init__(self, window, entries):
-        super().__init__(window.sketch_toolbar)
-        self.owner = window
-        self.entries = entries
-        self.setObjectName(next(iter(entries)).title() + "Palette")
-        self.setCheckable(True)
+class SketchButton(QToolButton):
+    def __init__(self, bar, name, title, repeat=None):
+        super().__init__(bar)
+        self.repeat_action = repeat
+        self.setObjectName(name)
+        self.setIcon(tool_icon(name))
+        self.setIconSize(bar.iconSize())
+        self.setToolTip(title)
+        self.setAccessibleName(title)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setFixedSize(44, 36)
-        self.choose(next(iter(entries)))
-        self.clicked.connect(lambda: window.set_sketch_tool(self.key))
-        if len(entries) > 1:
-            self.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-            menu = flyout(self)
-            for key, title in entries.items():
-                action = menu.addAction(icon(key), title)
-                action.triggered.connect(lambda checked=False, k=key: window.set_sketch_tool(k))
-
-    def choose(self, key):
-        self.key = key
-        self.setIcon(icon(key))
-        hint = "" if key == "Select" else " — Double-click to repeat, Esc to stop"
-        self.setToolTip(self.entries[key] + hint)
-        self.setAccessibleName(self.entries[key])
+        bar.addWidget(self)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.key != "Select":
+        if self.repeat_action and event.button() == Qt.MouseButton.LeftButton:
             self.setDown(False)
-            self.owner.set_sketch_tool(self.key, repeat=True)
+            self.repeat_action()
             event.accept()
-        else:
-            super().mouseDoubleClickEvent(event)
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+def _highlight(button, active, repeat):
+    # The opener's checked state belongs to the popup, independently of the
+    # command that is currently active on the canvas.
+    if (button.property("activeTool"), button.property("repeat")) == (active, repeat):
+        return
+    button.setProperty("activeTool", active)
+    button.setProperty("repeat", repeat)
+    button.style().unpolish(button)
+    button.style().polish(button)
+    button.update()
+
+
+class SketchPalette(ToolPalette):
+    """Resolve a click once, before a preselection can trigger a constraint."""
+
+    def __init__(self, window, title, entries):
+        opener = SketchButton(window.sketch_toolbar, title, title)
+        super().__init__(opener)
+        opener.setObjectName(title + "Palette")
+        self.window_owner = window
+        self.buttons = {}
+        self.pending = None
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.timeout.connect(self._accept)
+        opener.installEventFilter(self)
+        for key, label in entries.items():
+            action = QAction(tool_icon(key.title()), label, self)
+            action.setData(key)
+            action.setToolTip(label)
+            button = self.add_command(action, close_on_trigger=False)
+            self.buttons[key] = button
+            button.installEventFilter(self)
+            action.triggered.connect(lambda checked=False, b=button: self._choose(b))
+
+    def _choose(self, button):
+        # Commit as soon as the pointer leaves for the canvas. Keep the
+        # button depressed while a second click can still arrive on it.
+        self.pending = button
+        button.setDown(True)
+        self.timer.start(QApplication.doubleClickInterval())
+
+    def _accept(self, repeat=False):
+        if self.pending is None:
+            return
+        key = self.pending.defaultAction().data()
+        # A native popup can send a synchronous Leave as it disappears.
+        self._clear_pending()
+        self.hide()
+        self.window_owner.set_sketch_tool(key, repeat=repeat)
+
+    def eventFilter(self, obj, event):
+        if obj is self.opener:
+            if event.type() in (QEvent.Type.Hide, QEvent.Type.EnabledChange) and self.isVisible():
+                self.hide()
+        elif (event.type() == QEvent.Type.MouseButtonDblClick
+              and event.button() == Qt.MouseButton.LeftButton):
+            self.pending = obj
+            self._accept(repeat=True)
+            return True
+        elif obj is self.pending and event.type() == QEvent.Type.Leave:
+            self._accept()
+        return super().eventFilter(obj, event)
+
+    def _clear_pending(self):
+        self.timer.stop()
+        if self.pending is not None:
+            self.pending.setDown(False)
+            self.pending = None
+
+    def hideEvent(self, event):
+        self._clear_pending()
+        super().hideEvent(event)
 
 
 class SketchTools:
@@ -81,43 +117,62 @@ class SketchTools:
         self.window = window
         bar = window.sketch_toolbar
         bar.setStyleSheet("""
-            QToolButton:checked {background: #ffb553; border: 1px solid #965014;}
-            QToolButton[repeat="true"] {border: 2px solid #924000; background: #ff9d24;}
-            QToolButton::menu-button {width: 10px; border-left: 1px solid #b4bec9;}
-            QToolButton::menu-arrow {subcontrol-position: bottom right;}
+            QToolButton:checked { background: #bcd7ed; border: 1px solid #567c9e; }
+            QToolButton[activeTool="true"], QToolButton#Construction:checked {
+                background: #ffb553; border: 1px solid #965014;
+            }
+            QToolButton[repeat="true"] { border: 2px solid #924000; background: #ff9d24; }
+            QToolButton[activeTool="true"]:checked { border-color: #326f9f; }
         """)
-        self.buttons = []
-        for entries in (
-            {"Select": "Select / Edit"},
-            {"line": "Line", "profile": "Profile", "point": "Point", "axis": "Construction Axis"},
-            {"rectangle": "Rectangle"}, {"circle": "Circle", "arc": "Arc"},
-            DIMENSIONS, CONSTRAINTS, {"trim": "Quick Trim"},
-        ):
-            button = CommandButton(window, entries)
-            self.buttons.append(button)
-            bar.addWidget(button)
+        self.select = SketchButton(bar, "Select", "Select / Edit")
+        self.select.clicked.connect(lambda: window.set_sketch_tool("Select"))
+        self.palettes = {"Geometry": SketchPalette(window, "Geometry", GEOMETRY)}
+        self.dimension = SketchButton(bar, "Dimension", "Dimension",
+                                      lambda: window.set_sketch_tool("dimension", repeat=True))
+        self.dimension.clicked.connect(lambda: window.set_sketch_tool("dimension"))
+        self.constraints = SketchButton(bar, "Constraints", "Constraints")
+        self.constraints.clicked.connect(lambda: window.set_sketch_tool("constraints"))
+        self.trim = SketchButton(bar, "Trim", "Quick Trim", lambda: window.set_sketch_tool("trim", repeat=True))
+        self.trim.clicked.connect(lambda: window.set_sketch_tool("trim"))
         bar.addSeparator()
-        numeric = bar.addAction(icon("numeric"), "Numeric Input (N)")
-        numeric.triggered.connect(lambda: window.panel.numeric() if isinstance(window.panel, SketchEditor) else None)
-        self.construction = bar.addAction(tool_icon("Axis"), "Standard / Construction")
+        self.construction = bar.addAction(tool_icon("Construction"), "Standard / Construction")
         self.construction.setCheckable(True)
+        bar.widgetForAction(self.construction).setObjectName("Construction")
         self.construction.triggered.connect(lambda: window.panel.toggle_construction()
                                             if isinstance(window.panel, SketchEditor) else None)
-        settings = QToolButton(bar)
-        settings.setIcon(icon("settings"))
-        settings.setToolTip("Sketch Settings")
-        settings.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.settings = flyout(settings)
+        numeric = bar.addAction(tool_icon("Numeric"), "Numeric Input")
+        numeric.triggered.connect(lambda: window.panel.numeric() if isinstance(window.panel, SketchEditor) else None)
+        bar.addSeparator()
+        bar.addAction(window._action("Exit Sketcher", window.finish_sketch, icon="Exit"))
+        bar.addAction(window._action("Cancel Sketch", window.cancel_command, icon="Cancel"))
+
+    def add_settings(self, toolbar):
+        self.settings = QActionGroup(toolbar)
+        self.settings.setExclusive(False)
+        self.settings.addAction(toolbar.addSeparator())
         for label, attribute in SETTINGS:
-            action = self.settings.addAction(label)
+            action = self.settings.addAction(tool_icon(label), label)
+            action.setToolTip(label)
             action.setCheckable(True)
             action.setChecked(True)
             action.setData(attribute)
             action.toggled.connect(lambda checked, attr=attribute: self.toggle(attr, checked))
-        bar.addWidget(settings)
-        bar.addSeparator()
-        bar.addAction(window._action("Exit Sketcher", window.finish_sketch, icon="Exit"))
-        bar.addAction(window._action("Cancel Sketch", window.cancel_command, icon="Cancel"))
+            toolbar.addAction(action)
+
+    def add_radius_switch(self, toolbar):
+        self.preferences = QSettings("WATCAD", "WATCAD")
+        self.radius = QCheckBox("Radius (R)", toolbar)
+        self.radius.setChecked(self.preferences.value("sketch/radius", False, type=bool))
+        self.radius.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.radius.toggled.connect(self._change_radius)
+        self.radius_action = toolbar.addWidget(self.radius)
+        self.radius_action.setVisible(False)
+
+    def _change_radius(self, checked):
+        self.preferences.setValue("sketch/radius", checked)
+        editor = self.window.panel
+        if isinstance(editor, SketchEditor):
+            editor.dimensions.set_radius(checked)
 
     def toggle(self, attribute, checked):
         editor = self.window.panel
@@ -128,17 +183,19 @@ class SketchTools:
 
     def restore_settings(self, editor):
         for action in self.settings.actions():
-            setattr(editor, action.data(), action.isChecked())
+            if action.isCheckable():
+                setattr(editor, action.data(), action.isChecked())
 
     def sync(self, editor):
-        for button in self.buttons:
-            active = editor.tool in button.entries
-            if active and button.key != editor.tool:
-                button.choose(editor.tool)
-            button.setChecked(active)
-            repeat = active and editor.repeat
-            if button.property("repeat") != repeat:
-                button.setProperty("repeat", repeat)
-                button.style().unpolish(button)
-                button.style().polish(button)
+        self.construction.setEnabled(editor.tool != "constraints")
+        _highlight(self.select, editor.tool == "Select", False)
+        _highlight(self.dimension, editor.tool in DIMENSIONS, editor.tool in DIMENSIONS and editor.repeat)
+        _highlight(self.constraints, editor.tool == "constraints", False)
+        self.radius_action.setVisible(editor.dimensions.circle_mode)
+        _highlight(self.trim, editor.tool == "trim", editor.tool == "trim" and editor.repeat)
+        for palette in self.palettes.values():
+            active = editor.tool in palette.buttons
+            _highlight(palette.opener, active, active and editor.repeat)
+            for key, button in palette.buttons.items():
+                _highlight(button, key == editor.tool, key == editor.tool and editor.repeat)
         self.construction.setChecked(editor.construction)

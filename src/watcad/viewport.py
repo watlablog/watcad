@@ -16,18 +16,30 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 from .navigation import PointerState
 from .navigationoverlay import NavigationOverlay
 from .viewdata import DisplayData, Selection
+from .graphics import DEFAULTS, mesh_colors
 
-BODY_COLOR = np.array([174, 194, 208], dtype=np.uint8)
+BODY_COLOR = np.array(list(bytes.fromhex(DEFAULTS["body"][1:])), dtype=np.uint8)
 SELECTED_COLOR = np.array([255, 174, 60], dtype=np.uint8)
 AXES_VIEWPORT = (.78, .78, .98, .98)
 POINT_RADIUS = 7  # Hit radii in Qt logical pixels.
 EDGE_RADIUS = 6
 
 
+def set_cell_colors(actor, colors):
+    """Direct RGB(A) cell colors keep the actor pickable even at zero alpha."""
+    mapper = actor.mapper
+    mapper.dataset.cell_data["colors"] = colors
+    mapper.SetColorModeToDirectScalars()
+    mapper.SetScalarModeToUseCellFieldData()
+    mapper.SelectColorArray("colors")
+    mapper.ScalarVisibilityOn()
+
+
 class Viewport(QtInteractor):
     selection_changed = Signal(object)
     navigation_changed = Signal(bool)
     navigation_mode_changed = Signal(str)
+    context_clicked = Signal(float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent, auto_update=False, multi_samples=0)
@@ -80,8 +92,6 @@ class Viewport(QtInteractor):
     def _sync_navigation(self, mode=None, timeout=0):
         if mode is None:
             mode = self.pointer.mode
-            if mode == "rotate" and not self.rotation_enabled:
-                mode = None
         if timeout:
             self._pulse.start(timeout)
         else:
@@ -94,10 +104,6 @@ class Viewport(QtInteractor):
             self.navigation_changed.emit(self.navigating)
         self._apply_cursor()
         self.navigation_mode_changed.emit(mode or "")
-
-    @property
-    def rotation_enabled(self):
-        return True
 
     def cancel_navigation(self):
         self.pointer.cancel()
@@ -118,7 +124,12 @@ class Viewport(QtInteractor):
         self.surface.cell_data["face_id"] = data.face_ids.copy()
         self.surface.cell_data["Normals"] = data.normals.copy()
         self.surface.GetCellData().SetActiveNormals("Normals")
-        self.surface.cell_data["colors"] = np.tile(BODY_COLOR, (len(data.triangles), 1))
+        self.base_colors = np.tile(BODY_COLOR, (len(data.triangles), 1))
+        self.selected_cells = np.zeros(len(data.triangles), dtype=bool)
+        self.marker_colors = None
+        self._point_filter = False
+        self._styled_points = self._shown_points = ()
+        self.surface.cell_data["colors"] = self.base_colors.copy()
         self.body_actor = self.add_mesh(
             self.surface, scalars="colors", rgb=True, preference="cell", show_scalar_bar=False,
             show_edges=False, smooth_shading=False, ambient=.35, diffuse=.65,
@@ -148,22 +159,48 @@ class Viewport(QtInteractor):
         self.selection_changed.emit(None)
         self.redraw()
 
+    def set_graphics(self, snapshot, properties, *, preview=False):
+        if self.data is None:
+            return
+        self.base_colors = mesh_colors(snapshot, "face", properties)[self.data.face_ids]
+        self.marker_colors = mesh_colors(snapshot, "point", properties)
+        keys = snapshot.get("topology_keys", {}).get("point", ())
+        self._styled_points = tuple(i for i, key in enumerate(keys) if key in properties)
+        self._sync_markers(self._point_filter, recolor=True)
+        if self.data.edges:
+            set_cell_colors(self.edge_actor, mesh_colors(snapshot, "edge", properties))
+        if self.highlight_actor is not None:
+            self.highlight_actor.SetVisibility(not preview)
+        self._paint_faces(preview)
+
+    def _paint_faces(self, preview=False):
+        colors = self.base_colors.copy()
+        if not preview and self.selected_cells.any():
+            colors[self.selected_cells, :3] = SELECTED_COLOR
+            if colors.shape[1] == 4:
+                colors[self.selected_cells, 3] = 255
+        set_cell_colors(self.body_actor, colors)
+
+    def highlight_faces(self, ids):
+        self.selected_cells = np.isin(self.data.face_ids, ids)
+        self._paint_faces()
+
     def select(self, selection: Selection | None):
         if selection is not None and not self.data.accepts(selection, self.generation):
             return False
         self.selection = selection
-        colors = np.tile(BODY_COLOR, (len(self.data.triangles), 1))
+        self.selected_cells.fill(False)
         if self.highlight_actor is not None:
             self.remove_actor(self.highlight_actor, reset_camera=False, render=False)
             self.highlight_actor = None
         if selection is not None:
             if selection.kind == "face":
-                colors[self.data.face_ids == selection.index] = SELECTED_COLOR
+                self.selected_cells = self.data.face_ids == selection.index
             elif selection.kind == "point":
                 self.highlight_actor = self.point_highlight(selection.index, SELECTED_COLOR / 255., 11)
             elif selection.kind == "edge":
                 self.highlight_actor = self.edge_highlight(selection.index, SELECTED_COLOR / 255., 5)
-        self.surface.cell_data["colors"] = colors
+        self._paint_faces()
         self.selection_changed.emit(selection)
         self.redraw()
         return True
@@ -192,16 +229,31 @@ class Viewport(QtInteractor):
         return self._point_actor(self.data.corner_points[index:index + 1], color, size)
 
     def set_point_markers(self, enabled):
-        if enabled and self.data is not None and len(self.data.corner_points):
-            if self.point_markers is not None:
-                return
-            self.point_markers = self._point_actor(self.data.corner_points, "#ffffff", 5)
-        elif self.point_markers is not None:
+        if self._sync_markers(enabled):
+            self.render()
+
+    def _sync_markers(self, enabled, *, recolor=False):
+        if self.data is None:
+            return False
+        self._point_filter = enabled
+        # In All, keep deliberately styled vertices visible without exposing
+        # every corner just because the body itself has a custom color.
+        indices = self._styled_points if self.mode == "all" else ()
+        if enabled:
+            indices = range(len(self.data.corner_points))
+        if self._shown_points == indices and not recolor:
+            return False
+        if self.point_markers is not None and self._shown_points != indices:
             self.remove_actor(self.point_markers, reset_camera=False, render=False)
             self.point_markers = None
-        else:
-            return
-        self.render()
+        self._shown_points = indices
+        if indices:
+            rows = list(indices)
+            if self.point_markers is None:
+                self.point_markers = self._point_actor(self.data.corner_points[rows], "#ffffff", 5)
+            if self.marker_colors is not None:
+                set_cell_colors(self.point_markers, self.marker_colors[rows])
+        return True
 
     def display_position(self, point):
         self.renderer.SetWorldPoint(*point, 1.)
@@ -223,19 +275,20 @@ class Viewport(QtInteractor):
             return self.surface_picker.GetCellId(), np.array(self.surface_picker.GetPickPosition())
         return None
 
-    def set_rotation_center(self, x, y):
+    def pivot_at(self, x, y):
         hit = self.pick_surface(x, y)
         if hit:
-            self.rotation_center = hit[1]
-        else:
-            # In empty space, use the cursor point on the view plane through
-            # the current pivot.
-            px, py = self._display_xy(x, y)
-            depth = self.display_position(self.rotation_center)[2]
-            self.renderer.SetDisplayPoint(px, py, depth)
-            self.renderer.DisplayToWorld()
-            point = np.array(self.renderer.GetWorldPoint())
-            self.rotation_center = point[:3] / point[3]
+            return hit[1]
+        # In empty space use the view plane through the current pivot.
+        px, py = self._display_xy(x, y)
+        depth = self.display_position(self.rotation_center)[2]
+        self.renderer.SetDisplayPoint(px, py, depth)
+        self.renderer.DisplayToWorld()
+        point = np.array(self.renderer.GetWorldPoint())
+        return point[:3] / point[3]
+
+    def set_rotation_center(self, x, y):
+        self.rotation_center = self.pivot_at(x, y)
         # Translate the view without changing its orientation, distance or
         # scale, bringing the picked world point to the viewport's center.
         offset = self.rotation_center - np.array(self.camera.focal_point)
@@ -319,9 +372,12 @@ class Viewport(QtInteractor):
         self.rotation_center = np.array(self.camera.focal_point)
         self.redraw()
 
+    def reset_clipping_range(self):
+        self.renderer.ResetCameraClippingRange()
+
     def redraw(self):
         if not self._disposed:
-            self.renderer.ResetCameraClippingRange()
+            self.reset_clipping_range()
             self.render()
             if self.navigation.mode == "rotate":
                 # The circular guide is stationary. Only the projected triad moves.
@@ -409,6 +465,9 @@ class Viewport(QtInteractor):
         if kind == QEvent.Type.MouseButtonRelease:
             self.navigation_position = event.position()
             x, y = event.position().x(), event.position().y()
+            context = (event.button() == Qt.MouseButton.RightButton
+                       and self.pointer.buttons == {"right"} and not self.pointer.had_chord
+                       and not self.pointer.dragged and math.dist((x, y), self.pointer.origin) < self.pointer.threshold)
             action = self.pointer.release(buttons.get(event.button()), x, y)
             if action == "pivot":
                 self.set_rotation_center(x, y)
@@ -416,6 +475,8 @@ class Viewport(QtInteractor):
                 self._sync_navigation()
                 if action == "select":
                     self.select_at(x, y)
+                elif context:
+                    self.context_clicked.emit(x, y)
             return True
         if kind == QEvent.Type.Wheel:
             self.navigation_position = event.position()

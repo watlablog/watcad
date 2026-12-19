@@ -9,44 +9,157 @@ from PySide6.QtWidgets import (
 )
 
 
+# All glyphs use a 32-unit canvas, including the tree and cursor-sized variants.
+_INK = "#24394d"
+_BLUE = "#14669a"
+_COPPER = "#b35316"
+_GOLD = "#ffca5d"
+_CORNER = '<path d="M1 31v-8l8 8Z" fill="#20374c" stroke="none"/>'
+
+
+def _path(d, color=_INK, weight=2, fill="none"):
+    return f'<path d="{d}" stroke="{color}" stroke-width="{weight}" fill="{fill}"/>'
+
+
+def _nodes(*points):
+    return "".join(f'<circle cx="{x}" cy="{y}" r="2.5" fill="{_GOLD}"/>' for x, y in points)
+
+
+def _shaft(*sections):
+    # Paint each journal from back to front so the near shoulder conceals
+    # the neck of the following section. An inset journal denotes a groove.
+    shape = [
+        '<defs><linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0" stop-color="#efab3c"/><stop offset=".24" stop-color="#fff1a1"/>'
+        '<stop offset=".66" stop-color="#e7aa43"/><stop offset="1" stop-color="#9f5b21"/>'
+        '</linearGradient></defs><g transform="rotate(-29 16 16)" stroke-width="1.45">'
+    ]
+    for near, far, radius, inset in reversed(sections):
+        side = "#376989" if inset else "url(#metal)"
+        face = "#7db9d5" if inset else "#ffe297"
+        rx = .42 * radius
+        shape.append(
+            f'<path d="M{near} {16-radius}H{far}a{rx} {radius} 0 0 1 0 {2*radius}H{near}Z" fill="{side}"/>'
+            f'<ellipse cx="{near}" cy="16" rx="{rx}" ry="{radius}" fill="{face}"/>'
+        )
+    return "".join(shape) + "</g>"
+
+
+def _view_cube(face=None):
+    """Keep one orientation across the four view icons and light the selected face."""
+    planes = (("Top", "M3 9 16 2 29 9 16 16Z", "#e4f5ff"),
+              ("Front", "M3 9v14l13 7V16Z", "#8fcae8"),
+              ("Right", "M29 9v14l-13 7V16Z", "#4394c8"))
+    return "".join(_path(d, _INK, 1.7, _GOLD if name == face else shade) for name, d, shade in planes)
+
+
+_EYE = _path("M12 23Q21 11 30 23 21 35 12 23Z", _INK, 1.8, "#ffffff") + (
+    '<circle cx="21" cy="23" r="3" fill="#14669a" stroke="none"/>'
+)
+_RULER = _path("M5 6v19M27 6v19") + _path("M6 14h20M10 11l-4 3 4 3m12-6 4 3-4 3", _BLUE)
+_SHAPES = {
+    "Fit All": _path("M3 10V3h7m12 0h7v7M3 22v7h7m12 0h7v-7", _BLUE, 2.6)
+               + '<g transform="translate(6 6) scale(.625)">' + _view_cube() + "</g>",
+    "Normal View": _path("M3 27 10 14h19l-7 13Z", fill="#a9daf2")
+                   + _path("M16 20h5v-5", _BLUE, 1.8)
+                   + _path("M16 20V9h-5l5-7 5 7h-5", _INK, 2.2, _GOLD),
+    "Isometric": _view_cube(),
+    "Top": _view_cube("Top"),
+    "Front": _view_cube("Front"),
+    "Right": _view_cube("Right"),
+    "Grid": _path("M4 4h24v24H4Z", _INK, 1.8, "#f3f9fe")
+            + _path("M12 4v24M20 4v24M4 12h24M4 20h24", _BLUE, 1.6),
+    "Auto Constraints": _path("M5 5v21h22M5 18h8v8", _BLUE, 2.5)
+                        + _path("M18 3h9l-5 7h7L16 23l3-9h-6Z", _INK, 1.7, _GOLD),
+    "Show Constraints": _path("M5 4v19h8M5 14h7v7M16 6h12M16 11h12", _BLUE, 2.4) + _EYE,
+    "Show Dimensions": _path("M4 4v21M28 4v11") + _path("M5 10h22M10 6l-5 4 5 4M22 6l5 4-5 4", _BLUE, 2.3) + _EYE,
+    "Body": (
+        '<path d="M4 10 16 4 28 10 16 16Z" fill="#cdf3d0"/><path d="M4 10v13l12 6V16Z" fill="#6fbe99"/>'
+        '<path d="M16 16v13l12-6V10Z" fill="#399374"/>'
+        + _path("M24 2v10M19 7h10", "#f7fcff", 4) + _path("M24 2v10M19 7h10", _BLUE)
+    ),
+    "Sketch": _path("M5 7h20v19H5z", fill="#faf2ba") + _path("m11 23 13-17 3 3-13 17-4 1z", fill="#df934b"),
+    "Geometry": _path("M4 21 12 4 24 21Z", fill="#fff1a6") + '<circle cx="21" cy="17" r="8" fill="#92d4ed"/>' + _CORNER,
+    "Line": _path("M5 26 27 6", _BLUE, 2.5) + _nodes((5, 26), (27, 6)),
+    "Profile": _path("M4 24 9 6 25 9 28 21 17 27Z", _BLUE) + _nodes((4, 24), (9, 6), (25, 9), (28, 21), (17, 27)),
+    "Rectangle": _path("M5 7h22v18H5Z", _BLUE) + _path("M5 20h5v5", _INK, 1.4) + _nodes((5, 7), (27, 25)),
+    "Circle": '<circle cx="16" cy="16" r="11.5" fill="none" stroke="#14669a" stroke-width="2.2"/>' + _nodes((16, 16)),
+    "Arc": _path("M4 25A19 19 0 0 1 27 6", _BLUE, 2.5) + _nodes((4, 25), (27, 6)),
+    "Point": _path("M16 4v6m0 12v6M4 16h6m12 0h6", _BLUE) + '<circle cx="16" cy="16" r="4" fill="#ffca5d"/>',
+    "Axis": _path("M4 28 11 21M14 18l1-1M18 14 27 5M21 5h6v6", _BLUE, 2.5) + _nodes((5, 27)),
+    "Dimensions": _RULER + _path("M12 22h15v5H12zM17 22v2m5-2v2", _INK, 1.5, _GOLD) + _CORNER,
+    "Dimension": _RULER + _path("M14 20l12 5-6 1-2 5Z", _INK, 1.5, _GOLD),
+    "Length": _path("M8 27 27 8", _BLUE, 2.5) + _nodes((8, 27), (27, 8))
+              + _path("M3 20 20 3M3 15v5h5M15 3h5v5"),
+    "Distance": _path("M3 11 23 4M9 28l20-7", _BLUE, 2.4)
+                + _path("M13 8l6 16M11 13l2-5 5 3M14 21l5 3 2-5"),
+    "Dx": _path("M5 25V6M27 25V14", _BLUE) + _nodes((5, 6), (27, 14))
+          + _path("M5 22h22M10 19l-5 3 5 3M22 19l5 3-5 3"),
+    "Dy": _path("M6 5h19M14 27h11", _BLUE) + _nodes((6, 5), (14, 27))
+          + _path("M22 5v22M19 10l3-5 3 5M19 22l3 5 3-5"),
+    "Angle": _path("M16 4 4 26h24", _BLUE, 2.4) + _path("M11 13a15 15 0 0 1 8 13M16 11l-5 2 2 5M16 22l3 4 3-4"),
+    "Radius": _path("M4 21A13 13 0 1 1 28 21", _BLUE, 2.3)
+              + _path("M16 16 25 7M19 7h6v6M7 29v-8h3a2 2 0 0 1 0 4H7m3 0 3 4") + _nodes((16, 16)),
+    "Diameter": '<circle cx="16" cy="16" r="12" fill="none" stroke="#14669a" stroke-width="2.2"/>'
+                + _path("M8 24 24 8M18 8h6v6M8 18v6h6"),
+    "Constraints": _path("M5 5v17h23M5 14h8v8", _BLUE, 2.5)
+                   + _path("M17 9l4 4 8-9", _COPPER, 3),
+    "Coincident": _path("M4 4l12 12 12-6M16 16v12", _BLUE, 2.4)
+                  + '<circle cx="16" cy="16" r="5" fill="none" stroke="#b35316"/>' + _nodes((16, 16)),
+    "Horizontal": _path("M4 20h24", _BLUE, 2.6) + _nodes((4, 20), (28, 20)) + _path("M13 6v9m6-9v9m-6-5h6"),
+    "Vertical": _path("M12 4v24", _BLUE, 2.6) + _nodes((12, 4), (12, 28)) + _path("M18 11l4 10 4-10"),
+    "Parallel": _path("M5 27 15 5M17 27 27 5", _BLUE, 2.5) + _path("M6 14l5-1 2 5M18 14l5-1 2 5", _COPPER),
+    "Perpendicular": _path("M4 25h24M10 5v20", _BLUE, 2.6) + _path("M10 17h8v8", _COPPER),
+    "Concentric": '<circle cx="16" cy="16" r="12" fill="none" stroke="#14669a"/>'
+                  '<circle cx="16" cy="16" r="7" fill="none" stroke="#14669a"/>' + _nodes((16, 16)),
+    "Tangent": '<circle cx="16" cy="13" r="10" fill="none" stroke="#14669a" stroke-width="2"/>'
+               + _path("M4 23h24", _INK, 2.4) + _nodes((16, 23)),
+    "Equal": _path("M5 6h22M5 26h22", _BLUE, 2.6)
+             + _path("M12 3v6m8-6v6M12 23v6m8-6v6") + _path("M10 14h12m-12 4h12", _COPPER, 2.4),
+    "Symmetry": _path("M16 3v6m0 4v6m0 4v6")
+                + _path("M4 24h7V8ZM28 24h-7V8Z", _BLUE, 2, "#a4d9ee"),
+    "Fix": _path("M9 14V9a7 7 0 0 1 14 0v5", _INK, 2.6) + _path("M6 14h20v14H6z", fill=_GOLD)
+           + _path("M16 19v4", _INK, 3),
+    "Trim": _path("M6 4l15 18M26 4 11 22", _BLUE, 2.5) + _nodes((16, 16))
+            + '<circle cx="9" cy="25" r="4" fill="none"/><circle cx="23" cy="25" r="4" fill="none"/>',
+    "Construction": _path("M4 11h24", _BLUE, 2.4) + _path("M4 22h5m5 0h4m5 0h5", _BLUE, 2.4),
+    "Numeric": _path("M5 3h22v26H5z", fill="#f5f9fa") + _path("M9 7h14v5H9z", _BLUE, 1.6, "#a4d9ee")
+               + _path("M10 18h1m5 0h1m5 0h1M10 24h1m5 0h1m5 0h1", _INK, 3),
+    "SketchBasedFeatures": (
+        _path("m3 17 12-7 15 7-12 8z", fill="#bde3fa")
+        + _path("m9 7 8-4 10 5v10l-8 5-10-5z", fill="#e8bd69")
+        + _path("m9 7 10 5 8-4-10-5z", fill="#ffdf93")
+        + _path("M19 12v11") + _CORNER
+    ),
+    "Pad": (
+        _path("M3 15 16 9 29 15 16 21Z", fill="#ffdf8c")
+        + _path("M3 15v9l13 6v-9Z", fill="#eeb74b") + _path("M16 21v9l13-6v-9Z", fill="#bc7522")
+        + _path("M16 15V2m-5 5 5-5 5 5", "#fff8d3", 4.6) + _path("M16 15V2m-5 5 5-5 5 5", _BLUE, 2.6)
+    ),
+    "Pocket": (
+        _path("M2 14 16 7 30 14 16 21Z", fill="#ffe09a")
+        + _path("M2 14v9l14 7v-9Z", fill="#d3ad63") + _path("M16 21v9l14-7v-9Z", fill="#ae7e40")
+        + _path("M8 14 16 10 24 14 16 18Z", _INK, 1.3, "#244665")
+        + _path("M16 2v12m-4-5 4 5 4-5", "#fff8d3", 4.5) + _path("M16 2v12m-4-5 4 5 4-5", _BLUE, 2.5)
+    ),
+    "Shaft": _shaft((4, 12, 4.5, False), (12, 21, 9.5, False), (21, 28, 6, False)),
+    "Groove": _shaft((5, 12, 8, False), (12, 20, 5, True), (20, 27, 8, False)),
+    "Exit": _path("M5 5h14v22H5z", fill="#eddfb8") + _path("M13 16h15m-6-6 6 6-6 6", _BLUE, 2.6),
+    "Select": _path("m7 3 19 17-10 1-5 9z", fill="#faf2ba"),
+    "Cancel": _path("m7 7 18 18m0-18L7 25", "#b74739", 4),
+}
+
+
 def tool_icon(name):
-    shapes = {
-        "Body": '<path d="M4 10 16 4 28 10 16 16Z" fill="#cdf3d0"/><path d="M4 10v13l12 6V16Z" fill="#6fbe99"/><path d="M16 16v13l12-6V10Z" fill="#399374"/><path d="M24 2v10M19 7h10" stroke="#f7fcff" stroke-width="4"/><path d="M24 2v10M19 7h10" stroke="#256187" stroke-width="2"/>',
-        "Sketch": '<path d="M5 7h20v19H5z" fill="#faf2ba"/><path d="m11 23 13-17 3 3-13 17-4 1z" fill="#df934b"/>',
-        "Rectangle": '<path d="M5 8h22v17H5z" fill="none"/><path d="M5 21h4v4" fill="none"/>',
-        "Circle": '<circle cx="16" cy="16" r="11" fill="none"/><path d="M13 16h6m-3-3v6"/>',
-        "Profile": '<path d="M4 24 9 6 22 8 28 20 17 27z" fill="none"/>',
-        "Point": '<circle cx="16" cy="16" r="4" fill="#e8bd69"/><path d="M16 5v6m0 10v6M5 16h6m10 0h6"/>',
-        "Line": '<path d="m5 26 22-20"/><circle cx="5" cy="26" r="2" fill="#e8bd69"/><circle cx="27" cy="6" r="2" fill="#e8bd69"/>',
-        "Arc": '<path d="M5 25A17 17 0 0 1 27 6" fill="none"/><circle cx="5" cy="25" r="2"/><circle cx="27" cy="6" r="2"/>',
-        "Geometry": '<path d="M3 26 12 5 26 26Z" fill="#faf2ba"/><circle cx="22" cy="11" r="7" fill="#d6e7f6"/>',
-        "Constraints": '<path d="M4 10h24M4 23h24M12 6l-5 8m18 5-5 8" fill="none" stroke-width="2.5"/>',
-        "Dimension": '<path d="M6 5v23m20-23v23M6 13h20m-15-3-5 3 5 3m10-6 5 3-5 3" fill="none"/>',
-        "Operations": '<path d="m7 5 18 22m0-22L7 27"/><circle cx="7" cy="25" r="4" fill="#d6e7f6"/><circle cx="25" cy="25" r="4" fill="#d6e7f6"/>',
-        "Trim": '<path d="M3 16h9m8 0h9M12 6l8 20" fill="none"/><path d="M12 16h8" stroke="#b74739" stroke-width="3"/>',
-        "Axis": '<path d="M16 3v5m0 3v10m0 3v5M3 16h5m3 0h10m3 0h5" fill="none"/>',
-        "SketchBasedFeatures": (
-            '<path d="m3 17 12-7 15 7-12 8z" fill="#bde3fa"/>'
-            '<path d="m9 7 8-4 10 5v10l-8 5-10-5z" fill="#e8bd69"/>'
-            '<path d="m9 7 10 5 8-4-10-5z" fill="#ffdf93"/>'
-            '<path d="M19 12v11M4 18l14 8 11-7" fill="none" stroke="#226aa2" stroke-dasharray="3 2"/>'
-            '<path d="M2 30v-8l8 8Z" fill="#23394b" stroke="none"/>'
-        ),
-        "Pad": '<path d="m5 12 8-7 15 5v14l-8 5-15-5z" fill="#e8bd69"/><path d="m5 12 15 5 8-7m-8 7v12" fill="none"/>',
-        "Pocket": '<path d="m4 11 9-6 15 5v15l-8 4-16-5z" fill="#d2c5a2"/><path d="m9 13 6-4 7 3-6 4z" fill="#345c7b"/>',
-        "Shaft": '<path d="M9 8q14-8 14 7v9q-9 8-14 0z" fill="#e8bd69"/><path d="M16 2v28M3 15q0-10 8-11" fill="none"/>',
-        "Groove": '<path d="M8 6q15-5 16 2v18q-8 6-16 0z" fill="#d2c5a2"/><path d="M8 14q9 5 16 0v5q-8 5-16 0z" fill="#345c7b"/>',
-        "Exit": '<path d="M5 5h14v22H5z" fill="#eddfb8"/><path d="M13 16h15m-6-6 6 6-6 6" fill="none"/>',
-        "Select": '<path d="m7 3 19 17-10 1-5 9z" fill="#faf2ba"/>',
-        "Cancel": '<path d="m7 7 18 18m0-18L7 25" stroke="#b74739" stroke-width="4"/>',
-    }
-    body = shapes.get(name, '<path d="M5 5h22v22H5z" fill="#c9d6e1"/>')
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g stroke="#273a4a" stroke-width="1.7" stroke-linejoin="round">{body}</g></svg>'
-    pixmap = QPixmap(32, 32)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">'
+           f'<g stroke="{_INK}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'
+           f'{_SHAPES[name]}</g></svg>')
+    pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    QSvgRenderer(QByteArray(svg.encode())).render(painter)
-    painter.end()
+    with QPainter(pixmap) as painter:
+        QSvgRenderer(QByteArray(svg.encode())).render(painter)
+    # Render into physical pixels before tagging the 32-point Retina icon.
+    pixmap.setDevicePixelRatio(2)
     return QIcon(pixmap)
 
 
@@ -69,7 +182,7 @@ class ToolPalette(QFrame):
         row.setContentsMargins(2, 2, 2, 2)
         row.setSpacing(0)
 
-    def add_command(self, action):
+    def add_command(self, action, *, close_on_trigger=True):
         button = QToolButton(self)
         button.setDefaultAction(action)
         button.setIconSize(self.opener.iconSize())
@@ -77,7 +190,9 @@ class ToolPalette(QFrame):
         button.setAccessibleName(action.text())
         self.layout().addWidget(button)
         # Release the popup's input grab before opening a definition panel.
-        action.triggered.connect(self.hide)
+        if close_on_trigger:
+            action.triggered.connect(self.hide)
+        return button
 
     def _toggle(self, checked):
         if not checked:

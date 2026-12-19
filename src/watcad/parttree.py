@@ -154,7 +154,18 @@ class PartTree(QObject):
     def menu(self, pos):
         w = self.window
         item = self.tree.itemAt(pos)
-        if not item or w.state != "Idle" or w.busy:
+        if not item or w.state not in ("Idle", "Sketcher") or w.busy:
+            return
+        if w.state == "Sketcher":
+            key = item.data(0, ROLE)
+            if key[0] in ("part", "body", "feature", "sketch"):
+                menu = QMenu(self.tree)
+                menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                w.appearance.add_reset(menu, (key,))
+                if menu.isEmpty():
+                    menu.deleteLater()
+                else:
+                    menu.popup(self.tree.viewport().mapToGlobal(pos))
             return
         if not item.isSelected():
             self.tree.setCurrentItem(item)
@@ -177,6 +188,8 @@ class PartTree(QObject):
                 menu.addAction("Parents/Children...", lambda: w.show_parents(key))
             if kind in ("body", "part"):
                 menu.addAction("Properties", lambda: w.properties(ident))
+        if all(k[0] in ("part", "body", "feature", "sketch") for k in keys):
+            w.appearance.add_reset(menu, keys)
         if self.deletable():
             if not menu.isEmpty():
                 menu.addSeparator()

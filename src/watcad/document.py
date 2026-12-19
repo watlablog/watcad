@@ -104,6 +104,7 @@ class PartDocument:
     next_id: int = 1
     bodies: list[dict] = field(default_factory=lambda: [{"id": 0, "name": "PartBody"}])
     name_counters: dict[str, int] = field(default_factory=lambda: {"Body": 1})
+    appearance: dict[tuple, dict] = field(default_factory=dict)
 
     def clone(self):
         return deepcopy(self)
@@ -164,6 +165,10 @@ class PartDocument:
         previous.bodies = [b for b in previous.bodies if b["id"] < identifier]
         return previous
 
+    def before_sketch(self, identifier):
+        """A sketch may only reference topology created before its own step."""
+        return self.before_feature(identifier)
+
     def payload(self):
         seen = set()
         bodies = {b["id"] for b in self.bodies}
@@ -176,8 +181,11 @@ class PartDocument:
             owner = item.get("body_id", 0)
             if owner not in bodies or owner >= item["id"]:
                 raise ValueError(f"{item['name']}: Select an existing earlier body.")
-        feature_ids = {f["id"] for f in self.features}
+        feature_ids = {f["id"]: f.get("body_id", 0) for f in self.features}
         for sketch in self.sketches:
+            if sketch.get("external_refs"):
+                from .external import validate_sources
+                validate_sources(sketch, feature_ids)
             support = sketch["support"]
             if fixed_frame(support) is None:
                 source = support.get("feature")
@@ -187,6 +195,8 @@ class PartDocument:
                 from .sketch import validate, constraint_residual, ANGLE_TOL, DIST_TOL
                 validate(sketch)
                 for c in sketch["constraints"]:
+                    if c.get("reference"):
+                        continue
                     tolerance = ANGLE_TOL if c["kind"] in ("parallel", "perpendicular", "angle") else DIST_TOL
                     if np.max(np.abs(constraint_residual(sketch, c))) > tolerance:
                         raise ValueError("Solve the sketch constraints before building the model.")
@@ -266,6 +276,34 @@ def sample_document():
 
 
 def evaluate(document):
+    """Resolve projections in history order before building their consumers."""
+    linked = sorted(s["id"] for s in document.sketches if s.get("external_refs"))
+    if not linked:
+        return _evaluate_native(document)
+    from .external import resolve, validate_sources
+    draft = document.clone()
+    owners = {f["id"]: f.get("body_id", 0) for f in draft.features}
+    resolved = {}
+    previous_step = None
+    for sid in linked:
+        sketch = draft.sketch(sid)
+        validate_sources(sketch, owners)
+        if not any(ref.get("key") for ref in sketch["external_refs"].values()):
+            continue
+        # Adjacent sketches can share a source BRep. Resolving each new
+        # prefix after solving earlier sketches also updates any sweep axes.
+        step = max(fid for fid in owners if fid < sid)
+        if step != previous_step:
+            prefix = _evaluate_native(draft.before_sketch(sid))
+            previous_step = step
+        resolved[sid] = resolve(sketch, prefix)
+        sketch.update(resolved[sid])
+    snapshot = _evaluate_native(draft)
+    snapshot["resolved_sketches"] = resolved
+    return snapshot
+
+
+def _evaluate_native(document):
     from . import _watcad_native
     from .viewdata import DisplayData, assemble_snapshot
     features, sketches = document.payload()
@@ -289,11 +327,23 @@ def evaluate(document):
     return snapshot
 
 
+def _resolved_document(document, snapshot):
+    """Clone the actual solved revision including positions from the worker."""
+    draft = document.clone()
+    for sid, resolved in snapshot.get("resolved_sketches", {}).items():
+        sketch = draft.sketch(sid)
+        for field_name in ("points", "entities", "external_refs", "constraints"):
+            sketch[field_name] = deepcopy(resolved[field_name])
+    from .graphics import prune_appearance
+    prune_appearance(draft, snapshot)
+    return draft
+
+
 class History:
     """Only validated documents can enter the global undo stack."""
     def __init__(self, document, snapshot):
-        self.document, self.snapshot = document.clone(), snapshot
-        self.initial = document.clone()
+        self.document, self.snapshot = _resolved_document(document, snapshot), snapshot
+        self.initial = self.document.clone()
         self.undo_stack, self.redo_stack = [], []
         self.active_body_id = 0
         self.hidden_bodies = set()
@@ -310,8 +360,9 @@ class History:
         bodies = {b["id"] for b in document.bodies}
         if activate is not None and activate not in bodies:
             raise ValueError("The requested work body does not exist.")
+        resolved = _resolved_document(document, snapshot)
         self.undo_stack.append(self._entry())
-        self.document, self.snapshot = document.clone(), snapshot
+        self.document, self.snapshot = resolved, snapshot
         if activate is not None:
             self.active_body_id = activate
         elif self.active_body_id not in bodies:

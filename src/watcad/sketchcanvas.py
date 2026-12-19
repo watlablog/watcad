@@ -1,9 +1,9 @@
-"""Screen-space rendering for the normal-to-plane, parallel Sketcher camera."""
+"""Projected sketch geometry with pixel-sized interactive annotations."""
 
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
 from . import sketch as sk
@@ -22,6 +22,16 @@ SYMBOLS = {
 }
 SNAP_SYMBOLS = {**SYMBOLS, "origin": "⊕", "center": "◎", "intersection": "×",
                 "point": "●", "endpoint": "□"}
+
+
+def draw_text(painter, rect, text, color):
+    """Upright text with a glyph-sized shadow, leaving the scene visible."""
+    painter.save()
+    painter.setPen(QColor(9, 25, 40, 200))
+    painter.drawText(rect.translated(1, 1), Qt.AlignmentFlag.AlignCenter, text)
+    painter.setPen(QColor(color))
+    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+    painter.restore()
 
 
 def _scissors(ratio):
@@ -57,15 +67,28 @@ class SketchCanvas(QWidget):
     def refresh(self, sketch):
         if self.current is not sketch:
             self.current = sketch
-            self.curves = {e["id"]: e for e in sk.materialize(sketch)}
+            self.curves = {}
             self.handles = {sk.ORIGIN: [0., 0.]}
-            for key in sketch["points"]:
-                self.handles[("p", key)] = sketch["points"][key]
-            for e in sketch["entities"]:
-                if e["kind"] == "arc":
-                    for ref in sk.endpoints(sketch, ("e", e["id"])):
-                        self.handles[ref] = sk.position(sketch, ref)
+            self.circle_centers = {("p", e["center"]): ("e", e["id"])
+                                   for e in sketch["entities"] if e["kind"] == "circle"}
+            self._update_geometry(sketch)
         self.background = None
+        self.update()
+
+    def _update_geometry(self, sketch):
+        self.curves.update((e["id"], e) for e in sk.materialize(sketch))
+        for key, xy in sketch["points"].items():
+            self.handles[("p", key)] = xy
+        for e in sketch["entities"]:
+            if e["kind"] == "arc":
+                for ref in sk.endpoints(sketch, ("e", e["id"])):
+                    self.handles[ref] = sk.position(sketch, ref)
+
+    def preview_drag(self, part):
+        # A drag changes coordinates, never topology. Only replace the
+        # moving handles and curves, retaining the stationary pixmaps.
+        self.current = self.editor.drag.merge(part)
+        self._update_geometry(part)
         self.update()
 
     def point(self, xy):
@@ -88,50 +111,80 @@ class SketchCanvas(QWidget):
         elif curve["kind"] == "point":
             self.marker(painter, curve["points"][0], color)
         else:
-            r = curve["radius"] * self.editor.scale
-            center = self.point(curve["center"])
+            # Build a unit path in local H/V space. Qt arcs use a downward
+            # y axis, so negate angles before applying the plane transform.
+            box = QRectF(-1, -1, 2, 2)
+            path = QPainterPath()
             if curve["kind"] == "arc":
-                box = QRectF(center.x()-r, center.y()-r, 2*r, 2*r)
-                start = round(16 * math.degrees(curve["start"]))
-                painter.drawArc(box, start, round(16 * math.degrees(curve["end"])) - start)
+                start = -math.degrees(curve["start"])
+                path.arcMoveTo(box, start)
+                path.arcTo(box, start, -math.degrees(curve["end"] - curve["start"]))
             else:
-                painter.drawEllipse(center, r, r)
+                path.addEllipse(box)
+            (hx, hy), (vx, vy) = self.editor.projection.matrix.T * curve["radius"]
+            center = self.editor.screen(curve["center"])
+            painter.drawPath(QTransform(hx, hy, vx, vy, *center).map(path))
 
     def grid(self, painter):
         editor = self.editor
-        x, y = editor.screen((0, 0))
-        w, h = self.width(), self.height()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         if editor.grid:
-            step = editor.spacing * editor.scale
-            while step < 5:
-                step *= 5
-            for axis, (origin, length) in enumerate(((x, w), (y, h))):
-                for index in range(math.floor(-origin/step), math.ceil((length-origin)/step)):
-                    pos = round(origin + index*step)
-                    painter.setPen(QPen(QColor(190, 212, 237, 47 if index % 10 == 0 else 18), 0))
-                    painter.drawLine(*((pos, 0, pos, h) if axis == 0 else (0, pos, w, pos)))
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        for label, color, a, b, text in (
-            ("H", "#ffb290", (0, y), (w, y), (x+75, y-6)),
-            ("V", "#94eab4", (x, 0), (x, h), (x+6, y-75)),
-        ):
-            painter.setPen(QPen(QColor(color), 1))
-            painter.drawLine(QPointF(*a), QPointF(*b))
-            painter.drawText(QPointF(*text), label)
+            pens = [QPen(QColor(190, 212, 237, alpha), 1) for alpha in (10, 28)]
+            for a, b, major in editor.projection.grid_lines(self.width(), self.height(), editor.spacing):
+                painter.setPen(pens[major])
+                painter.drawLine(QPointF(*a), QPointF(*b))
+
+    def axis(self, painter, index, color="#ffdd52"):
+        projection = self.editor.projection
+        start = QPointF(*projection.origin)
+        tip, label = projection.axis(index)
+        end = QPointF(*tip)
+        delta = end - start
+        unit = delta / math.hypot(delta.x(), delta.y())
+        side = QPointF(-unit.y(), unit.x())
+        base = end - 10*unit
+        painter.save()
+        painter.setPen(QPen(QColor(color), 2))
+        painter.drawLine(start, base)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawPolygon(QPolygonF([end, base + side*3.5, base - side*3.5]))
+        font = painter.font()
+        font.setBold(True)
+        font.setPixelSize(13)
+        painter.setFont(font)
+        rect = QRectF(0, 0, 18, 18)
+        rect.moveCenter(QPointF(*label))
+        draw_text(painter, rect, "HV"[index], color)
+        painter.restore()
+        return rect
 
     def paint_static(self, painter):
         editor = self.editor
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.grid(painter)
+        self._paint_geometry(painter, moving=False)
+        self.axis_labels = [] if editor.projection.edge_on else [self.axis(painter, i) for i in (0, 1)]
+
+    def _paint_geometry(self, painter, *, moving):
+        editor = self.editor
+        affected = editor.drag.ids if editor.drag else ()
+        result = editor.constraint_panel.preview or editor.session.result
         for key, curve in self.curves.items():
-            color = NORMAL if key in editor.session.result.free else FIXED
+            if (key in affected) != moving:
+                continue
+            color = NORMAL if key in result.free else FIXED
             if curve.get("construction"):
                 color = HOVER
             self.curve(painter, curve, ERROR if key in editor.problem else color)
         painter.setPen(QPen(QColor(NORMAL), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        for xy in self.handles.values():
-            painter.drawPoint(self.point(xy))
-        editor.dimensions.paint(painter, self.current)
+        for (_, key), xy in self.handles.items():
+            if (key in affected) == moving:
+                painter.drawPoint(self.point(xy))
+
+    def selection_color(self, ref):
+        if self.editor.tool == "constraints" and self.editor.constraint_panel.axis_ref == ref:
+            return "#68f5ff"
+        return SELECTED
 
     def highlight(self, painter, ref, color):
         if ref in self.handles:
@@ -143,13 +196,8 @@ class SketchCanvas(QWidget):
             if c:
                 for target in c["refs"]:
                     self.highlight(painter, target, color)
-        elif ref in (sk.H_AXIS, sk.V_AXIS):
-            painter.setPen(QPen(QColor(color), 2))
-            x, y = self.editor.screen((0, 0))
-            if ref == sk.H_AXIS:
-                painter.drawLine(QPointF(0, y), QPointF(self.width(), y))
-            else:
-                painter.drawLine(QPointF(x, 0), QPointF(x, self.height()))
+        elif ref in (sk.H_AXIS, sk.V_AXIS) and not self.editor.projection.edge_on:
+            self.axis(painter, int(ref == sk.V_AXIS), color)
 
     def badge(self, painter, point, text, warning=False):
         width = painter.fontMetrics().horizontalAdvance(text) + 16
@@ -167,9 +215,10 @@ class SketchCanvas(QWidget):
         elif not warning and point.y() <= 34:
             y = point.y()+40
         box = QRectF(max(0, x), max(0, y), width, 23)
-        painter.fillRect(box, QColor("#9a292a") if warning else QColor(11, 31, 52, 224))
-        painter.setPen(QColor("#ecfaff"))
-        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        if warning:
+            painter.fillRect(box, QColor("#9a292a"))
+        draw_text(painter, box, text, "#ecfaff")
+        self.reserved.append(box)
 
     def symbol(self, painter, point, *, tool=None, snap=None):
         # Keep the tool and inference separated from the pointer and the value.
@@ -183,17 +232,17 @@ class SketchCanvas(QWidget):
         rect = QRectF(x, y, 20, 20)
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#e3edf6" if tool else "#123352"))
-        painter.drawRoundedRect(rect, 4, 4)
+        self.reserved.append(rect)
         if tool:
+            painter.setBrush(QColor("#e3edf6"))
+            painter.drawRoundedRect(rect, 4, 4)
             self.tool_icons[tool].paint(painter, rect.toRect())
         else:
-            painter.setPen(QColor(HOVER))
             font = painter.font()
             font.setBold(True)
             font.setPixelSize(14)
             painter.setFont(font)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, SNAP_SYMBOLS[snap])
+            draw_text(painter, rect, SNAP_SYMBOLS[snap], HOVER)
         painter.restore()
 
     def snap(self, painter, pick):
@@ -248,7 +297,8 @@ class SketchCanvas(QWidget):
                 if construction:
                     pen.setStyle(Qt.PenStyle.DashLine)
                 painter.setPen(pen)
-                painter.drawRect(QRectF(self.point(a), cursor).normalized())
+                painter.drawPolygon(QPolygonF([self.point(a), self.point((xy[0], a[1])),
+                                              cursor, self.point((a[0], xy[1]))]))
             elif tool in ("circle", "arc"):
                 center = editor.pending[0]
                 painter.setPen(QPen(QColor(HOVER), 1, Qt.PenStyle.DashLine))
@@ -295,20 +345,48 @@ class SketchCanvas(QWidget):
             self.background.setDevicePixelRatio(ratio)
             self.background.fill(Qt.GlobalColor.transparent)
             with QPainter(self.background) as painter:
-                font = painter.font()
-                font.setPointSize(10)
-                painter.setFont(font)
                 self.paint_static(painter)
+            # Cache annotations separately to break only their lines under
+            # transient values, leaving the underlying sketch intact.
+            self.labels = QPixmap(size)
+            self.labels.setDevicePixelRatio(ratio)
+            self.labels.fill(Qt.GlobalColor.transparent)
+            if not editor.projection.edge_on:
+                with QPainter(self.labels) as painter:
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    font = painter.font()
+                    font.setPixelSize(13)
+                    painter.setFont(font)
+                    fixed = (dict(self.current, constraints=editor.drag.stationary)
+                             if editor.drag else self.current)
+                    editor.dimensions.paint(painter, fixed, reserved=self.axis_labels)
+                    self.fixed_hits = editor.label_hits
         with QPainter(self) as painter:
             painter.drawPixmap(0, 0, self.background)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if editor.drag:
+                self._paint_geometry(painter, moving=True)
+            editor.relations.paint(painter)
             font = painter.font()
             font.setPointSize(11)
             painter.setFont(font)
             if editor.preselection and not editor.view.navigating:
                 self.highlight(painter, editor.preselection, HOVER)
             for ref in editor.selection:
-                self.highlight(painter, ref, SELECTED)
-            if not editor.view.navigating and (not editor.hover_hidden or editor.input):
-                self.preview(painter)
-                editor.dimensions.paint_preview(painter)
+                self.highlight(painter, ref, self.selection_color(ref))
+            self.reserved = []
+            if not editor.projection.edge_on:
+                preview = not editor.view.navigating and (not editor.hover_hidden or editor.input is not None)
+                if preview:
+                    self.preview(painter)
+                if editor.drag and editor.drag.moving:
+                    # Keep moving labels clear of stationary labels. The
+                    # cached dimension lines break under their new positions.
+                    moving = dict(self.current, constraints=editor.drag.moving)
+                    reserved = self.axis_labels + [rect for rect, _ in self.fixed_hits] + self.reserved
+                    font.setPixelSize(13)
+                    painter.setFont(font)
+                    editor.dimensions.paint(painter, moving, reserved=reserved)
+                    self.reserved.extend(rect for rect, _ in editor.label_hits)
+                    editor.label_hits = self.fixed_hits + editor.label_hits
+                editor.dimensions.paint_overlay(painter, self.labels, preview=preview, reserved=self.reserved)
