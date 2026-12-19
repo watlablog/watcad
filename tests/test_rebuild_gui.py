@@ -157,10 +157,11 @@ def test_unresolved_fillet_without_solutions_is_an_error(window):
 
 
 def test_vertical_after_top_and_side_warnings(window):
-    w, view = window, window.viewport
+    w = window
     doc, top = rounded_top()
     w._reset(doc)
     ready(w)
+    view = w.viewport
     # Round the entire end face, including its lower boundary.
     face, = [f for f in top["faces"] if f["planar"] and abs(f["frame"]["o"][0] - 100) < 1e-6
              and abs(f["frame"]["u"][0]) + abs(f["frame"]["v"][0]) < 1e-6]
@@ -208,10 +209,11 @@ def test_vertical_after_top_and_side_warnings(window):
 
 
 def test_fourth_fillet_on_bottom_face(window):
-    w, view = window, window.viewport
+    w = window
     doc, _ = before_bottom()
     w._reset(doc)
     ready(w)
+    view = w.viewport
     before = w.history.snapshot
     view.set_view("bottom")
     click(view, view.qt_position([50, 30, 0]))

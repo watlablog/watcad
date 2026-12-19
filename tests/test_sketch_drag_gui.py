@@ -32,9 +32,8 @@ def window():
     win = ViewerWindow()
     win.confirm_discard = lambda: True
     win.show()
-    wait_for(lambda: not win.busy and win.history)
     win.new_part()
-    wait_for(lambda: not win.busy)
+    wait_for(lambda: not win.busy and win.history)
     yield win
     win.close()
     app.processEvents()

@@ -65,8 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     verification = commands.add_parser("verify", help="Create three plate cases, images, and an HTML report")
     verification.add_argument("--output", type=Path, default=Path(".local/m1"))
-    viewer = commands.add_parser("view", help="Open the interactive plate viewer (requires the gui extra)")
-    viewer.add_argument("--holes", type=int, choices=(4,), default=4, help="Compatibility option: the editable four-hole sample")
+    viewer = commands.add_parser("view", help="Open the CAD workbench (requires the gui extra)")
+    viewer.add_argument("--holes", type=int, choices=(4,), help="Start with the editable four-hole sample")
     args = parser.parse_args(argv)
     try:
         if args.command == "view":

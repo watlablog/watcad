@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox
 
 from watcad import sketch as sk
 from watcad.document import PartDocument, rectangle
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 from watcad.viewdata import Selection
 
 
@@ -30,8 +30,7 @@ def ready(window):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["part-tree"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win

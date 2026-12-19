@@ -150,7 +150,7 @@ class DressUpCommand:
         w.rebuild_warning.display(None)
         w.preselection.clear()
         self.panel.set_preview(False)
-        if w.preview_active or w._source_snapshot is not w.reference_snapshot:
+        if w.preview_active or w.manager.active.source_snapshot is not w.reference_snapshot:
             w.preview_active = False
             w._show_snapshot(w.reference_snapshot)
             w.sketch_display.refresh()

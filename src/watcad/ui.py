@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import os
+from pathlib import Path
 import sys
 
 os.environ["QT_API"] = "pyside6"
@@ -15,25 +16,23 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import AppearanceController
-from .cadview import CADViewport, PLANES, to_world
-from .chrome import STANDARD_VIEWS, VIEW_MODES, SpecificationTree, ToolPalette, tool_icon
+from .cadview import PLANES, to_world
+from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, tool_icon
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
 from .dressupui import DressUpCommand
 from .dressuppanel import DressUpPanel
 from .panels import FeaturePanel
-from .partselection import PartSelection
-from .parttree import PartTree
+from .mdi import MdiWorkspace
+from .workspace import DocumentManager, WorkspaceSettings
 from .dependencies import Deletion
 from .dependencyui import DeleteDialog, ParentsDialog
 from .viewdata import assemble_snapshot
-from .preselection import Preselection
 from .featureview import FeatureView
-from .fileui import PartFiles
+from .fileui import PartFiles, _restore_view
 from .references import default_axis, prepare_reference, resolve_geometry
 from .sketch import materialize
 from .sketchui import SketchEditor
 from .sketchtools import SketchTools
-from .sketchdisplay import SketchDisplay
 from .worker import ModelingProcess
 
 
@@ -87,15 +86,17 @@ class _RebuildNotice(QToolBar):
 
 
 class ViewerWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, sample=False):
         super().__init__()
         # Closing also shuts down the modeling worker and VTK context. The
         # window cannot be reused, so release its native widgets as well.
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(1280, 820)
-        self.setWindowTitle("WATCAD — Part1")
-        self.history = None
-        self.items = {}
+        self.setWindowTitle("WATCAD")
+        self.setAcceptDrops(True)
+        self.settings = WorkspaceSettings()
+        self.manager = DocumentManager(self)
+        self.documents = self.manager.documents
         self.delete_dialog = self.parents_dialog = None
         self.panel = None
         self.feature_view = None
@@ -104,44 +105,88 @@ class ViewerWindow(QMainWindow):
         self.state = "Idle"
         self.busy = False
         self.preview_active = False
-        self.selected_support = None
-        self.selected_key = None
         self._syncing = False
         self._hint = None
         self._saved_mode = None
-        self.viewport = CADViewport(self)
-        self.setCentralWidget(self.viewport)
-        self.viewport.installEventFilter(self)
-        self.tree = SpecificationTree(self.viewport)
-        self.tree.currentItemChanged.connect(self._tree_selected)
-        self.tree.itemDoubleClicked.connect(self._edit_item)
-        self.tree.raise_()
-        self.viewport.selection_changed.connect(self._selection_changed)
-        self.viewport.plane_selected.connect(self._plane_selected)
-        self.viewport.sketch_pointer.connect(self._sketch_pointer)
         self.work_object = QLabel()
         self.work_object.setStyleSheet("color: #234c61; font-weight: bold; padding-right: 8px;")
         self.statusBar().addPermanentWidget(self.work_object)
-        self.selection_label = QLabel("No selection")
+        self.selection_label = QLabel()
         self.statusBar().addPermanentWidget(self.selection_label)
-        self.statusBar().addPermanentWidget(QLabel("  mm | Parallel  "))
+        self.units = QLabel("  mm | Parallel  ")
+        self.statusBar().addPermanentWidget(self.units)
         self.files = PartFiles(self)
         self._make_chrome()
-        self.sketch_display = SketchDisplay(self)
-        self.part_tree = PartTree(self)
-        self.part_selection = PartSelection(self)
         self._command_selection = ()
-        self.preselection = self.viewport.preselection = Preselection(self)
         self.appearance = AppearanceController(self)
         self.sketch_tools.add_radius_switch(self.appearance.toolbar)
-        self.viewport.navigation_changed.connect(self._navigation_changed)
-        self.viewport.navigation_mode_changed.connect(self._navigation_hint)
         self.kernel = ModelingProcess()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.kernel.poll)
         self.timer.timeout.connect(self.files.poll)
         self.timer.start(20)
-        self._reset(sample_document())
+        self._set_busy(False)
+        self._prompt()
+        if sample:
+            self.open_sample()
+
+    # Commands and the shared toolbars always resolve the active document at
+    # invocation time. No action retains a viewport after its tab is closed.
+    @property
+    def active_key(self):
+        return self.manager.active.key if self.manager.active else None
+
+    @property
+    def history(self):
+        return self.manager.active.history if self.manager.active else None
+
+    @property
+    def viewport(self):
+        return self.manager.active.viewport if self.manager.active else None
+
+    @property
+    def tree(self):
+        return self.manager.active.tree if self.manager.active else None
+
+    @property
+    def items(self):
+        return self.manager.active.items if self.manager.active else {}
+
+    @property
+    def sketch_display(self):
+        return self.manager.active.sketch_display if self.manager.active else None
+
+    @property
+    def preselection(self):
+        return self.manager.active.preselection if self.manager.active else None
+
+    @property
+    def part_tree(self):
+        return self.manager.active.part_tree if self.manager.active else None
+
+    @property
+    def part_selection(self):
+        return self.manager.active.part_selection if self.manager.active else None
+
+    @property
+    def selected_key(self):
+        return self.manager.active.selected_key if self.manager.active else None
+
+    @selected_key.setter
+    def selected_key(self, key):
+        self.manager.active.selected_key = key
+
+    @property
+    def selected_support(self):
+        return self.manager.active.selected_support if self.manager.active else None
+
+    @selected_support.setter
+    def selected_support(self, support):
+        self.manager.active.selected_support = support
+
+    @property
+    def visible_snapshot(self):
+        return self.manager.active.visible_snapshot if self.manager.active else None
 
     def _action(self, title, callback, shortcut=None, icon=None):
         action = QAction(tool_icon(icon) if icon else self.windowIcon(), title, self)
@@ -186,7 +231,12 @@ class ViewerWindow(QMainWindow):
                            'QToolButton#FeaturePalette[activeTool="true"], QToolButton#DressUpPalette[activeTool="true"] '
                            "{ background: #ffb553; border: 1px solid #965014; }"
                            "QStatusBar { background: #d6dbe2; color: #243448; }")
-        menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Help")}
+        menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Window", "Help")}
+        self.workspace = MdiWorkspace(self, menus["Window"])
+        self.setCentralWidget(self.workspace)
+        self.workspace.activated.connect(self.activate_document)
+        self.workspace.close_requested.connect(self.files.close_document)
+        self.workspace.blocked.connect(self._switch_blocked)
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
         self.open_action = self._action("Open…", self.files.open, QKeySequence.StandardKey.Open)
         self.sample_action = self._action("Open Four-Hole Sample", self.open_sample)
@@ -194,6 +244,11 @@ class ViewerWindow(QMainWindow):
         self.save_as_action = self._action("Save As…", lambda: self.files.save(save_as=True),
                                            QKeySequence.StandardKey.SaveAs)
         menus["File"].addActions([self.new_action, self.open_action, self.sample_action])
+        menus["File"].addSeparator()
+        self.close_action = self._action("Close", lambda: self.files.close_document(self.active_key),
+                                         QKeySequence.StandardKey.Close)
+        self.close_all_action = self._action("Close All", self.files.close_all)
+        menus["File"].addActions([self.close_action, self.close_all_action])
         menus["File"].addSeparator()
         menus["File"].addActions([self.save_action, self.save_as_action])
         menus["File"].addSeparator()
@@ -204,9 +259,10 @@ class ViewerWindow(QMainWindow):
         self.delete_action = self._action("Delete", self.delete_selected)
         self.delete_action.setEnabled(False)
         menus["Edit"].addAction(self.delete_action)
-        menus["Edit"].addAction(self._action("Properties", self.properties))
-        tree_action = self._action("Specification Tree", self.toggle_tree, QKeySequence("F3"))
-        menus["View"].addAction(tree_action)
+        self.properties_action = self._action("Properties", self.properties)
+        menus["Edit"].addAction(self.properties_action)
+        self.tree_action = self._action("Specification Tree", self.toggle_tree, QKeySequence("F3"))
+        menus["View"].addAction(self.tree_action)
         self.part_toolbar = QToolBar("Part Design", self)
         self.part_toolbar.setMovable(False)
         self.part_toolbar.setIconSize(QSize(26, 26))
@@ -246,19 +302,18 @@ class ViewerWindow(QMainWindow):
             }
         """)
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, view)
-        self.normal_action = self._action("Normal View", self.viewport.normal_view, icon="Normal View")
-        actions = [self._action("Fit All", self.viewport.fit, icon="Fit All"), self.normal_action]
+        self.normal_action = self._action("Normal View", lambda: self.viewport.normal_view(), icon="Normal View")
+        self.fit_action = self._action("Fit All", lambda: self.viewport.fit(), icon="Fit All")
+        actions = [self.fit_action, self.normal_action]
         menus["View"].addSeparator()
         menus["View"].addActions(actions)
         view.addActions(actions)
         view.addSeparator()
         self.standard_palette = self._view_palette(menus["View"], "Standard Views", STANDARD_VIEWS,
-                                                   self.viewport.set_view)
+                                                   lambda key: self.viewport.set_view(key))
         self.style_palette = self._view_palette(menus["View"], "View Mode", VIEW_MODES,
-                                                self.viewport.set_render_style)
-        self.viewport.standard_view_changed.connect(self._sync_standard_view)
-        self.viewport.render_style_changed.connect(self.style_palette.sync)
-        self.style_palette.sync(self.viewport.render_style)
+                                                self.set_render_style)
+        self._view_menus = [a for a in menus["View"].actions() if a.menu()]
         self.sketch_tools.add_settings(view)
         for action in view.actions():
             if action.text():
@@ -278,7 +333,7 @@ class ViewerWindow(QMainWindow):
         self.addToolBarBreak(Qt.ToolBarArea.BottomToolBarArea)
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, self.rebuild_warning)
         self.addAction(self._action("Cancel", self.escape, QKeySequence("Esc")))
-        menus["Tools"].addAction(self._action("Properties", self.properties))
+        menus["Tools"].addAction(self.properties_action)
         menus["Help"].addAction(self._action("Navigation", lambda: QMessageBox.information(
             self, "Navigation", "Select multiple objects with Ctrl or Command + click. Click again with the same key to remove one.\n"
             "Rotate: left drag, or middle + left/right drag.\n"
@@ -292,12 +347,10 @@ class ViewerWindow(QMainWindow):
             "Save As creates an independent part at a new location.")))
 
     def _layout_tree(self):
-        self.tree.setGeometry(12, 12, min(290, max(170, int(self.viewport.width() * .3))), max(100, self.viewport.height() - 24))
-        self.tree.raise_()
-        self.tree.schedule_mask()
+        if self.manager.active:
+            self.manager.active.layout_tree()
 
     def _layout_viewport(self):
-        self._layout_tree()
         # Tool windows do not move automatically when a warning takes space
         # from the bottom of the viewport. Keep its full message accessible.
         if isinstance(self.panel, DressUpPanel) and self.rebuild_warning.isVisible():
@@ -308,7 +361,7 @@ class ViewerWindow(QMainWindow):
                 self.panel.move(frame.topLeft())
 
     def eventFilter(self, obj, event):
-        if obj is self.viewport and event.type() == QEvent.Type.Resize:
+        if obj is self.viewport and event.type() == QEvent.Type.Resize and self.panel:
             QTimer.singleShot(0, self, self._layout_viewport)
         if (obj is self.viewport and event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape
                 and self.viewport.navigation.mode):
@@ -354,19 +407,65 @@ class ViewerWindow(QMainWindow):
                     self.panel.delete(); return True
         return False
 
+    def can_switch(self):
+        return (self.state == "Idle" and self.panel is None and not self.busy
+                and not self.files.active)
+
+    def _switch_blocked(self):
+        if not self.busy:
+            self.statusBar().showMessage("Finish or cancel the current command before switching documents.")
+
+    @staticmethod
+    def _drop_paths(event):
+        return [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+
+    def dragEnterEvent(self, event):
+        if any(path.suffix.lower() == ".watpart" for path in self._drop_paths(event)):
+            if self.can_switch():
+                event.setDropAction(Qt.DropAction.CopyAction)
+                event.accept()
+                return
+            self._switch_blocked()
+        event.ignore()
+
+    def dropEvent(self, event):
+        paths = self._drop_paths(event)
+        if self.can_switch() and any(path.suffix.lower() == ".watpart" for path in paths):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            self.files.open_paths(paths)
+        else:
+            event.ignore()
+
     def _set_busy(self, busy):
         self.busy = busy
+        self.workspace.set_locked(not self.can_switch())
+        has_document = self.history is not None
+        if not has_document:
+            self.style_palette.sync()
+            self.standard_palette.sync()
+        self.units.setVisible(has_document)
+        for bar in (self.appearance.toolbar, self.part_toolbar, self.view_toolbar):
+            bar.setEnabled(has_document)
         self.appearance.refresh()
-        if busy:
+        if busy and self.history:
             self.preselection.clear()
             if self.feature_view:
                 self.feature_view.clear_hover()
-        available = self.history is not None and not busy
+        available = has_document and not busy
         idle = self.panel is None and self.state == "Idle"
         self.body_action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and idle and self.part_tree.deletable())
-        for action in (self.new_action, self.open_action, self.sample_action, self.save_action, self.save_as_action):
-            action.setEnabled(available and idle)
+        for action in (self.new_action, self.open_action, self.sample_action):
+            action.setEnabled(self.can_switch())
+        for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
+            action.setEnabled(has_document and self.can_switch())
+        for action in (self.tree_action, self.fit_action, self.properties_action, *self._view_menus):
+            action.setEnabled(available)
+        for palette in (self.standard_palette, self.style_palette):
+            palette.opener.setEnabled(available)
+            for button in palette.buttons.values():
+                button.defaultAction().setEnabled(available)
         self.sketch_action.setEnabled(available and idle)
         defining = isinstance(self.panel, (FeaturePanel, DressUpPanel))
         for palette in (self.feature_palette, self.dressup_palette):
@@ -378,12 +477,12 @@ class ViewerWindow(QMainWindow):
             action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and (idle or isinstance(self.panel, (SketchEditor, DressUpPanel))))
         self._update_point_markers()
-        self.sketch_toolbar.setEnabled(not busy)
+        self.sketch_toolbar.setEnabled(available)
         in_sketch = isinstance(self.panel, SketchEditor)
         self.normal_action.setVisible(in_sketch)
-        self.normal_action.setEnabled(not busy)
+        self.normal_action.setEnabled(available)
         self.sketch_tools.settings.setVisible(in_sketch)
-        self.sketch_tools.settings.setEnabled(not busy)
+        self.sketch_tools.settings.setEnabled(available)
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
         if defining:
@@ -400,7 +499,11 @@ class ViewerWindow(QMainWindow):
             return
         self._set_busy(True)
         self.statusBar().showMessage(message)
+        key = self.active_key
+
         def completed(snapshot, error):
+            if key != self.active_key:
+                return
             self._set_busy(False)
             if error:
                 self._error(error)
@@ -450,15 +553,79 @@ class ViewerWindow(QMainWindow):
         self.statusBar().showMessage(message)
 
     def _reset(self, document):
-        def loaded(snapshot):
-            self.items = {}
-            self.history = History(document, snapshot)
-            self.state = "Idle"
-            self._selection_mode("all")
-            self._show_document()
+        if not self.can_switch():
+            return
+        if document.name == "Part1":
+            document.name = self.manager.next_name()
+        self._evaluate(document, lambda snapshot: self.add_document(History(document, snapshot)),
+                       f"Preparing {document.name}…")
+
+    def add_document(self, history, view=None):
+        part = self.manager.add(history)
+        self._hint = None
+        self.rebuild_warning.display(None)
+        self._selection_mode(self.settings.selection_mode)
+        if self.settings.style is None:
+            self.settings.style = view["style"] if view else "edges"
+        self.viewport.set_render_style(self.settings.style)
+        self.style_palette.sync(self.settings.style)
+        if view:
+            self.sketch_display.restore_visibility(view["visible_sketches"])
+        self._show_document()
+        if view:
+            _restore_view(self, view)
+        else:
             self.viewport.set_view("iso")
+        self._sync_standard_view(self.viewport.standard_view)
+        return part.key
+
+    def activate_document(self, key):
+        if key not in self.documents:
+            return False
+        if not self.can_switch() and self.files.action != "Open":
+            self._switch_blocked()
+            return False
+        if key == self.active_key:
+            self.workspace.activate(key)
+            return True
+        part = self.manager.activate(key)
+        self._hint = None
+        self.selection_label.setText(part.selection_text)
+        self._selection_mode(self.settings.selection_mode)
+        self._sync_standard_view(self.viewport.standard_view)
+        self.part_tree.style_bodies()
+        diagnostic, error, visible = part.notice
+        self.rebuild_warning.display(diagnostic, error=error, reopen=True)
+        self.rebuild_warning.setVisible(visible)
+        self.setWindowTitle(f"WATCAD — {part.label}")
+        self._set_busy(self.busy)
+        self._prompt()
+        return True
+
+    def remove_documents(self, keys):
+        if self.panel is not None:
+            self._end_panel()
+        next_key = self.manager.remove(keys)
+        if next_key is not None:
+            self.activate_document(next_key)
+        else:
+            self._hint = None
+            self.selection_label.clear()
+            self.work_object.clear()
+            self.rebuild_warning.display(None)
+            self._sync_standard_view("")
             self._set_busy(False)
-        self._evaluate(document, loaded, "Preparing Part1…")
+            self._prompt()
+        self.update_title()
+
+    def set_render_style(self, style):
+        if style == self.settings.style:
+            return
+        self.settings.style = style
+        self.style_palette.sync(style)
+        for part in self.documents.values():
+            if part.viewport.render_style != style:
+                part.viewport.set_render_style(style)
 
     @property
     def active_body_id(self):
@@ -470,8 +637,9 @@ class ViewerWindow(QMainWindow):
 
     def _show_snapshot(self, snapshot):
         self.part_selection.forget()
-        self._source_snapshot = snapshot
-        self.visible_snapshot = assemble_snapshot(snapshot, self.hidden_bodies) if self.hidden_bodies else snapshot
+        part = self.manager.active
+        part.source_snapshot = snapshot
+        part.visible_snapshot = assemble_snapshot(snapshot, self.hidden_bodies) if self.hidden_bodies else snapshot
         self.viewport.show_snapshot(self.visible_snapshot)
         self.appearance.render()
         diagnostics = snapshot.get("rebuild_diagnostics", {})
@@ -494,19 +662,19 @@ class ViewerWindow(QMainWindow):
         finally:
             self._syncing = False
         self.update_title()
-        self._set_busy(False)
+        self._set_busy(self.files.active)
         self._prompt()
 
     def update_title(self):
-        path = self.history.session.path
-        title = path.name if path else self.history.document.name
-        self.setWindowTitle(f"WATCAD — {title}{' *' if self.history.dirty else ''}")
+        self.manager.update_titles()
 
     def _prompt(self):
         self.appearance.refresh()
         if self.busy:
             return
-        if self.state == "Deleting":
+        if not self.history:
+            text = "Ready"
+        elif self.state == "Deleting":
             text = "Review the affected elements before deleting."
         elif self.state == "Dependencies":
             text = "Click a parent or child to highlight it. Double-click to follow the link."
@@ -582,7 +750,15 @@ class ViewerWindow(QMainWindow):
         self.viewport.mode = mode
 
     def _mode_changed(self):
+        if not self.history:
+            return
         self.viewport.mode = self.mode_combo.currentData()
+        if self.state == "Idle":
+            self.settings.selection_mode = self.viewport.mode
+            for part in self.documents.values():
+                if part.viewport is not self.viewport:
+                    part.viewport.mode = self.viewport.mode
+                    part.viewport.set_point_markers(self.viewport.mode == "point")
         self.viewport.cancel_navigation()
         if self.dressup_command:
             self.preselection.clear()
@@ -599,7 +775,11 @@ class ViewerWindow(QMainWindow):
         self._prompt()
 
     def _update_point_markers(self):
-        self.viewport.set_point_markers(self.mode_combo.isEnabled() and self.viewport.mode == "point")
+        if self.viewport is not None:
+            # A batch Open can switch documents while the combo is disabled.
+            # Leave the Point markers visible on every background part.
+            selecting = self.mode_combo.isEnabled() or self.files.active
+            self.viewport.set_point_markers(selecting and self.viewport.mode == "point")
 
     def point_label(self, index):
         owner = self.visible_snapshot["point_body_ids"][index]
@@ -745,6 +925,8 @@ class ViewerWindow(QMainWindow):
             self.mode_combo.setItemText(1, "Sketch")
             self.mode_combo.setItemData(1, "sketch")
         self._selection_mode("all")
+        for palette in self.sketch_tools.palettes.values():
+            self.viewport.installEventFilter(palette)
         self.viewport.enter_sketch(frame)
         self.panel = SketchEditor(sketch, self)
         self._prepare_sketch_sources(self.panel)
@@ -967,7 +1149,7 @@ class ViewerWindow(QMainWindow):
             self._evaluate(previous, prepared, "Preparing selectable geometry…")
             return
         snapshot = self.reference_snapshot if selecting else self.history.snapshot
-        if self.preview_active or self._source_snapshot is not snapshot:
+        if self.preview_active or self.manager.active.source_snapshot is not snapshot:
             self.preview_active = False
             self._show_snapshot(snapshot)
             self.sketch_display.refresh()
@@ -1002,6 +1184,8 @@ class ViewerWindow(QMainWindow):
         panel, self.panel = self.panel, None
         if isinstance(panel, SketchEditor):
             panel.shutdown()
+            for palette in self.sketch_tools.palettes.values():
+                self.viewport.removeEventFilter(palette)
             self.viewport.leave_sketch()
             camera, scale = self._before_sketch_camera
             self.viewport.camera_position = camera
@@ -1026,7 +1210,7 @@ class ViewerWindow(QMainWindow):
                 self.part_selection.restore(original)
 
     def escape(self):
-        if self.files.active:
+        if self.files.active or not self.history:
             return
         if self.delete_dialog:
             self.delete_dialog.reject()
@@ -1079,16 +1263,20 @@ class ViewerWindow(QMainWindow):
         return self.files.confirm_discard()
 
     def new_part(self):
-        if not self.busy and self.files.before_leaving(self.new_part):
+        if self.can_switch():
             self._reset(PartDocument())
 
     def open_sample(self):
-        if not self.busy and self.files.before_leaving(self.open_sample):
+        if self.can_switch():
             self._reset(sample_document())
 
     def toggle_tree(self):
+        if not self.history:
+            return
         self.preselection.clear()
-        self.tree.setVisible(not self.tree.isVisible())
+        self.settings.tree_visible = not self.settings.tree_visible
+        for part in self.documents.values():
+            part.tree.setVisible(self.settings.tree_visible)
 
     def insert_body(self):
         if self.state != "Idle" or self.busy or not self.history:
@@ -1133,7 +1321,7 @@ class ViewerWindow(QMainWindow):
         self.tree.setFocus()
 
     def delete_selected(self):
-        if not self.part_tree.deletable():
+        if not self.history or not self.part_tree.deletable():
             return
         self.preselection.clear()
         self.viewport.cancel_navigation()
@@ -1275,27 +1463,27 @@ class ViewerWindow(QMainWindow):
 
         chooser.currentIndexChanged.connect(update)
         update()
+        dialogs = self.manager.active.dialogs
+        dialogs.append(dialog)
+        dialog.finished.connect(lambda: dialogs.remove(dialog) if dialog in dialogs else None)
         dialog.show()
 
     def closeEvent(self, event):
-        if not self.files.before_leaving(self.close):
+        if not self.files.close_all(exiting=True):
             event.ignore()
             return
         self.timer.stop()
         self.files.pool.shutdown(wait=False)
-        self._end_panel()
         self.kernel.close()
-        self.viewport.dispose()
         super().closeEvent(event)
 
 
-def run(holes=4):
-    if holes != 4:
+def run(holes=None):
+    if holes not in (None, 4):
         raise ValueError("The CAD workbench provides the four-hole sample only.")
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("WATCAD")
-    window = ViewerWindow()
+    window = ViewerWindow(sample=holes == 4)
     window.show()
-    status = app.exec()
-    return status if window.history is not None else 1
+    return app.exec()

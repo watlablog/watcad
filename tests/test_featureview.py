@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 from watcad import sketch as sk
 from watcad.document import PartDocument, circle, rectangle, sample_document
 from watcad.featureview import _guides
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 
 def test_oblique_sweep_and_off_plane_revolution_guides():
@@ -46,8 +46,7 @@ def ready(window):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["watcad-feature-picking"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win

@@ -19,7 +19,7 @@ from watcad.document import PartDocument, rectangle
 from watcad.panels import FeaturePanel
 from watcad.sketchui import SketchEditor
 from watcad import sketch as sk
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 from watcad.viewdata import Selection
 
 
@@ -39,8 +39,7 @@ def app():
 
 @pytest.fixture
 def window(app):
-    window = ViewerWindow()
-    window.confirm_discard = lambda: True
+    window = sample_window()
     window.show()
     wait_ready(window)
     yield window
@@ -139,7 +138,7 @@ def test_pad_edit_preview_cancel_commit_and_undo(window):
 def test_new_part_numeric_sketch_pad_and_instruction(window):
     window.mode_combo.setCurrentIndex(window.mode_combo.findData("point"))
     window.new_part(); wait_ready(window)
-    assert window.mode_combo.currentData() == window.viewport.mode == "all"
+    assert window.mode_combo.currentData() == window.viewport.mode == "point"
     assert window.history.snapshot["metrics"] is None
     window.tree.setCurrentItem(window.items[("plane","XY")])
     window.start_sketch()

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication
 
 from watcad import sketch as sk
 from watcad.dimensions import _measure, _text
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 LEFT = Qt.MouseButton.LeftButton
 
@@ -38,8 +38,7 @@ def wait(win):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["constraint-test"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     wait(win)
     yield win

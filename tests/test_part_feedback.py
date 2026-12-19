@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 from watcad import sketch as sk
 from watcad.document import PartDocument, rectangle
 from watcad.featureview import _label_rect
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 from watcad.viewport import BODY_COLOR, SELECTED_COLOR
 
 
@@ -30,8 +30,7 @@ def ready(win):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["watcad-part-feedback"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win

@@ -13,7 +13,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 LEFT = Qt.MouseButton.LeftButton
 GROUPS = {
@@ -24,8 +24,7 @@ GROUPS = {
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["sketch-palette"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     deadline = time.monotonic() + 60
     while (win.busy or not win.history) and time.monotonic() < deadline:
@@ -361,6 +360,7 @@ def test_view_mode_actions_and_session_state(window):
     deadline = time.monotonic() + 60
     while window.busy and time.monotonic() < deadline:
         QTest.qWait(15)
-    assert not window.busy and view.data is None
+    assert not window.busy and window.viewport.data is None
+    assert view is not window.viewport and view.data is not None
     assert_current(palette, "soft")
-    assert view.render_style == "soft" and not window.history.undo_stack
+    assert view.render_style == window.viewport.render_style == "soft" and not window.history.undo_stack

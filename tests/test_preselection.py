@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from watcad.document import PartDocument, rectangle, sample_document
 from watcad.preselection import HOVER, UNAVAILABLE, support_error
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 from watcad.viewport import BODY_COLOR, SELECTED_COLOR
 
 
@@ -32,8 +32,7 @@ def ready(window):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["watcad-preselection"])
-    window = ViewerWindow()
-    window.confirm_discard = lambda: True
+    window = sample_window()
     window.show()
     ready(window)
     yield window

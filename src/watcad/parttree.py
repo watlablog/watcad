@@ -25,7 +25,7 @@ class PartTree(QObject):
     """Only deliberate tree selections can be removed with the keyboard."""
 
     def __init__(self, window):
-        super().__init__(window)
+        super().__init__(window.tree)
         self.window = window
         self.tree = tree = window.tree
         self.linked = False
@@ -61,7 +61,7 @@ class PartTree(QObject):
         with QSignalBlocker(self.tree):
             self.tree.set_linked(())
             self.tree.clear()
-            w.items = {}
+            w.items.clear()
             root = _row(self.tree, ("part", None), doc.name)
             w.items["part", None] = root
             font = root.font(0)
@@ -130,6 +130,8 @@ class PartTree(QObject):
                 and all(k[0] in ("body", "feature", "sketch") and k != ("body", 0) for k in keys))
 
     def explicit_selection(self, *_):
+        if self.tree is not self.window.tree:
+            return
         if self.linked:
             self.tree.set_linked(())
             self.refresh_timer.start(0)
@@ -139,7 +141,7 @@ class PartTree(QObject):
 
     def selection_changed(self):
         w = self.window
-        if w._syncing or w.state != "Idle" or w.busy or not w.history:
+        if self.tree is not w.tree or w._syncing or w.state != "Idle" or w.busy or not w.history:
             return
         self.explicit_selection()
         # Qt changes the current item and the selected rows separately.
@@ -148,7 +150,7 @@ class PartTree(QObject):
 
     def sync_selection(self):
         w = self.window
-        if w._syncing or w.state != "Idle" or w.busy or self.linked or not w.history:
+        if self.tree is not w.tree or w._syncing or w.state != "Idle" or w.busy or self.linked or not w.history:
             return
         rows = self.tree.selectedItems()
         if len(rows) < 2:
@@ -173,7 +175,7 @@ class PartTree(QObject):
     def menu(self, pos):
         w = self.window
         item = self.tree.itemAt(pos)
-        if not item or w.state not in ("Idle", "Sketcher") or w.busy:
+        if self.tree is not w.tree or not item or w.state not in ("Idle", "Sketcher") or w.busy:
             return
         if w.state == "Sketcher":
             key = item.data(0, ROLE)
@@ -224,7 +226,8 @@ class PartTree(QObject):
         menu.popup(self.tree.viewport().mapToGlobal(pos))
 
     def eventFilter(self, obj, event):
-        if event.type() != QEvent.Type.KeyPress or self.window.state != "Idle" or self.window.busy:
+        if (event.type() != QEvent.Type.KeyPress or self.tree is not self.window.tree
+                or self.window.state != "Idle" or self.window.busy):
             return False
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             if not event.isAutoRepeat() and self.deletable():

@@ -24,7 +24,7 @@ BUTTON = QMessageBox.StandardButton
 
 def ready(w):
     end = time.monotonic() + 60
-    while w.busy or w.files.active or not w.history:
+    while w.busy or w.files.active:
         assert time.monotonic() < end, w.statusBar().currentMessage()
         QTest.qWait(15)
     QApplication.processEvents()
@@ -34,20 +34,21 @@ def ready(w):
 def window(monkeypatch):
     app = QApplication.instance() or QApplication(["watcad-file"])
     monkeypatch.setattr(QMessageBox, "question", lambda *a: BUTTON.Cancel)
-    w = ViewerWindow()
+    w = ViewerWindow(sample=True)
     w.show()
     ready(w)
     yield w
     if w in app.topLevelWidgets():
         ready(w)
         w.confirm_discard = lambda: True
+        w.files.confirm_modified = lambda keys: []
         w.close()
     app.processEvents()
 
 
 def choose(monkeypatch, path):
-    for method in ("getOpenFileName", "getSaveFileName"):
-        monkeypatch.setattr(QFileDialog, method, lambda *a, **kw: (str(path), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a, **kw: ([str(path)] if path else [], ""))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(path), ""))
 
 
 def test_save_as_does_not_redirect_other_directory_entries_to_the_current_path(tmp_path):
@@ -116,6 +117,7 @@ def test_first_save_reopen_overwrite_and_fork(window, monkeypatch, tmp_path):
     choose(monkeypatch, moved)
     w.open_action.trigger()
     ready(w)
+    assert len(w.documents) == 2
     assert w.history.session.document_id == initial_id
     assert not w.history.undo_stack and not w.history.redo_stack
     assert w.windowTitle().endswith(moved.name) and w.items["part", None].text(0) == path.stem
@@ -150,12 +152,16 @@ def test_open_restores_appearance_visibility_camera_and_properties(window, tmp_p
     assert not w.history.dirty
     w.viewport.set_view("iso")
     w.viewport.set_render_style("edges")
+    w.close_action.trigger()
+    assert not w.documents
     w.new_part()
     ready(w)
     w.open_action.trigger()
     ready(w)
     assert w.history.session.path == path, w.statusBar().currentMessage()
     after = _capture_view(w)
+    # The workspace keeps its current style, even after closing the last document.
+    assert before.pop("style") == "soft" and after.pop("style") == "edges"
     for k in ("position", "focal_point", "up", "rotation_center"):
         assert np.allclose(before.pop(k), after.pop(k))
     assert before == after
@@ -178,17 +184,17 @@ def test_unsaved_prompts_and_conflict_never_lose_work(window, tmp_path, monkeypa
     w = window
     original = w.history
     w.insert_body()
-    w.new_part()  # Cancel
+    w.close_action.trigger()  # Cancel
     assert w.history is original
     monkeypatch.setattr(QMessageBox, "question", lambda *a: BUTTON.Save)
     choose(monkeypatch, "")
-    w.open_sample()
+    w.close_action.trigger()  # Save, then cancel the path chooser.
     assert w.history is original and original.dirty and not w.busy
-    path = tmp_path / "BeforeNew.watPart"
+    path = tmp_path / "BeforeClose.watPart"
     choose(monkeypatch, path)
-    w.new_part()
+    w.close_action.trigger()
     ready(w)
-    assert not w.history.document.features and path.is_file()
+    assert not w.documents and path.is_file()
     w.open_action.trigger()
     ready(w)
     assert w.history.document.bodies[-1]["name"] == "Body.2"
@@ -202,9 +208,14 @@ def test_unsaved_prompts_and_conflict_never_lose_work(window, tmp_path, monkeypa
     assert path.read_bytes() == b"modified elsewhere" and current.session.stamp == stamp
     assert current.dirty and w.history is current
     monkeypatch.setattr(QMessageBox, "question", lambda *a: BUTTON.Discard)
+    broken = tmp_path / "Broken.watPart"
+    shutil.copyfile(path, broken)
+    choose(monkeypatch, broken)
     w.open_action.trigger()
     ready(w)
     assert w.rebuild_warning.error and current.dirty and w.history is current
+    w.close_action.trigger()
+    assert not w.documents and path.read_bytes() == b"modified elsewhere"
     w.open_sample()
     ready(w)
     assert len(w.history.document.bodies) == 1 and w.history.session.path is None

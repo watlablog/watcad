@@ -23,7 +23,7 @@ class Preselection(QObject):
     """Transient display state only. Never change selection on a mouse move."""
 
     def __init__(self, window):
-        super().__init__(window)
+        super().__init__(window.viewport)
         self.window = window
         self.view = window.viewport
         self.tree = window.tree
@@ -37,7 +37,7 @@ class Preselection(QObject):
         w = self.window
         picking = w.state in ("Idle", "AwaitSupport") or (
             w.dressup_command and w.dressup_command.ready and not w.preview_active)
-        return picking and w.history and not w.busy and not self.view.navigating
+        return self.view is w.viewport and picking and w.history and not w.busy and not self.view.navigating
 
     def _side(self, key, x, y):
         """An adjacent face under the pointer defines Length 1, when available."""
@@ -217,6 +217,8 @@ class Preselection(QObject):
         return True
 
     def eventFilter(self, obj, event):
+        if self.view is not self.window.viewport:
+            return False
         kind = event.type()
         if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.Leave,
                     QEvent.Type.Wheel, QEvent.Type.NativeGesture, QEvent.Type.FocusOut,

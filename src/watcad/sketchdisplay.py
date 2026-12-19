@@ -54,7 +54,7 @@ def _mesh(sketch, frame, *, include_construction=False, cell_refs=None):
 
 class SketchDisplay(QObject):
     def __init__(self, window):
-        super().__init__(window)
+        super().__init__(window.viewport)
         self.window = window
         self.view = window.viewport
         self.view.sketch_display = self
@@ -433,7 +433,7 @@ class SketchDisplay(QObject):
 
     def eventFilter(self, obj, event):
         window = self.window
-        if window.busy or window.state not in ("Idle", "FeatureDefinition"):
+        if self.view is not window.viewport or window.busy or window.state not in ("Idle", "FeatureDefinition"):
             return False
         kind = event.type()
         if (kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space

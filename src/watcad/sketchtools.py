@@ -45,7 +45,6 @@ class SketchPalette(ToolPalette):
         self.window_owner = window
         self.click_time = QElapsedTimer()
         self.consume_release = False
-        window.viewport.installEventFilter(self)
         for key, label in entries.items():
             action = QAction(tool_icon(key.title()), label, self)
             action.setData(key)

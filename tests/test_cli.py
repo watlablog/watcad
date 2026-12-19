@@ -12,7 +12,7 @@ def test_view_dispatch_defaults_and_validation(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "watcad.ui", SimpleNamespace(run=lambda count: holes.append(count) or 0))
     assert main(["view"]) == 0
     assert main(["view", "--holes", "4"]) == 0
-    assert holes == [4, 4]
+    assert holes == [None, 4]
     with pytest.raises(SystemExit) as error:
         main(["view", "--holes", "2"])
     assert error.value.code == 2

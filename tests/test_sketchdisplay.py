@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 from watcad import sketch
 from watcad.document import PartDocument, circle, rectangle
 from watcad.sketchdisplay import HIDDEN, HOVER, NORMAL, SELECTED
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 
 def ready(window):
@@ -30,8 +30,7 @@ def ready(window):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["watcad-test"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win
@@ -67,7 +66,7 @@ def test_curve_hover_click_deselect_and_space(window):
                                             none, none, Qt.KeyboardModifier.NoModifier))
     assert layer.actors[first].prop.color.hex_rgb == HOVER
     assert item.foreground(0).color().name() == HOVER
-    assert "Sketch.1 / PartBody / Part1" in window.statusBar().currentMessage()
+    assert f"Sketch.1 / PartBody / {window.history.document.name}" in window.statusBar().currentMessage()
     QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=edge)
     assert window.tree.currentItem() is item
     assert window.selected_key == ("sketch", first)
@@ -229,8 +228,9 @@ def test_feature_preview_commit_history_and_manual_visibility(window):
     assert set(layer.actors) == {first}
     window.open_sample()
     ready(window)
-    assert window.mode_combo.currentData() == window.viewport.mode == "all"
-    assert not layer.actors
+    assert window.mode_combo.currentData() == window.viewport.mode == "point"
+    assert not window.sketch_display.actors
+    assert set(layer.actors) == {first}
 
 
 def test_context_menu_and_hidden_sketch_on_moving_support(window):

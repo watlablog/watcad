@@ -18,7 +18,7 @@ from watcad import sketch as sk
 from watcad.document import PartDocument
 from watcad.external import topology_key
 from watcad.sketchcanvas import HOVER
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 from watcad.viewdata import Selection
 from watcad.viewport import BODY_COLOR, SELECTED_COLOR
 
@@ -34,8 +34,7 @@ def ready(window):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["watcad-appearance"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win
@@ -222,7 +221,7 @@ def test_body_in_sketch_local_history_cancel_and_empty_exit(window):
 
 
 def test_sketch_line_and_point_mixed_selection_and_3d_colors(window):
-    w, view, bar = window, window.viewport, window.appearance
+    w = window
     doc = PartDocument()
     profile = sk.normalize(doc.add_sketch({"plane": "XY"}, []))
     line = sk.add_line(profile, [20, 10], [40, 16], auto=False)
@@ -230,6 +229,7 @@ def test_sketch_line_and_point_mixed_selection_and_3d_colors(window):
     doc.sketches[0] = profile
     w._reset(doc)
     ready(w)
+    view, bar = w.viewport, w.appearance
     w._open_sketch(None, profile["id"])
     ready(w)
     editor = w.panel

@@ -16,7 +16,7 @@ from watcad import sketch as sk
 from watcad.chrome import VIEW_MODES
 from watcad.document import sample_document
 from watcad.external import topology_key
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 
 def ready(window):
@@ -30,8 +30,7 @@ def ready(window):
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication(["watcad-view-modes"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win
@@ -245,7 +244,10 @@ def test_hidden_preview_and_new_part_keep_mode(window):
     v.set_render_style("hidden")
     window.new_part()
     ready(window)
+    plate = v
+    v = window.viewport
+    assert plate is not v and plate.data is not None
     assert v.data is None and v.hidden_lines.actor is None and v.render_style == "hidden"
     for name in VIEW_MODES:
         v.set_render_style(name)
-        assert v.render_style == name
+        assert v.render_style == plate.render_style == name

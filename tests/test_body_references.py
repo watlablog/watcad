@@ -118,11 +118,10 @@ def window():
     pytest.importorskip("PySide6")
     pytest.importorskip("pyvistaqt")
     from PySide6.QtWidgets import QApplication
-    from watcad.ui import ViewerWindow
+    from gui_helpers import sample_window
 
     app = QApplication.instance() or QApplication(["body-picking"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win

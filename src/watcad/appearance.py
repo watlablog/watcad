@@ -32,8 +32,6 @@ def _swatch(color):
 class AppearanceController:
     def __init__(self, window):
         self.window = window
-        self.view = window.viewport
-        self.view.context_clicked.connect(self.context_menu)
         self._rendered = self._bodies = self._selection = None
         self._preview = None
         bar = self.toolbar = QToolBar("Graphic Properties", window)
@@ -78,8 +76,12 @@ class AppearanceController:
         bar.addWidget(self.percent)
 
     @property
+    def view(self):
+        return self.window.viewport
+
+    @property
     def editor(self):
-        return self.view.sketch_editor
+        return self.view.sketch_editor if self.view is not None else None
 
     def _properties(self):
         original = self.window.history.document.appearance
@@ -119,6 +121,8 @@ class AppearanceController:
         return tuple(keys) if all(k[0] in ("body", "sketch") for k in keys) else ()
 
     def targets(self):
+        if not self.window.history:
+            return ()
         body = self.target.currentData()
         return (("body", body),) if body is not None else self._selected()
 
@@ -130,6 +134,10 @@ class AppearanceController:
 
     def refresh(self, *_):
         w = self.window
+        if not w.history:
+            self._selection = self._bodies = self._rendered = self._preview = None
+            with QSignalBlocker(self.target):
+                self.target.clear()
         active = self._can_edit()
         self.target.setEnabled(active)
         if active:

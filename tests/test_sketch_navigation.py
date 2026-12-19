@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication
 
 from watcad import sketch as sk
 from watcad.cadview import to_world
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 
 LEFT, MID, RIGHT = Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton
@@ -34,8 +34,7 @@ def ready(window):
 @pytest.fixture(scope="module")
 def window():
     app = QApplication.instance() or QApplication(["watcad-sketch-navigation"])
-    win = ViewerWindow()
-    win.confirm_discard = lambda: True
+    win = sample_window()
     win.show()
     ready(win)
     yield win

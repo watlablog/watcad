@@ -1,11 +1,16 @@
-"""File commands for the single-document workbench."""
+"""Batch open, transactional saves and deferred close for Part workspaces."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from html import escape
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QDialog, QDialogButtonBox, QFileDialog, QLabel, QListWidget, QListWidgetItem,
+    QMessageBox, QVBoxLayout,
+)
 
 from .partfile import save_candidate
 from .session import mark_saved
@@ -34,7 +39,6 @@ def _capture_view(w):
 
 def _restore_view(w, view):
     viewport = w.viewport
-    viewport.set_render_style(view["style"])
     viewport.camera_position = (view["position"], view["focal_point"], view["up"])
     viewport.camera.parallel_projection = True
     viewport.camera.parallel_scale = view["parallel_scale"]
@@ -75,17 +79,7 @@ class PartFiles:
     def active(self):
         return self.action is not None
 
-    def before_leaving(self, resume):
-        """Allow the caller to continue now, or resume only after a successful save."""
-        if self.active:
-            return False
-        choice = self.window.confirm_discard()
-        if choice == BUTTON.Save:
-            self.save(after=resume)
-            return False
-        return bool(choice)
-
-    def confirm_discard(self):
+    def _discard_draft(self):
         w = self.window
         if w.state == "AwaitSupport":
             w.cancel_command()
@@ -96,15 +90,120 @@ class PartFiles:
             if answer != BUTTON.Discard:
                 return False
             w.cancel_command()
+        return True
+
+    def confirm_discard(self):
+        w = self.window
+        if not self._discard_draft():
+            return False
         if not w.history or not w.history.dirty:
             return True
-        answer = QMessageBox.question(w, "Unsaved changes", "Save changes to the current part?",
+        name = w.history.session.path or w.history.document.name
+        answer = QMessageBox.question(w, "Unsaved changes", f"<p>Save changes to “{escape(str(name))}”?</p>",
                                       BUTTON.Save | BUTTON.Discard | BUTTON.Cancel, BUTTON.Save)
         return answer if answer == BUTTON.Save else answer == BUTTON.Discard
 
+    def confirm_modified(self, keys):
+        """Return the keys to save, [] to discard all, or None to cancel."""
+        dialog = QDialog(self.window)
+        dialog.setWindowTitle("Save Modified Documents")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Select the documents to save."))
+        parts = QListWidget()
+        parts.setMinimumWidth(440)
+        for key in keys:
+            history = self.window.documents[key].history
+            path = history.session.path
+            label = f"{path.name}  —  {path.parent}" if path else history.document.name
+            item = QListWidgetItem(label, parts)
+            item.setToolTip(str(path) if path else label)
+            item.setCheckState(Qt.CheckState.Checked)
+        layout.addWidget(parts)
+        layout.addWidget(QLabel("Unchecked changes will be discarded."))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        save = buttons.addButton("Save Selected", QDialogButtonBox.ButtonRole.AcceptRole)
+        discard = buttons.addButton("Discard All", QDialogButtonBox.ButtonRole.DestructiveRole)
+        layout.addWidget(buttons)
+
+        def selected():
+            return [key for row, key in enumerate(keys)
+                    if parts.item(row).checkState() == Qt.CheckState.Checked]
+
+        parts.itemChanged.connect(lambda item: save.setEnabled(bool(selected())))
+        save.setDefault(True)
+        save.clicked.connect(dialog.accept)
+        discard.clicked.connect(lambda: dialog.done(BUTTON.Discard.value))
+        buttons.rejected.connect(dialog.reject)
+        try:
+            result = dialog.exec()
+            if result == QDialog.DialogCode.Accepted:
+                return selected()
+            return [] if result == BUTTON.Discard.value else None
+        finally:
+            dialog.deleteLater()
+
+    def close_document(self, key):
+        w = self.window
+        if key not in w.documents or not w.can_switch():
+            return False
+        return self._close([key], exiting=False)
+
+    def close_all(self, *, exiting=False):
+        w = self.window
+        if self.active or w.busy or (not exiting and not w.can_switch()):
+            return False
+        if exiting and w.state in ("Dependencies", "Deleting"):
+            # Dismiss the modal review while its owning viewport still exists.
+            w.escape()
+        return self._close(list(w.documents), exiting=exiting)
+
+    def _close(self, keys, *, exiting):
+        """Do not remove any view until every requested save has succeeded."""
+        w = self.window
+        if not keys:
+            return True
+        if len(keys) > 1 and not self._discard_draft():
+            return False
+        dirty = [key for key in keys if w.documents[key].history.dirty]
+        if len(dirty) > 1:
+            to_save = self.confirm_modified(dirty)
+            if to_save is None:
+                return False
+        elif dirty or w.panel is not None or w.state == "AwaitSupport":
+            if dirty and dirty[0] != w.active_key and not w.activate_document(dirty[0]):
+                return False
+            answer = w.confirm_discard()
+            if answer not in (True, BUTTON.Discard, BUTTON.Save):
+                return False
+            if w.panel is not None or w.state == "AwaitSupport":
+                w.cancel_command()
+            to_save = dirty if answer == BUTTON.Save else []
+        else:
+            to_save = []
+        if not to_save:
+            w.remove_documents(keys)
+            return True
+
+        remaining = iter(to_save)
+
+        def save_next():
+            key = next(remaining, None)
+            if key is None:
+                w.remove_documents(keys)
+                if exiting:
+                    w.close()
+                return
+            if key != w.active_key and not w.activate_document(key):
+                return
+            self.save(after=save_next)
+
+        save_next()
+        return False
+
     def _begin(self, action, text):
         w = self.window
-        w.viewport.cancel_navigation()
+        if w.active_key is not None:
+            w.viewport.cancel_navigation()
         self.action = action
         w._set_busy(True)
         w.statusBar().showMessage(text)
@@ -139,48 +238,104 @@ class PartFiles:
                 return
             callback(result)
 
-    def _ready(self):
-        w = self.window
-        return w.history is not None and w.state == "Idle" and not w.busy and w.panel is None
+    def _existing(self, path, *, exclude=None):
+        """An open path stays reserved, even after an external replacement."""
+        for key, part in self.window.documents.items():
+            current = part.history.session.path
+            if current is None or key == exclude:
+                continue
+            if current == path:
+                return key
+            try:
+                if path.samefile(current):
+                    return key
+            except FileNotFoundError:
+                continue
+        return None
 
     def open(self):
-        if not self._ready():
-            return
-        current = self.window.history.session.path
-        name, _ = QFileDialog.getOpenFileName(self.window, "Open Part", str(current.parent) if current else "",
-                                              PART_FILTER + ";;All files (*)")
-        if not name:
-            return
-        path = Path(name)
-        if self.before_leaving(lambda: self._load(path)):
-            self._load(path)
-
-    def _load(self, path):
         w = self.window
-        self._begin("Open", f"Opening {path.name} and rebuilding features…")
+        if not w.can_switch():
+            return
+        current = w.history.session.path if w.history else None
+        names, _ = QFileDialog.getOpenFileNames(w, "Open Parts", str(current.parent) if current else "",
+                                                PART_FILTER + ";;All files (*)")
+        self.open_paths(names)
 
-        def completed(result, error):
-            if error or result is None:
-                self._error(error or "The part could not be rebuilt.")
+    def open_paths(self, paths):
+        """The modeling worker replaces pending requests, so send only one at a time."""
+        w = self.window
+        paths = [Path(path).absolute() for path in paths]
+        if not paths or not w.can_switch():
+            return
+        pending = enumerate(paths, 1)
+        errors, warnings = [], []
+        self._begin("Open", "Opening parts…")
+
+        def load_next():
+            for index, path in pending:
+                w.statusBar().showMessage(f"Opening {index} of {len(paths)} — {path.name}…")
+                try:
+                    if path.suffix.lower() != ".watpart" or path.is_symlink():
+                        raise ValueError("Select an original .watPart file.")
+                    existing = self._existing(path)
+                except (OSError, ValueError) as error:
+                    errors.append(f"{path.name} — {error}")
+                    continue
+                if existing is not None:
+                    w.activate_document(existing)
+                    continue
+                w.kernel.open_part(path, partial(completed, path))
                 return
-            history, view = result
-            w.items = {}
-            w.history = history
-            w.part_selection.forget()
-            w._selection_mode("all")
-            w.sketch_display.restore_visibility(view["visible_sketches"])
-            w.rebuild_warning.display(None)
-            w._show_document()
-            _restore_view(w, view)
-            self._finish(f"Opened {path.name}")
+            self._finish(f"Opened {len(paths) - len(errors)} of {len(paths)}.")
+            if errors or warnings:
+                self._report_open(errors, warnings)
 
-        w.kernel.open_part(path, completed)
+        def completed(path, result, error):
+            if error or result is None:
+                errors.append(f"{path.name} — {error or 'The part could not be rebuilt.'}")
+            else:
+                history, view = result
+                for part in w.documents.values():
+                    session = part.history.session
+                    if session.document_id == history.session.document_id:
+                        warnings.append(f"{path.name} and {session.path}")
+                        break
+                w.add_document(history, view)
+            load_next()
+
+        load_next()
+
+    def _report_open(self, errors, duplicates):
+        """Keep a long list of failed paths from stretching the workbench."""
+        lines = errors[:3]
+        if len(errors) > len(lines):
+            lines.append(f"{len(errors) - len(lines)} more files could not be opened.")
+            dialog = QDialog(self.window)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.setWindowTitle("Files That Could Not Be Opened")
+            layout = QVBoxLayout(dialog)
+            failures = QListWidget()
+            failures.addItems(errors)
+            layout.addWidget(failures)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.resize(620, 320)
+            dialog.show()
+        if duplicates:
+            details = f"{duplicates[0]} share the same document ID." if len(duplicates) == 1 else (
+                f"{len(duplicates)} files have the same document ID as another open part.")
+            lines.append(("Warning — " if errors else "") + details + " Use Save As to create an independent part.")
+        self.window.rebuild_warning.display("\n".join(lines), error=bool(errors), reopen=True)
 
     def save(self, *, save_as=False, after=None):
-        if not self._ready():
-            return
         w = self.window
-        history = w.history
+        if w.active_key is None or not w.can_switch():
+            return
+        key = w.active_key
+        part = w.documents[key]
+        history = part.history
         current = history.session.path
         path = current
         if save_as or not current:
@@ -191,20 +346,22 @@ class PartFiles:
             if not name:
                 return
             try:
-                path = _save_path(Path(name), current)
+                path = _save_path(Path(name).absolute(), current)
+                if self._existing(path, exclude=key) is not None:
+                    raise ValueError(f"{path.name} is already open. Choose a different file name or location.")
             except (OSError, ValueError) as error:
                 self._error(error)
                 return
         self._begin("Save", f"Saving {path.name}…")
-        view = _capture_view(w)
+        view = _capture_view(part)
 
         def saved(result):
             record, stamp = result
             mark_saved(history, path, record, stamp)
-            w.items["part", None].setText(0, history.document.name)
-            w.tree.schedule_mask()
+            part.items["part", None].setText(0, history.document.name)
+            part.tree.schedule_mask()
             w.update_title()
-            if w.rebuild_warning.error:
+            if w.rebuild_warning.error or (path != current and isinstance(w.rebuild_warning.diagnostic, str)):
                 diagnostics = history.snapshot.get("rebuild_diagnostics", {})
                 w.rebuild_warning.display(diagnostics[max(diagnostics)] if diagnostics else None)
             self._finish(f"Saved {path.name}")

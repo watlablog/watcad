@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from watcad.document import rectangle, sample_document
-from watcad.ui import ViewerWindow
+from gui_helpers import sample_window
 
 
 def ready(window):
@@ -32,8 +32,7 @@ def window(monkeypatch):
     # Exceptions in a Qt signal or event filter can bypass pytest.
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda kind, exc, tb: errors.append(exc))
-    window = ViewerWindow()
-    window.confirm_discard = lambda: True
+    window = sample_window()
     window.show()
     ready(window)
     yield window
@@ -218,13 +217,14 @@ def test_ordered_mixed_dress_up_preview_cancel_and_undo(window, kind):
 
 
 def test_mixed_target_body_and_point_exclusions(window):
-    w, view = window, window.viewport
+    w = window
     doc = sample_document()
     other = doc.add_body()["id"]
     sketch = doc.add_sketch({"plane": "XY"}, [rectangle(120, 10, 30, 40)], body_id=other)
     doc.add_feature("Pad", sketch["id"], length=5, body_id=other)
     w._reset(doc)
     ready(w)
+    view = w.viewport
     view.set_view("top")
     click(view, view.qt_position([120, 30, 5]))
     click(view, view.qt_position([100, 60, 10]), Qt.KeyboardModifier.ControlModifier)
