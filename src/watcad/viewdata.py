@@ -6,6 +6,16 @@ from typing import Literal
 import numpy as np
 
 
+def _edge_flags(mesh, key):
+    # Legacy snapshots have no edge classification. Keep every edge visible.
+    flags = mesh.get(key)
+    if flags is None:
+        return [False] * len(mesh["edges"])
+    if np.shape(flags) != (len(mesh["edges"]),):
+        raise ValueError(f"Invalid display edge mapping for {key}.")
+    return flags
+
+
 def assemble_snapshot(snapshot, hidden=()):
     """Flatten visible meshes for VTK only. Each body keeps its own BRep result.
 
@@ -14,7 +24,8 @@ def assemble_snapshot(snapshot, hidden=()):
     """
     faces, edges, edge_owners, point_owners = [], [], [], []
     boundaries, corners = [], []
-    mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals", "edges", "corner_points")}
+    mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals",
+                                "edges", "edge_tangent", "edge_seam", "corner_points")}
     for body_id, result in snapshot["bodies"].items():
         part = result["mesh"]
         if body_id in hidden or not part:
@@ -32,6 +43,8 @@ def assemble_snapshot(snapshot, hidden=()):
         point_owners.extend([body_id] * len(part["corner_points"]))
         for key in ("points", "face_normals", "edges", "corner_points"):
             mesh[key].extend(part[key])
+        for key in ("edge_tangent", "edge_seam"):
+            mesh[key].extend(_edge_flags(part, key))
         mesh["triangles"].extend((np.asarray(part["triangles"]) + vertex_offset).tolist()
                                  if vertex_offset else part["triangles"])
         mesh["triangle_face_ids"].extend(i + face_offset for i in part["triangle_face_ids"])
@@ -59,6 +72,8 @@ class DisplayData:
     edges: tuple[np.ndarray, ...]
     corner_points: np.ndarray
     point_body_ids: np.ndarray
+    edge_tangent: np.ndarray
+    edge_seam: np.ndarray
 
     @classmethod
     def from_snapshot(cls, snapshot: dict) -> "DisplayData":
@@ -78,7 +93,8 @@ class DisplayData:
             raise ValueError("Invalid display corner mapping.")
         data = cls(array(mesh["points"], float), array(mesh["triangles"], np.int64),
                    array(mesh["triangle_face_ids"], np.int64), array(mesh["face_normals"], float),
-                   tuple(array(edge, float) for edge in mesh["edges"]), corners, array(owners, np.int64))
+                   tuple(array(edge, float) for edge in mesh["edges"]), corners, array(owners, np.int64),
+                   array(_edge_flags(mesh, "edge_tangent"), bool), array(_edge_flags(mesh, "edge_seam"), bool))
         if (data.triangles.ndim != 2 or data.triangles.shape[1] != 3
                 or data.face_ids.shape != (len(data.triangles),)
                 or data.normals.shape != (len(data.triangles), 3)

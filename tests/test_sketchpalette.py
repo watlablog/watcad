@@ -53,7 +53,7 @@ def capture(window, name, palette=None):
 
 def open_group(palette):
     opener = palette.opener
-    QTest.mouseClick(opener, LEFT, pos=QPoint(4, opener.height() - 4))
+    QTest.mouseClick(opener, LEFT, pos=QPoint(4, 4 if opener.upward else opener.height() - 4))
     QApplication.processEvents()
     assert palette.isVisible() and QApplication.activePopupWidget() is palette
     assert opener.isChecked()
@@ -212,7 +212,7 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     bar, view, editor = window.view_toolbar, window.viewport, window.panel
     assert window.toolBarArea(bar) == Qt.ToolBarArea.BottomToolBarArea
     actions = {a.text(): a for a in bar.actions() if a.text()}
-    views = ("Fit All", "Normal View", "Isometric", "Top", "Front", "Right")
+    views = ("Fit All", "Normal View")
     settings = {"Grid": "grid", "Auto Constraints": "auto", "Show Constraints": "show_constraints",
                 "Show Dimensions": "show_dimensions"}
     assert tuple(actions) == (*views, *settings)
@@ -235,10 +235,7 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     scale = view.camera.parallel_scale
     click("Fit All")
     assert view.camera.parallel_scale != scale
-    for name, axis in (("Top", 2), ("Front", 1), ("Right", 0)):
-        click(name)
-        assert abs(view.camera.direction[axis]) == pytest.approx(1)
-    click("Isometric")
+    QTest.mouseClick(window.standard_palette.opener, LEFT)
     assert all(0 < abs(x) < 1 for x in view.camera.direction)
     click("Normal View")
     assert view.camera.direction == pytest.approx([0, 0, -1])
@@ -255,7 +252,8 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     window.cancel_command()
     QApplication.processEvents()
     assert not actions["Normal View"].isVisible() and not any(actions[k].isVisible() for k in settings)
-    assert all(buttons[k].isVisible() for k in views if k != "Normal View")
+    assert buttons["Fit All"].isVisible()
+    assert window.standard_palette.opener.isVisible() and window.style_palette.opener.isVisible()
     capture(window, "bottom-part")
 
     window.resize(820, 640)
@@ -263,3 +261,106 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     QTest.qWait(40)
     assert not window.panel.grid and not actions["Grid"].isChecked()
     assert all(button.isVisible() for button in buttons.values()) and window.mode_combo.isVisible()
+
+
+def test_upward_palettes_order_icons_and_dismissal(window):
+    window.resize(820, 640)
+    QTest.qWait(40)
+    images = []
+    view_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "View")
+    for title, palette, keys in (
+        ("Standard Views", window.standard_palette, ("iso", "front", "back", "left", "right", "top", "bottom")),
+        ("View Mode", window.style_palette, ("edges", "shading", "soft", "half", "sharp", "hidden", "wireframe")),
+    ):
+        opener = palette.opener
+        assert opener.isVisible() and opener.group_title == title
+        assert_current(palette, keys[0])
+        assert tuple(palette.buttons) == keys
+        menu = next(a.menu() for a in view_menu.actions() if a.text() == title)
+        assert menu.actions() == [b.defaultAction() for b in palette.buttons.values()]
+        open_group(palette)
+        assert palette.geometry().bottom() < opener.mapToGlobal(QPoint()).y()
+        assert abs(palette.geometry().center().x() - opener.mapToGlobal(opener.rect().center()).x()) <= 3
+        assert opener.screen().availableGeometry().contains(palette.geometry())
+        layout = palette.layout()
+        assert layout.count() == 8 and layout.itemAt(0).widget() is palette.current_button
+        for i, button in enumerate(palette.buttons.values(), 1):
+            assert layout.itemAt(i).widget() is button
+            previous = layout.itemAt(i - 1).widget()
+            assert previous.x() == button.x() and previous.geometry().bottom() < button.y()
+            assert button.isVisible() and button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+            assert button.toolTip() == button.accessibleName() == button.defaultAction().text()
+            image = button.icon().pixmap(24, 24).toImage()
+            assert not image.isNull() and image not in images
+            images.append(image)
+        capture(window, f"bottom-{keys[0]}-palette", palette)
+        QTest.keyClick(palette, Qt.Key.Key_Escape)
+        assert not palette.isVisible() and not opener.isChecked()
+        assert_current(palette, keys[0])
+        assert window.panel and window.panel.tool == "Select"
+
+
+def test_standard_views_rotate_and_repeat_last_choice(window):
+    palette, view = window.standard_palette, window.viewport
+    for key, direction in (("front", (0, 1, 0)), ("back", (0, -1, 0)), ("left", (1, 0, 0)),
+                           ("right", (-1, 0, 0)), ("bottom", (0, 0, 1)), ("top", (0, 0, -1))):
+        open_group(palette)
+        QTest.mouseClick(palette.buttons[key], LEFT)
+        assert not palette.isVisible()
+        assert view.camera.direction == pytest.approx(direction)
+        assert_current(palette, key)
+        assert palette.opener.property("activeTool")
+        assert palette.buttons[key].defaultAction().isChecked()
+    view.zoom(.2)
+    view.pan(6, 8)
+    assert palette.opener.property("activeTool")
+    view.rotate(27, 13)
+    assert not palette.opener.property("activeTool")
+    assert not palette.buttons["top"].defaultAction().isChecked()
+    assert_current(palette, "top")
+    QTest.mouseClick(palette.opener, LEFT)
+    assert view.camera.direction == pytest.approx((0, 0, -1))
+    assert palette.opener.property("activeTool") and not palette.isVisible()
+    window.cancel_command()
+    QApplication.processEvents()
+    assert_current(palette, "top")
+    assert not palette.opener.property("activeTool")
+    palette.buttons["front"].defaultAction().trigger()
+    assert_current(palette, "front")
+    assert view.camera.direction == pytest.approx((0, 1, 0))
+
+
+def test_view_mode_actions_and_session_state(window):
+    palette, view = window.style_palette, window.viewport
+    assert view.render_style == "edges" and palette.opener.property("activeTool")
+    position = view.camera_position
+    scale = view.camera.parallel_scale
+    for key, button in palette.buttons.items():
+        open_group(palette)
+        assert palette.layout().itemAt(1).widget() is palette.buttons["edges"]
+        QTest.mouseClick(button, LEFT)
+        assert view.render_style == key and not palette.isVisible()
+        assert_current(palette, key)
+        assert palette.opener.property("activeTool") and palette.current_button.property("activeTool")
+        assert [k for k, b in palette.buttons.items() if b.defaultAction().isChecked()] == [key]
+        assert view.camera_position == position and view.camera.parallel_scale == scale
+    assert not window.history.undo_stack and not window.panel.session.undo_stack
+    window.cancel_command()
+    QApplication.processEvents()
+    assert_current(palette, "wireframe")
+    assert view.render_style == "wireframe"
+    open_group(palette)
+    capture(window, "bottom-wireframe-palette", palette)
+    QTest.mouseClick(palette.current_button, LEFT)
+    assert not palette.isVisible() and palette.buttons["wireframe"].defaultAction().isChecked()
+    palette.buttons["soft"].defaultAction().trigger()
+    assert_current(palette, "soft")
+    QTest.mouseClick(palette.opener, LEFT)
+    assert not palette.isVisible() and view.render_style == "soft"
+    window.new_part()
+    deadline = time.monotonic() + 60
+    while window.busy and time.monotonic() < deadline:
+        QTest.qWait(15)
+    assert not window.busy and view.data is None
+    assert_current(palette, "soft")
+    assert view.render_style == "soft" and not window.history.undo_stack

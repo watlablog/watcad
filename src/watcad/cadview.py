@@ -50,6 +50,8 @@ class CADViewport(Viewport):
         if snapshot["mesh"]:
             self.set_data(DisplayData.from_snapshot(snapshot))
         else:
+            self.hidden_lines.clear()
+            self.layers = None
             self.clear()
             self.enable_lightkit()
             self.data = self.surface = self.body_actor = self.edge_actor = self.highlight_actor = None
@@ -107,10 +109,9 @@ class CADViewport(Viewport):
         self.overlays = []
 
     def reset_clipping_range(self):
-        if self.sketch_display:
-            self.sketch_display.reset_clipping_range()
-        else:
-            super().reset_clipping_range()
+        # Sketches on other planes share the same camera.
+        layer = self.sketch_display.renderer if self.sketch_display else None
+        super().reset_clipping_range([layer.ComputeVisiblePropBounds()] if layer and layer.GetDraw() else ())
 
     def dispose(self):
         if self.sketch_display and not self._disposed:
@@ -207,7 +208,7 @@ class CADViewport(Viewport):
             picker.AddPickList(actor)
         if not picker.Pick(*self._display_xy(x, y), 0, self.renderer):
             return None
-        surface = self.pick_surface(x, y)
+        surface = None if self.render_style == "wireframe" else self.pick_surface(x, y)
         if surface and np.dot(np.array(picker.GetPickPosition()) - surface[1], self.camera.direction) > 1e-5:
             return None
         return next((name for name, actor in self.datums.items() if actor == picker.GetActor()), None)

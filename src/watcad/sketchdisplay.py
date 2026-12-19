@@ -14,7 +14,7 @@ from .document import outline
 from .graphics import rgba, style
 from .sketch import materialize, position
 from .sketchcanvas import HOVER, NORMAL, SELECTED
-from .viewport import set_cell_colors
+from .displaylayers import set_cell_colors
 
 
 HIDDEN = "#a3b3c6"
@@ -110,19 +110,6 @@ class SketchDisplay(QObject):
     def dispose(self):
         self.clear()
         self.view.render_window.RemoveRenderer(self.renderer)
-
-    def reset_clipping_range(self):
-        # The main renderer cannot see the bounds of sketches on other
-        # planes. Include both layers in the shared camera's clipping range.
-        model = self.view.renderer
-        if not self.renderer.GetDraw():
-            model.ResetCameraClippingRange()
-            return
-        bounds = np.array([model.ComputeVisiblePropBounds(), self.renderer.ComputeVisiblePropBounds()])
-        bounds = bounds[bounds[:, 0] <= bounds[:, 1]]
-        if len(bounds):
-            low, high = bounds[:, ::2].min(axis=0), bounds[:, 1::2].max(axis=0)
-            model.ResetCameraClippingRange(np.column_stack((low, high)).ravel())
 
     def _add_actor(self, mesh, *, pickable=True):
         actor = pv.Actor(mapper=pv.DataSetMapper(mesh))

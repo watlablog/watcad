@@ -1,6 +1,5 @@
 """One hit test for rollover and click in Part Design and support selection."""
 
-import numpy as np
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor
 
@@ -124,12 +123,8 @@ class Preselection(QObject):
             ids = [index] if kind == "face" else [
                 f["index"] for f in view.snapshot["faces"] if f[field] == index
             ]
-            # Tint the existing VTK cells to keep correct depth and occlusion.
-            # Already selected faces stay orange, even on parent row rollover.
-            colors = view.surface.cell_data["colors"]
-            mask = np.isin(view.data.face_ids, ids) & ~view.selected_cells
-            self.cells = np.flatnonzero(mask)
-            colors[self.cells] = QColor(color).getRgb()[:colors.shape[1]]
+            self.cells = ids
+            view.hover_faces(ids, QColor(color).getRgb()[:3])
 
     def clear(self, *, render=True):
         if self.hovered is None:
@@ -138,7 +133,7 @@ class Preselection(QObject):
         view = self.view
         if self.generation == view.generation:
             if self.cells is not None:
-                view.surface.cell_data["colors"][self.cells] = view.base_colors[self.cells]
+                view.hover_faces()
             if self.actor is not None:
                 view.remove_actor(self.actor, reset_camera=False, render=False)
             if self.plane is not None:

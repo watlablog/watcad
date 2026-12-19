@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, 
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-    QStyleOptionToolButton, QToolButton, QToolTip, QTreeWidget,
+    QStyleOptionToolButton, QToolButton, QToolTip, QTreeWidget, QVBoxLayout,
 )
 
 
@@ -15,6 +15,16 @@ _BLUE = "#14669a"
 _COPPER = "#b35316"
 _GOLD = "#ffca5d"
 _CORNER = '<path d="M1 31v-8l8 8Z" fill="#20374c" stroke="none"/>'
+
+STANDARD_VIEWS = {
+    "iso": "Isometric", "front": "Front", "back": "Back", "left": "Left",
+    "right": "Right", "top": "Top", "bottom": "Bottom",
+}
+VIEW_MODES = {
+    "edges": "Shading with Edges", "shading": "Shading", "soft": "Soft Edges",
+    "half": "Half Visible Smooth Edges", "sharp": "Shading without Smooth Edges",
+    "hidden": "Shading with Hidden Edges", "wireframe": "Wireframe",
+}
 
 
 def _path(d, color=_INK, weight=2, fill="none"):
@@ -46,11 +56,40 @@ def _shaft(*sections):
 
 
 def _view_cube(face=None):
-    """Keep one orientation across the four view icons and light the selected face."""
+    """Keep one orientation. Show a far face through the outline of the cube."""
+    far = {"Back": "M16 2 29 9V23L16 16Z", "Left": "M3 9 16 2V16L3 23Z",
+           "Bottom": "M3 23 16 16 29 23 16 30Z"}
+    if face in far:
+        return (_path("M3 9 16 2 29 9V23L16 30 3 23Z", _INK, 1.7, "#e4f5ff")
+                + _path(far[face], _COPPER, 1.7, _GOLD)
+                + _path("M3 9 16 16 29 9M16 16V30", _INK, 1.7))
     planes = (("Top", "M3 9 16 2 29 9 16 16Z", "#e4f5ff"),
               ("Front", "M3 9v14l13 7V16Z", "#8fcae8"),
               ("Right", "M29 9v14l-13 7V16Z", "#4394c8"))
     return "".join(_path(d, _INK, 1.7, _GOLD if name == face else shade) for name, d, shade in planes)
+
+
+def _style_block(style):
+    """A rounded block with two tangent boundaries, shown in each view mode."""
+    silhouette = "M3 13Q3 9 7 7L16 2 29 9V23L16 30 3 23Z"
+    sharp = silhouette + "M29 9 20 14Q16 16 16 20V30"
+    smooth = "M7 7 20 14M3 13 16 20"
+    rear = "M16 2V16L3 23M16 16 29 23"
+    if style == "wireframe":
+        return _path(rear, _BLUE, 1.8) + _path(sharp + smooth, _INK, 1.8)
+    block = (_path(silhouette, "none", 0, "#519eca")
+             + _path("M7 7 16 2 29 9 20 14Z", "none", 0, "#dff5ff")
+             + _path("M3 13 16 20V30L3 23Z", "none", 0, "#86c4e6")
+             + _path("M7 7 20 14Q16 16 16 20L3 13Q3 9 7 7Z", "none", 0, "#b6e2f9"))
+    if style == "shading":
+        return block
+    if style == "soft":
+        return block + _path(sharp + smooth, "#5885a3", 1.2)
+    if style == "hidden":
+        block += f'<path d="{rear}" stroke="#773d12" stroke-dasharray="2.5 3" fill="none"/>'
+    if style != "sharp":
+        block += _path(smooth, "#7195ad" if style == "half" else _INK, 1.8)
+    return block + _path(sharp, _INK, 1.8)
 
 
 _EYE = _path("M12 23Q21 11 30 23 21 35 12 23Z", _INK, 1.8, "#ffffff") + (
@@ -63,10 +102,8 @@ _SHAPES = {
     "Normal View": _path("M3 27 10 14h19l-7 13Z", fill="#a9daf2")
                    + _path("M16 20h5v-5", _BLUE, 1.8)
                    + _path("M16 20V9h-5l5-7 5 7h-5", _INK, 2.2, _GOLD),
-    "Isometric": _view_cube(),
-    "Top": _view_cube("Top"),
-    "Front": _view_cube("Front"),
-    "Right": _view_cube("Right"),
+    **{label: _view_cube(label) for label in STANDARD_VIEWS.values()},
+    **{label: _style_block(key) for key, label in VIEW_MODES.items()},
     "Grid": _path("M4 4h24v24H4Z", _INK, 1.8, "#f3f9fe")
             + _path("M12 4v24M20 4v24M4 12h24M4 20h24", _BLUE, 1.6),
     "Auto Constraints": _path("M5 5v21h22M5 18h8v8", _BLUE, 2.5)
@@ -168,23 +205,25 @@ def highlight_tool(button, active, repeat=False):
 
 
 class PaletteButton(QToolButton):
-    """The icon runs the current tool. Only the lower-left corner opens the list."""
+    """The icon runs the current tool. Only the arrow opens the list."""
 
     expand_requested = Signal()
 
-    def __init__(self, bar, name, title):
+    def __init__(self, bar, name, title, upward):
         super().__init__(bar)
         self.group_title = title
+        self.upward = upward
         self.corner_pressed = False
         self.setObjectName(name)
         self.setIconSize(bar.iconSize())
         self.setCheckable(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setAccessibleDescription(f"Open {title} with the lower-left arrow.")
+        corner = "upper-left" if upward else "lower-left"
+        self.setAccessibleDescription(f"Open {title} with the {corner} arrow.")
         bar.addWidget(self)
 
     def corner(self):
-        return QRect(0, self.height() - 13, 13, 13)
+        return QRect(0, 0 if self.upward else self.height() - 13, 13, 13)
 
     def paintEvent(self, event):
         # A feature definition prevents a second launch. Keep the current
@@ -197,9 +236,10 @@ class PaletteButton(QToolButton):
             self.style().drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option, painter, self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             triangle = QPainterPath()
-            triangle.moveTo(2, self.height()-2)
-            triangle.lineTo(2, self.height()-11)
-            triangle.lineTo(11, self.height()-2)
+            y = 2 if self.upward else self.height() - 2
+            triangle.moveTo(2, y)
+            triangle.lineTo(2, y + (9 if self.upward else -9))
+            triangle.lineTo(11, y)
             triangle.closeSubpath()
             painter.strokePath(triangle, QPen(QColor("#f4f7fa"), 2))
             color = _BLUE if self.corner_pressed else _INK
@@ -238,8 +278,8 @@ class PaletteButton(QToolButton):
 class ToolPalette(QFrame):
     """A session-local command followed by the complete, fixed-order tool list."""
 
-    def __init__(self, bar, name, title):
-        opener = PaletteButton(bar, name, title)
+    def __init__(self, bar, name, title, *, upward=False):
+        opener = PaletteButton(bar, name, title, upward)
         super().__init__(opener, Qt.WindowType.Popup)
         self.opener = opener
         self.buttons = {}
@@ -248,16 +288,16 @@ class ToolPalette(QFrame):
         self.setStyleSheet("""
             QFrame#ToolPalette { background: #d6dbe2; border: 1px solid #8997a8; }
             QToolButton { padding: 1px; }
-            QToolButton#CurrentCommand { background: #e5ebf1; border-right: 1px solid #8997a8; }
+            QToolButton#CurrentCommand { background: #e5ebf1; border-%s: 1px solid #8997a8; }
             QToolButton:hover, QToolButton#CurrentCommand:hover { background: #edf2f7; border-color: #8b9daf; }
             QToolButton:pressed { background: #bcd7ed; border-color: #567c9e; }
             QToolButton[activeTool="true"], QToolButton#CurrentCommand[activeTool="true"] {
                 background: #ffb553; border: 1px solid #965014;
             }
-        """)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(2, 2, 2, 2)
-        row.setSpacing(0)
+        """ % ("bottom" if upward else "right"))
+        layout = QVBoxLayout(self) if upward else QHBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(0)
         self.current_button = self._button()
         self.current_button.setObjectName("CurrentCommand")
         opener.installEventFilter(self)
@@ -309,6 +349,8 @@ class ToolPalette(QFrame):
         for button in (self.opener, self.current_button):
             highlight_tool(button, active is not None, active is not None and repeat)
         for button in self.buttons.values():
+            if button.defaultAction().isCheckable():
+                button.defaultAction().setChecked(button is active)
             highlight_tool(button, button is active, button is active and repeat)
 
     def eventFilter(self, obj, event):
@@ -326,8 +368,12 @@ class ToolPalette(QFrame):
         origin = self.opener.mapToGlobal(QPoint(0, 0))
         center = self.opener.mapToGlobal(self.opener.rect().center())
         screen = (QApplication.screenAt(center) or self.opener.screen()).availableGeometry()
-        x = origin.x() + self.opener.width() - self.width()
-        y = origin.y() + (self.opener.height() - self.height()) // 2
+        if self.opener.upward:
+            x = origin.x() + (self.opener.width() - self.width()) // 2
+            y = origin.y() - self.height()
+        else:
+            x = origin.x() + self.opener.width() - self.width()
+            y = origin.y() + (self.opener.height() - self.height()) // 2
         self.move(max(screen.left(), min(x, screen.right() + 1 - self.width())),
                   max(screen.top(), min(y, screen.bottom() + 1 - self.height())))
         self.show()
@@ -386,6 +432,7 @@ class TreeTextDelegate(QStyledItemDelegate):
 class SpecificationTree(QTreeWidget):
     def __init__(self, parent):
         super().__init__(parent)
+        self._mask_pending = False
         self.preselected = self.preselection_color = None
         self.setHeaderHidden(True)
         self.setItemDelegate(TreeTextDelegate(self))
@@ -406,6 +453,9 @@ class SpecificationTree(QTreeWidget):
         """)
         self.expanded.connect(self.schedule_mask)
         self.collapsed.connect(self.schedule_mask)
+        # Linked selections can expand ancestors while QSignalBlocker silences
+        # the tree's expanded signal. Its selection model still reports the move.
+        self.selectionModel().currentChanged.connect(self.schedule_mask)
 
     def set_preselection(self, key, color=None):
         """Tint a linked row without selecting it or expanding its ancestors."""
@@ -413,10 +463,14 @@ class SpecificationTree(QTreeWidget):
         self.viewport().update()
 
     def schedule_mask(self):
-        # The tree may be destroyed before the queued layout pass runs.
+        # An expansion, selection and scroll may all belong to one layout pass.
+        if self._mask_pending:
+            return
+        self._mask_pending = True
         QTimer.singleShot(0, self, self.update_mask)
 
     def update_mask(self):
+        self._mask_pending = False
         # Only rows and scrollbars receive input. Empty transparent space
         # belongs to the underlying OpenGL widget, including its drag gestures.
         region = QRegion()

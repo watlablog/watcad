@@ -100,13 +100,16 @@ def test_faces_hover_clear_and_transparent_pick_context(window):
     key = topology_key(view.snapshot, hit.kind, hit.index)
     assert bar.targets() == (key,)
     bar.apply({"color": "#ff4400", "transparency": 100})
-    assert np.all(view.surface.cell_data["colors"][mask] == [*SELECTED_COLOR, 255])
+    assert np.all(view.surface.cell_data["colors"][mask] == [*SELECTED_COLOR, 0])
+    assert len(view.layers.outlines) == 1
     view.select(None)
     assert np.all(view.surface.cell_data["colors"][mask] == [255, 68, 0, 0])
     assert view.pick(pos.x(), pos.y(), "face") == hit
     w.preselection._hover(("face", hit.index))
-    assert np.all(view.surface.cell_data["colors"][mask] == QColor(HOVER).getRgb())
+    assert np.all(view.surface.cell_data["colors"][mask] == [*QColor(HOVER).getRgb()[:3], 0])
+    assert len(view.layers.outlines) == 1
     w.preselection.clear()
+    assert not view.layers.outlines
     assert np.all(view.surface.cell_data["colors"][mask] == [255, 68, 0, 0])
     QTest.mousePress(view, Qt.MouseButton.MiddleButton, pos=pos)
     QTest.mouseClick(view, Qt.MouseButton.RightButton, pos=pos)

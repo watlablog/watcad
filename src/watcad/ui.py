@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from .appearance import AppearanceController
 from .cadview import CADViewport, PLANES, to_world
-from .chrome import SpecificationTree, ToolPalette, tool_icon
+from .chrome import STANDARD_VIEWS, VIEW_MODES, SpecificationTree, ToolPalette, tool_icon
 from .document import History, KINDS, PartDocument, sample_document
 from .panels import FeaturePanel
 from .parttree import PartTree
@@ -93,6 +93,32 @@ class ViewerWindow(QMainWindow):
             action.setShortcut(shortcut)
         return action
 
+    def _view_palette(self, menu, title, entries, setter):
+        """Use the same actions for the upward palette and its View submenu."""
+        submenu = menu.addMenu(title)
+        palette = ToolPalette(self.view_toolbar, title.replace(" ", "") + "Palette", title, upward=True)
+
+        def activate(key):
+            # Reapplying the current camera may not emit a change signal.
+            palette.sync(key)
+            setter(key)
+
+        for key, label in entries.items():
+            action = QAction(tool_icon(label), label, self)
+            action.setToolTip(label)
+            action.setData(key)
+            action.setCheckable(True)
+            palette.add_command(action)
+            submenu.addAction(action)
+            action.triggered.connect(lambda checked=False, k=key: activate(k))
+        return palette
+
+    def _sync_standard_view(self, key):
+        # Entering Sketcher or restoring a camera can change the orientation
+        # independently of the user's last explicit choice of a standard view.
+        palette = self.standard_palette
+        palette.sync(key if key == palette.last_action.data() else None)
+
     def _make_chrome(self):
         self.setStyleSheet("QToolBar { background: #d6dbe2; spacing: 3px; border: 1px solid #a6afbb; }"
                            "QToolButton { padding: 3px; border: 1px solid transparent; border-radius: 1px; }"
@@ -145,18 +171,27 @@ class ViewerWindow(QMainWindow):
             QToolButton:checked { background: #b0d3ef; border-color: #567c9e; }
             QToolButton:checked:hover { background: #d2e8fa; }
             QToolButton:pressed { background: #9bc4e7; }
+            QToolButton[activeTool="true"], QToolButton[activeTool="true"]:checked {
+                background: #ffb553; border: 1px solid #965014;
+            }
         """)
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, view)
         self.normal_action = self._action("Normal View", self.viewport.normal_view, icon="Normal View")
         actions = [self._action("Fit All", self.viewport.fit, icon="Fit All"), self.normal_action]
-        for title, name in (("Isometric", "iso"), ("Top", "top"), ("Front", "front"), ("Right", "right")):
-            actions.append(self._action(title, lambda n=name: self.viewport.set_view(n), icon=title))
         menus["View"].addSeparator()
         menus["View"].addActions(actions)
         view.addActions(actions)
+        view.addSeparator()
+        self.standard_palette = self._view_palette(menus["View"], "Standard Views", STANDARD_VIEWS,
+                                                   self.viewport.set_view)
+        self.style_palette = self._view_palette(menus["View"], "View Mode", VIEW_MODES,
+                                                self.viewport.set_render_style)
+        self.viewport.standard_view_changed.connect(self._sync_standard_view)
+        self.viewport.render_style_changed.connect(self.style_palette.sync)
+        self.style_palette.sync(self.viewport.render_style)
         self.sketch_tools.add_settings(view)
         for action in view.actions():
-            if not action.isSeparator():
+            if action.text():
                 button = view.widgetForAction(action)
                 button.setAccessibleName(action.text())
                 button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -176,6 +211,7 @@ class ViewerWindow(QMainWindow):
             "Pan: middle drag, or two-finger scroll.\nZoom: wheel, pinch, Control + middle drag, or "
             "hold middle, click/release right or left, then drag vertically.\n"
             "Center rotation: middle click.\nF3: show/hide the tree.\n"
+            "Click the upper-left arrow on Standard Views and View Mode for more choices.\n"
             "Sketcher: rotate with Option + left drag or middle + left/right.\n"
             "In Select, drag empty space to rotate. Normal View faces the sketch.\n"
             "This version edits parts in memory. File saving is planned for the next stage.")))

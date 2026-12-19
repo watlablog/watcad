@@ -11,7 +11,7 @@ pytest.importorskip("pyvistaqt")
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel
 
 from watcad import sketch as sk
 from watcad.document import PartDocument, rectangle
@@ -81,6 +81,74 @@ def select_top(window):
     window.viewport.select(Selection(window.viewport.generation, "face", top["index"]))
     QApplication.processEvents()
     return top
+
+
+def visible_row(window, item):
+    # itemAt alone still finds a row clipped by the transparent tree's mask.
+    # Do not scroll or resize here: both can accidentally repair a stale mask.
+    tree = window.tree
+    rect = tree.visualItemRect(item)
+    assert rect.isValid()
+    pos = QPoint(rect.left() + 24, rect.center().y())
+    assert tree.itemAt(pos) is item
+    assert tree.mask().contains(tree.viewport().mapTo(tree, pos)), item.text(0)
+    assert window.childAt(tree.viewport().mapTo(window, pos)) is tree.viewport()
+    return pos
+
+
+@pytest.mark.parametrize("dismiss", ["Close", "Escape", "titlebar"])
+def test_dependency_highlight_keeps_following_tree_rows_clickable(window, dismiss):
+    w, tree = window, window.tree
+    pad_key, pocket_key = [("feature", f["id"]) for f in w.history.document.features]
+    pad, pocket = w.items[pad_key], w.items[pocket_key]
+    assert not pad.isExpanded()
+    w.part_tree.menu(click(w, pad_key))
+    menu = QApplication.activePopupWidget()
+    action = next(a for a in menu.actions() if a.text() == "Parents/Children...")
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+    dialog = w.parents_dialog
+    assert QTest.qWaitForWindowExposed(dialog)
+    parents = dialog.parents
+    row = parents.item(0)
+    assert row.data(Qt.ItemDataRole.UserRole) == ("sketch", w.history.document.sketches[0]["id"])
+    QTest.mouseClick(parents.viewport(), Qt.MouseButton.LeftButton, pos=parents.visualItemRect(row).center())
+    QApplication.processEvents()
+    assert pad.isExpanded()
+    visible_row(w, pocket)
+    if dismiss == "Escape":
+        # Following the support link reveals Sketch.2 under Pocket.1 too.
+        for column in (dialog.children, parents):
+            pos = column.visualItemRect(column.item(0)).center()
+            QTest.mouseClick(column.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QApplication.processEvents()
+        assert pocket.isExpanded()
+        visible_row(w, pocket.child(0))
+    if dismiss == "Close":
+        button = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    elif dismiss == "Escape":
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    else:
+        dialog.close()
+    QApplication.processEvents()
+    assert w.parents_dialog is None and not w.delete_action.isEnabled()
+    pos = visible_row(w, pocket)
+    assert not tree.mask().contains(QPoint(16, tree.height() - 20))
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    QApplication.processEvents()
+    assert w.selected_key == pocket_key
+    assert not w.history.dirty and not w.history.undo_stack
+
+
+def test_face_selection_reveals_rows_inside_collapsed_body(window):
+    body = window.items["body", 0]
+    body.setExpanded(False)
+    QApplication.processEvents()
+    assert not window.tree.visualItemRect(body.child(0)).isValid()
+    select_top(window)
+    assert body.isExpanded() and not window.delete_action.isEnabled()
+    for i in range(body.childCount()):
+        visible_row(window, body.child(i))
 
 
 def test_active_body_controls_new_work_and_editing_preserves_it(window):

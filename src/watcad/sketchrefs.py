@@ -107,7 +107,7 @@ class SketchReferences:
                 if hit:
                     return "external", identifier
         if view.mode in ("all", "point"):
-            hit = view.pick(*cursor, "point")
+            hit = view.pick(*cursor, "point", automatic=view.mode == "all")
             if hit:
                 return self._source("point", hit.index)
             centers = [(math.dist(view.qt_position(p), cursor), np.dot(p, view.camera.direction), i)
@@ -115,7 +115,7 @@ class SketchReferences:
             if centers and min(centers)[0] < 7:
                 return self._source("edge", min(centers)[2], True)
         if view.mode in ("all", "edge"):
-            hit = view.pick(*cursor, "edge")
+            hit = view.pick(*cursor, "edge", automatic=view.mode == "all")
             if hit:
                 return self._source("edge", hit.index)
         return None

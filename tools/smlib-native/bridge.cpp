@@ -152,29 +152,37 @@ py::list section(SmBrep* brep)
     return result;
 }
 
-// A corner needs two distinct, non-tangent boundary edges. The endpoints of
-// closed curves, periodic seams and smooth face splits are not corners.
-std::vector<Point> corner_points(const SmTArray<SmEdge*>& edges,
-                                 std::vector<SmVertex*>* ordered_vertices)
+// Classify the original BRep edges in boundary tessellation order. Closed
+// curves such as a hole rim may be sharp even though they have no corners.
+void edge_metadata(py::dict& mesh, const SmTArray<SmEdge*>& edges,
+                   std::vector<SmVertex*>* ordered_vertices)
 {
     constexpr double angle_tol_deg = 1e-4;
-    std::vector<Point> result;
+    std::vector<bool> seams, tangents;
+    std::vector<Point> corners;
     std::unordered_map<SmVertex*, const SmEdge*> first;
     for (const auto* edge : edges)
     {
-        if (edge->IsClosed() || edge->IsSeam() || edge->IsTangentEdge(angle_tol_deg))
+        const bool seam = edge->IsSeam();
+        const bool tangent = !seam && edge->IsTangentEdge(angle_tol_deg);
+        seams.push_back(seam);
+        tangents.push_back(tangent);
+        // A corner needs two distinct, non-tangent boundary edges.
+        if (edge->IsClosed() || seam || tangent)
             continue;
         for (auto* vertex : {edge->GetStartVertex(), edge->GetEndVertex()})
         {
             auto [it, inserted] = first.emplace(vertex, edge);
             if (inserted || !it->second || vertex->AreEdgesTangent(it->second, edge, angle_tol_deg))
                 continue;
-            result.push_back(xyz(vertex->GetPoint()));
+            corners.push_back(xyz(vertex->GetPoint()));
             if (ordered_vertices) ordered_vertices->push_back(vertex);
             it->second = nullptr; // Already emitted, even if more edges meet here.
         }
     }
-    return result;
+    mesh["edge_seam"] = seams;
+    mesh["edge_tangent"] = tangents;
+    mesh["corner_points"] = corners;
 }
 
 py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
@@ -250,7 +258,7 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
     result["triangle_face_ids"] = source_faces;
     result["face_normals"] = normals;
     result["edges"] = boundaries;
-    result["corner_points"] = corner_points(source_edges, ordered_vertices);
+    edge_metadata(result, source_edges, ordered_vertices);
     return result; // All arrays are copies; no borrowed native pointers escape.
 }
 

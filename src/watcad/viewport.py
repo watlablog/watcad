@@ -17,6 +17,9 @@ from .navigation import PointerState
 from .navigationoverlay import NavigationOverlay
 from .viewdata import DisplayData, Selection
 from .graphics import DEFAULTS, mesh_colors
+from .chrome import VIEW_MODES
+from .hiddenlines import HiddenLines
+from .displaylayers import FaceLayers, edge_face_colors, overlay_actor, set_cell_colors, styled_edges
 
 BODY_COLOR = np.array(list(bytes.fromhex(DEFAULTS["body"][1:])), dtype=np.uint8)
 SELECTED_COLOR = np.array([255, 174, 60], dtype=np.uint8)
@@ -25,17 +28,9 @@ POINT_RADIUS = 7  # Hit radii in Qt logical pixels.
 EDGE_RADIUS = 6
 
 
-def set_cell_colors(actor, colors):
-    """Direct RGB(A) cell colors keep the actor pickable even at zero alpha."""
-    mapper = actor.mapper
-    mapper.dataset.cell_data["colors"] = colors
-    mapper.SetColorModeToDirectScalars()
-    mapper.SetScalarModeToUseCellFieldData()
-    mapper.SelectColorArray("colors")
-    mapper.ScalarVisibilityOn()
-
-
 class Viewport(QtInteractor):
+    render_style_changed = Signal(str)
+    standard_view_changed = Signal(str)
     selection_changed = Signal(object)
     navigation_changed = Signal(bool)
     navigation_mode_changed = Signal(str)
@@ -45,6 +40,15 @@ class Viewport(QtInteractor):
         super().__init__(parent, auto_update=False, multi_samples=0)
         self.set_background("#243340")
         self.enable_parallel_projection()
+        self.render_window.SetAlphaBitPlanes(1)
+        self.renderer.SetUseDepthPeeling(True)
+        self.renderer.SetMaximumNumberOfPeels(32)
+        self.renderer.SetOcclusionRatio(0.)
+        self.render_style = "edges"
+        self.standard_view = ""
+        self._orientations = {}
+        self.layers = None
+        self.hidden_lines = HiddenLines(self)
         self.navigation = NavigationOverlay(self)
         self.navigation_position = None
         self._tool_cursor = None
@@ -112,6 +116,7 @@ class Viewport(QtInteractor):
 
     def set_data(self, data: DisplayData):
         self.cancel_navigation()
+        self.hidden_lines.clear()
         self.generation += 1
         self.selection = None
         self.data = data
@@ -119,37 +124,41 @@ class Viewport(QtInteractor):
         # Plotter.clear() also removes all lights, including the initial kit.
         self.enable_lightkit()
         self.highlight_actor = self.point_markers = None
-        faces = np.column_stack((np.full(len(data.triangles), 3), data.triangles)).ravel()
-        self.surface = pv.PolyData(data.points.copy(), faces)
-        self.surface.cell_data["face_id"] = data.face_ids.copy()
-        self.surface.cell_data["Normals"] = data.normals.copy()
-        self.surface.GetCellData().SetActiveNormals("Normals")
+        self.layers = FaceLayers(self, data)
+        self.surface = self.layers.surface
+        self.body_actor = self.layers.opaque
         self.base_colors = np.tile(BODY_COLOR, (len(data.triangles), 1))
         self.selected_cells = np.zeros(len(data.triangles), dtype=bool)
+        self.hover_cells = None
+        self._preview = False
         self.marker_colors = None
         self._point_filter = False
         self._styled_points = self._shown_points = ()
-        self.surface.cell_data["colors"] = self.base_colors.copy()
-        self.body_actor = self.add_mesh(
-            self.surface, scalars="colors", rgb=True, preference="cell", show_scalar_bar=False,
-            show_edges=False, smooth_shading=False, ambient=.35, diffuse=.65,
-            specular=.15, reset_camera=False, render=False)
+        self._paint_faces()
         points, lines, offset = [], [], 0
         for edge in data.edges:
             points.extend(edge)
             lines.extend([len(edge), *range(offset, offset + len(edge))])
             offset += len(edge)
-        self.boundaries = pv.PolyData(np.asarray(points), lines=np.asarray(lines))
+        self.boundaries = pv.PolyData(np.asarray(points, dtype=float).reshape(-1, 3),
+                                      lines=np.asarray(lines, dtype=int))
         self.boundaries.cell_data["edge_id"] = np.arange(len(data.edges))
-        self.edge_actor = self.add_mesh(self.boundaries, color="#14212a", line_width=2,
-                                        lighting=False, reset_camera=False, render=False)
+        self.edge_actor = pv.Actor(mapper=pv.DataSetMapper(self.boundaries))
+        self.edge_actor.prop.lighting = False
+        self.add_actor(self.edge_actor, pickable=False, reset_camera=False, render=False)
+        self.base_edges = np.tile(pv.Color(DEFAULTS["edge"]).int_rgb, (len(data.edges), 1)).astype(np.uint8)
+        self.default_edges = np.ones(len(data.edges), bool)
+        self.edge_faces = np.tile(BODY_COLOR, (len(data.edges), 1))
+        self._paint_edges()
         # Offset lines just enough to avoid fighting their own CAD surfaces.
         self.edge_actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
         self.edge_actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -2)
+        # These actors live only in the pick lists. Their visibility and cell
+        # numbering never change with shading, face opacity, or wireframe.
         self.surface_picker.InitializePickList()
-        self.surface_picker.AddPickList(self.body_actor)
+        self.surface_picker.AddPickList(pv.Actor(mapper=pv.DataSetMapper(self.surface)))
         self.boundary_picker.InitializePickList()
-        self.boundary_picker.AddPickList(self.edge_actor)
+        self.boundary_picker.AddPickList(pv.Actor(mapper=pv.DataSetMapper(self.boundaries)))
         self.rotation_center = np.array(self.camera.focal_point)
         # A separate orientation marker follows the view camera, stays above
         # the model, and never contributes to model bounds or picking.
@@ -162,24 +171,71 @@ class Viewport(QtInteractor):
     def set_graphics(self, snapshot, properties, *, preview=False):
         if self.data is None:
             return
-        self.base_colors = mesh_colors(snapshot, "face", properties)[self.data.face_ids]
+        faces = mesh_colors(snapshot, "face", properties)
+        self.base_colors = faces[self.data.face_ids]
+        self._preview = preview
         self.marker_colors = mesh_colors(snapshot, "point", properties)
         keys = snapshot.get("topology_keys", {}).get("point", ())
         self._styled_points = tuple(i for i, key in enumerate(keys) if key in properties)
         self._sync_markers(self._point_filter, recolor=True)
         if self.data.edges:
-            set_cell_colors(self.edge_actor, mesh_colors(snapshot, "edge", properties))
+            self.base_edges = mesh_colors(snapshot, "edge", properties)
+            keys = snapshot["topology_keys"]["edge"]
+            self.default_edges = np.array([
+                "color" not in properties.get(key, {}) and "color" not in properties.get(("body", owner), {})
+                for key, owner in zip(keys, snapshot["edge_body_ids"], strict=True)
+            ])
+            self.edge_faces = edge_face_colors(snapshot, faces, properties)
+            self._paint_edges()
         if self.highlight_actor is not None:
             self.highlight_actor.SetVisibility(not preview)
-        self._paint_faces(preview)
+        self._paint_faces()
 
-    def _paint_faces(self, preview=False):
+    def _paint_edges(self):
+        self.edge_colors = styled_edges(self.render_style, self.data, self.base_edges, self.edge_faces)
+        if self.render_style == "wireframe":
+            # The background is dark, unlike the solid faces. Respect even
+            # explicit overrides whose RGB happens to equal the default.
+            self.edge_colors = self.edge_colors.copy()
+            self.edge_colors[self.default_edges, :3] = (213, 233, 244)
+        self.edge_actor.visibility = self.render_style != "shading" and bool(self.data.edges)
+        self.edge_actor.prop.line_width = 1 if self.render_style == "soft" else 2
+        if self.data.edges:
+            set_cell_colors(self.edge_actor, self.edge_colors)
+
+    def _paint_faces(self):
         colors = self.base_colors.copy()
-        if not preview and self.selected_cells.any():
+        wireframe = self.render_style == "wireframe"
+        if not self._preview:
+            if self.hover_cells is not None:
+                colors[self.hover_cells, :3] = self.hover_color
             colors[self.selected_cells, :3] = SELECTED_COLOR
-            if colors.shape[1] == 4:
-                colors[self.selected_cells, 3] = 255
-        set_cell_colors(self.body_actor, colors)
+        self.layers.paint(colors, wireframe)
+        if not self._preview:
+            if self.hover_cells is not None:
+                self.layers.outline(self.hover_cells & ~self.selected_cells, self.hover_color, wireframe)
+            self.layers.outline(self.selected_cells, SELECTED_COLOR / 255., wireframe)
+
+    def hover_faces(self, ids=None, color=None):
+        self.hover_cells = None if ids is None else np.isin(self.data.face_ids, ids)
+        self.hover_color = color
+        self._paint_faces()
+
+    def set_render_style(self, name):
+        if name not in VIEW_MODES:
+            raise ValueError(f"Unknown render style: {name}")
+        if name == self.render_style:
+            return
+        if getattr(self, "preselection", None):
+            self.preselection.clear(render=False)
+        self.hidden_lines.clear()
+        self.render_style = name
+        if self.data is not None:
+            self._paint_edges()
+            self._paint_faces()
+            self._highlight_selection()
+        self.render_style_changed.emit(name)
+        self.redraw()
 
     def highlight_faces(self, ids):
         self.selected_cells = np.isin(self.data.face_ids, ids)
@@ -190,24 +246,30 @@ class Viewport(QtInteractor):
             return False
         self.selection = selection
         self.selected_cells.fill(False)
-        if self.highlight_actor is not None:
-            self.remove_actor(self.highlight_actor, reset_camera=False, render=False)
-            self.highlight_actor = None
-        if selection is not None:
-            if selection.kind == "face":
-                self.selected_cells = self.data.face_ids == selection.index
-            elif selection.kind == "point":
-                self.highlight_actor = self.point_highlight(selection.index, SELECTED_COLOR / 255., 11)
-            elif selection.kind == "edge":
-                self.highlight_actor = self.edge_highlight(selection.index, SELECTED_COLOR / 255., 5)
+        if selection is not None and selection.kind == "face":
+            self.selected_cells = self.data.face_ids == selection.index
+        self._highlight_selection()
         self._paint_faces()
         self.selection_changed.emit(selection)
         self.redraw()
         return True
 
+    def _highlight_selection(self):
+        selection = self.selection
+        if self.highlight_actor is not None:
+            self.remove_actor(self.highlight_actor, reset_camera=False, render=False)
+            self.highlight_actor = None
+        if selection is not None:
+            if selection.kind == "point":
+                self.highlight_actor = self.point_highlight(selection.index, SELECTED_COLOR / 255., 11)
+            elif selection.kind == "edge":
+                self.highlight_actor = self.edge_highlight(selection.index, SELECTED_COLOR / 255., 5)
+
     def edge_highlight(self, index, color, width):
         edge = self.data.edges[index]
         line = pv.PolyData(edge.copy(), lines=np.r_[len(edge), np.arange(len(edge))])
+        if self.render_style == "hidden":
+            return overlay_actor(self, line, color, width=width)
         actor = self.add_mesh(line, color=color, line_width=width, lighting=False,
                               pickable=False, reset_camera=False, render=False)
         actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
@@ -226,6 +288,9 @@ class Viewport(QtInteractor):
         return actor
 
     def point_highlight(self, index, color, size):
+        if self.render_style == "hidden":
+            mesh = pv.PolyData(self.data.corner_points[index:index + 1].copy())
+            return overlay_actor(self, mesh, color, size=size)
         return self._point_actor(self.data.corner_points[index:index + 1], color, size)
 
     def set_point_markers(self, enabled):
@@ -297,24 +362,30 @@ class Viewport(QtInteractor):
         self.redraw()
         self._sync_navigation("pivot", 400)
 
-    def pick(self, x, y, mode=None):
+    def pick(self, x, y, mode=None, *, automatic=False):
         if self.data is None or min(self.render_window.GetSize()) <= 0:
             return None
         mode = mode or self.mode
-        if mode in ("all", "point"):
-            point = self._pick_point(x, y)
+        automatic = automatic or mode == "all"
+        through = self.render_style == "wireframe" or (self.render_style == "hidden" and not automatic)
+        surfaces_only = automatic and self.render_style == "shading"
+        if mode in ("all", "point") and not surfaces_only:
+            point = self._pick_point(x, y, through=through)
             if point is not None or mode == "point":
                 return point
-        if mode in ("all", "edge"):
-            edge = self._pick_edge(x, y)
+        if mode in ("all", "edge") and not surfaces_only:
+            edge = self._pick_edge(x, y, through=through)
+            if (edge is not None and automatic and self.render_style == "sharp"
+                    and (self.data.edge_tangent[edge.index] or self.data.edge_seam[edge.index])):
+                edge = None
             if edge is not None or mode == "edge":
                 return edge
-        if mode in ("all", "face"):
+        if mode == "face" or (mode == "all" and self.render_style != "wireframe"):
             hit = self.pick_surface(x, y)
             return Selection(self.generation, "face", int(self.data.face_ids[hit[0]])) if hit else None
         return None
 
-    def _pick_point(self, x, y):
+    def _pick_point(self, x, y, *, through=False):
         points = self.data.corner_points
         if not len(points):
             return None
@@ -333,12 +404,12 @@ class Viewport(QtInteractor):
         direction = np.asarray(self.camera.direction)
         order = np.lexsort((points[nearby] @ direction, distances[nearby].round(8)))
         for index in nearby[order]:
-            hit = self.pick_surface(*projected[index])
+            hit = None if through else self.pick_surface(*projected[index])
             if hit is None or (points[index] - hit[1]) @ direction <= 1e-5:
                 return Selection(self.generation, "point", int(index))
         return None
 
-    def _pick_edge(self, x, y):
+    def _pick_edge(self, x, y, *, through=False):
         width, height = self.render_window.GetSize()
         # VTK tolerance is a fraction of the render-window diagonal.
         scale = width / max(1, self.interactor.width())
@@ -350,7 +421,7 @@ class Viewport(QtInteractor):
         point = np.array(self.boundary_picker.GetPickPosition())
         # An edge-only pick list cannot see occlusion. Compare at the candidate
         # edge position against the actual surface, not at the nearby cursor.
-        hit = self.pick_surface(*self.qt_position(point))
+        hit = None if through else self.pick_surface(*self.qt_position(point))
         if hit is not None:
             direction = np.asarray(self.camera.direction)
             # CAD boundaries (5 deg) and surface mesh (15 deg) approximate curves
@@ -361,23 +432,43 @@ class Viewport(QtInteractor):
 
     def set_view(self, name):
         self.cancel_navigation()
-        {"iso": self.view_isometric, "top": self.view_xy,
-         "front": self.view_xz, "right": self.view_yz}[name]()
+        action = {"iso": self.view_isometric, "top": self.view_xy, "bottom": self.view_xy,
+                  "front": self.view_xz, "back": self.view_xz,
+                  "right": self.view_yz, "left": self.view_yz}[name]
+        action(negative=name in ("bottom", "back", "left"), render=False)
+        self._orientations[self._orientation()] = name
         self.fit()
+
+    def _orientation(self):
+        return tuple(round(x, 7) for x in (*self.camera.direction, *self.camera.up))
 
     def fit(self):
         self.cancel_navigation()
-        self.reset_camera(render=False)
+        self.reset_camera(bounds=self.surface.bounds if self.data is not None else None, render=False)
         self.camera.parallel_projection = True
         self.rotation_center = np.array(self.camera.focal_point)
         self.redraw()
 
-    def reset_clipping_range(self):
-        self.renderer.ResetCameraClippingRange()
+    def reset_clipping_range(self, extra=()):
+        # The picker ray also stops at the camera clipping planes. A fully
+        # transparent solid must stay in range even when no actor draws it.
+        bounds = [self.renderer.ComputeVisiblePropBounds(), *extra]
+        if self.data is not None:
+            bounds.append(self.surface.bounds)
+        valid = np.array([b for b in bounds if b[0] <= b[1]])
+        if len(valid):
+            low, high = valid[:, ::2].min(axis=0), valid[:, 1::2].max(axis=0)
+            self.renderer.ResetCameraClippingRange(np.column_stack((low, high)).ravel())
 
     def redraw(self):
         if not self._disposed:
+            name = self._orientations.get(self._orientation(), "")
+            if self.standard_view != name:
+                self.standard_view = name
+                self.standard_view_changed.emit(name)
             self.reset_clipping_range()
+            if self.render_style == "hidden" and self.data is not None:
+                self.hidden_lines.update(self.data, self.layers.opaque_mask, self.edge_colors)
             self.render()
             if self.navigation.mode == "rotate":
                 # The circular guide is stationary. Only the projected triad moves.
@@ -522,6 +613,7 @@ class Viewport(QtInteractor):
     def dispose(self):
         if not self._disposed:
             self.cancel_navigation()
+            self.hidden_lines.clear()
             self._disposed = True
             self.interactor.removeEventFilter(self)
             self.close()

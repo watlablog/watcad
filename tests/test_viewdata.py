@@ -35,6 +35,55 @@ def test_prepare_all_real_cases():
     assert all("restored" not in case["snapshot"] for case in cases.values())
 
 
+def test_native_edge_classification_survives_body_filtering():
+    from watcad import sketch as sk
+    from watcad.document import evaluate, sample_document
+
+    doc = sample_document()
+    other = doc.add_body()["id"]
+    # A stadium has four straight tangent joins between its flat and round walls.
+    profile = doc.add_sketch({"plane": "XY"}, [], body_id=other)
+    profile.update(sk.normalize(profile))
+    sk.add_arc(profile, [10, 0], 5, -np.pi / 2, np.pi / 2)
+    sk.add_line(profile, [10, 5], [-10, 5], auto=False)
+    sk.add_arc(profile, [-10, 0], 5, np.pi / 2, 3 * np.pi / 2)
+    sk.add_line(profile, [-10, -5], [10, -5], auto=False)
+    doc.add_feature("Pad", profile["id"])
+
+    snapshot = evaluate(doc)
+    data = DisplayData.from_snapshot(snapshot)
+    plate = DisplayData.from_snapshot(assemble_snapshot(snapshot, {other}))
+    pad = DisplayData.from_snapshot(assemble_snapshot(snapshot, {0}))
+    for key in ("edge_tangent", "edge_seam"):
+        flags = getattr(data, key)
+        assert flags.dtype == bool and not flags.flags.writeable
+        assert np.array_equal(flags, np.r_[getattr(plate, key), getattr(pad, key)])
+
+    assert not plate.edge_tangent.any()
+    assert plate.edge_seam.sum() == 4
+    assert sum(np.allclose(edge[0], edge[-1]) for edge in plate.edges) == 8
+    for edge, seam in zip(plate.edges, plate.edge_seam, strict=True):
+        # Only the axial seam of each hole may disappear. All rims stay sharp.
+        assert seam == (np.ptp(edge[:, 2]) > 9 and 0 < edge[0, 0] < 100)
+    assert not pad.edge_seam.any()
+    assert pad.edge_tangent.sum() == 4
+    for edge, tangent in zip(pad.edges, pad.edge_tangent, strict=True):
+        assert tangent == (np.ptp(edge[:, 2]) > 9)
+
+
+def test_legacy_and_invalid_edge_classification():
+    snapshot = evaluate_case(1)["snapshot"]
+    mesh = snapshot["mesh"]
+    for key in ("edge_tangent", "edge_seam"):
+        del mesh[key]
+    data = DisplayData.from_snapshot(snapshot)
+    assert not data.edge_tangent.any() and not data.edge_seam.any()
+    assert data.edge_seam.shape == data.edge_tangent.shape == (len(data.edges),)
+    for key in ("edge_tangent", "edge_seam"):
+        with pytest.raises(ValueError, match="edge mapping"):
+            DisplayData.from_snapshot({"mesh": {**mesh, key: [True]}})
+
+
 def test_coincident_body_corners_keep_separate_owners():
     from watcad.document import PartDocument, evaluate, rectangle
 
