@@ -260,7 +260,7 @@ def _diagnose(feature, edges, failure, earlier=None):
     return RebuildDiagnostic(feature["id"], message, (feature["id"],), keys, (attempt,))
 
 
-def rebuild(features, sketches):
+def rebuild(features, sketches, *, export_bodies=()):
     """Try normal evaluation first. Each failed step can extend a plan once."""
     from . import _watcad_native
 
@@ -268,6 +268,7 @@ def rebuild(features, sketches):
     previous = {b["id"]: a for a, b in zip(steps, steps[1:])}
     plans = {}
     deferred = {}
+    role_maps = {}
     while True:
         resolved = {}
         last_input = None
@@ -279,13 +280,19 @@ def rebuild(features, sketches):
             item = (plans[fid].prepare(last_input) if fid in plans else
                     {**feature, "edges": resolve_targets(last_input, feature)})
             resolved[fid] = item["edges"]
+            # Record the original perimeter before any grouped fillet solve
+            # replaces an arc by a three-way junction. Copies need both.
+            if fid not in plans:
+                role_maps[fid] = [{"key": e["key"], "role": e["role"]} for e in item["edges"]]
             return item
 
         # The native model owns and can mutate its input, even on failure.
         # Start a new evaluation, never continue from partially modified solids.
         schedule = [{**f, "defer_to": deferred[f["id"]]} if f["id"] in deferred else f for f in features]
-        result = _watcad_native.evaluate_document(schedule, sketches, prepare)
+        options = {"export_bodies": tuple(export_bodies)} if export_bodies else {}
+        result = _watcad_native.evaluate_document(schedule, sketches, prepare, **options)
         if "failure" not in result:
+            result["role_maps"] = role_maps
             result["rebuild_diagnostics"] = {fid: plan.diagnostic for fid, plan in plans.items()}
             return result
         failure = result["failure"]

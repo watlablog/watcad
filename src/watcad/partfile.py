@@ -14,7 +14,7 @@ from .viewdata import VIEW_MODES
 
 def _validate_view(document, view):
     """Validate before passing camera values to VTK or replacing the current document."""
-    bodies = {b["id"] for b in document.bodies}
+    bodies = {b["id"] for b in document.bodies if "pending" not in b}
     sketches = {s["id"] for s in document.sketches}
 
     def subset(values, known):
@@ -46,7 +46,8 @@ def _validate_view(document, view):
 
 def _decode(record):
     validate_record(record)
-    doc = decode_document(record["document"]["name"], record["model"], record["appearance"])
+    doc = decode_document(record["document"]["name"], record["model"], record["appearance"],
+                          record.get("solids"))
     _validate_view(doc, record["view_state"])
     return doc
 

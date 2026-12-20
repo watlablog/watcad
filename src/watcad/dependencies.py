@@ -61,7 +61,7 @@ class DependencyGraph:
                                         for fid, _ in t["key"][3])
                 for fid, kind in sources:
                     self._link(("feature", fid), key, f"{operation} · {kind.title()}")
-            else:
+            elif obj["kind"] != "Solid":
                 self._profile_links(document, obj, key)
             # Order affects the rebuild, but never forces a cascade.
             if owner in previous:
@@ -164,7 +164,7 @@ class Deletion:
                 return False
             return all(obj.get("external_refs", {}).get(i, {}).get("geometry")
                        for i in projections if i is not None)
-        if "targets" in obj:
+        if "targets" in obj or obj["kind"] == "Solid":
             return False  # A dress-up operation needs real boundaries of the input solid.
         ref = feature_reference(self.document, obj)
         return (ref["kind"] in ("face", "edge", "line") and
@@ -182,7 +182,7 @@ class Deletion:
             lost = [link for link in self.graph.parents(key) if link.source in self.removed
                     and link.role != ORDER
                     and (link.projection not in self._frozen.get(key, ()) or link.role == "Profile")]
-            if key[0] == "feature" and obj["kind"] in ("Pad", "Shaft"):
+            if key[0] == "feature" and obj["kind"] in ("Pad", "Shaft", "Solid"):
                 solids.add(owner)
             if any(link.role == "Profile" for link in lost):
                 self.issues.append(Issue(key, "The profile sketch will be removed.", False))

@@ -152,7 +152,7 @@ class PartFiles:
         w = self.window
         if self.active or w.busy or (not exiting and not w.can_switch()):
             return False
-        if exiting and w.state in ("Dependencies", "Deleting"):
+        if exiting and w.state in ("Dependencies", "Deleting", "Repairing"):
             # Dismiss the modal review while its owning viewport still exists.
             w.escape()
         return self._close(list(w.documents), exiting=exiting)

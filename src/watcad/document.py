@@ -107,6 +107,9 @@ class PartDocument:
     bodies: list[dict] = field(default_factory=lambda: [{"id": 0, "name": "PartBody"}])
     name_counters: dict[str, int] = field(default_factory=lambda: {"Body": 1})
     appearance: dict[tuple, dict] = field(default_factory=dict)
+    # Immutable SMB payloads are shared between revisions. Operations refer
+    # to their digest, so copying a solid does not duplicate its bytes.
+    solids: dict[str, bytes] = field(default_factory=dict)
 
     def clone(self):
         return deepcopy(self)
@@ -188,11 +191,16 @@ class PartDocument:
         bodies = {b["id"] for b in self.bodies}
         if 0 not in bodies:
             raise ValueError("PartBody must exist.")
+        pending = {b["id"] for b in self.bodies if "pending" in b}
+        if 0 in pending:
+            raise ValueError("PartBody cannot be a pending paste.")
         ids = [e["id"] for e in (*self.bodies, *self.sketches, *self.features)]
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate document identifiers.")
         for item in (*self.sketches, *self.features):
             owner = item.get("body_id", 0)
+            if owner in pending:
+                raise ValueError("Resolve the pasted body's references before using it.")
             if owner not in bodies or owner >= item["id"]:
                 raise ValueError(f"{item['name']}: Select an existing earlier body.")
         feature_ids = {f["id"]: f.get("body_id", 0) for f in self.features}
@@ -222,6 +230,15 @@ class PartDocument:
                     raise ValueError("An axis needs two finite, different points.")
         features = []
         for feature in sorted(self.features, key=lambda f: f["id"]):
+            if feature["kind"] == "Solid":
+                if any(feature_ids[fid] == feature["body_id"] for fid in seen):
+                    raise ValueError("A result solid must be the first operation in its body.")
+                data = self.solids.get(feature["solid_id"])
+                if not data:
+                    raise ValueError("Missing result solid data.")
+                features.append({**feature, "data": data})
+                seen.add(feature["id"])
+                continue
             if feature["kind"] in DRESS_UP_KINDS:
                 if not feature["targets"]:
                     raise ValueError(f"{feature['name']}: Select an edge or a face.")
@@ -301,12 +318,12 @@ def sample_document():
     return document
 
 
-def evaluate(document, *, recovery_for=None):
+def evaluate(document, *, recovery_for=None, export_bodies=()):
     """Validate the complete draft, including later consumers of rebuilt faces."""
     from .dependencies import DependencyGraph
     from .rebuild import RebuildFailure, recovery_options, verify_properties
     try:
-        snapshot = _evaluate_document(document)
+        snapshot = _evaluate_document(document, export_bodies)
         verify_properties(document, snapshot)
         if diagnostics := snapshot.get("rebuild_diagnostics"):
             graph = DependencyGraph(document)
@@ -322,11 +339,11 @@ def evaluate(document, *, recovery_for=None):
         raise
 
 
-def _evaluate_document(document):
+def _evaluate_document(document, export_bodies=()):
     """Resolve projections in history order before building their consumers."""
     linked = sorted(s["id"] for s in document.sketches if s.get("external_refs"))
     if not linked:
-        return _evaluate_native(document)
+        return _evaluate_native(document, export_bodies)
     from .external import resolve, validate_sources
     draft = document.clone()
     owners = {f["id"]: f.get("body_id", 0) for f in draft.features}
@@ -345,20 +362,18 @@ def _evaluate_document(document):
             previous_step = step
         resolved[sid] = resolve(sketch, prefix)
         sketch.update(resolved[sid])
-    snapshot = _evaluate_native(draft)
+    snapshot = _evaluate_native(draft, export_bodies)
     snapshot["resolved_sketches"] = resolved
     return snapshot
 
 
-def _evaluate_native(document):
+def _evaluate_native(document, export_bodies=()):
     from . import _watcad_native
     from .rebuild import rebuild
     from .viewdata import DisplayData, assemble_snapshot
     features, sketches = document.payload()
-    if any(f["kind"] in DRESS_UP_KINDS for f in features):
-        snapshot = rebuild(features, sketches)
-    else:
-        snapshot = _watcad_native.evaluate_document(features, sketches)
+    build = rebuild if any(f["kind"] in DRESS_UP_KINDS for f in features) else _watcad_native.evaluate_document
+    snapshot = build(features, sketches, **({"export_bodies": tuple(export_bodies)} if export_bodies else {}))
     # The UI can write the producing kernel version without importing SMLib.
     snapshot["kernel_commit"] = _watcad_native.kernel_commit
     native = snapshot["bodies"]
@@ -389,6 +404,9 @@ def _resolved_document(document, snapshot):
             sketch[field_name] = deepcopy(resolved[field_name])
     from .graphics import prune_appearance
     prune_appearance(draft, snapshot)
+    if draft.solids:
+        from .partcodec import prune_solids
+        prune_solids(draft)
     return draft
 
 
@@ -422,7 +440,7 @@ class History:
                 self.hidden_bodies.copy(), self.session.model_revision)
 
     def commit(self, document, snapshot, *, activate=None):
-        bodies = {b["id"] for b in document.bodies}
+        bodies = {b["id"] for b in document.bodies if "pending" not in b}
         if activate is not None and activate not in bodies:
             raise ValueError("The requested work body does not exist.")
         resolved = _resolved_document(document, snapshot)
@@ -443,7 +461,7 @@ class History:
         if not source:
             return False
         entry = self._entry()
-        old_ids = {b["id"] for b in self.document.bodies}
+        old_ids = {b["id"] for b in self.document.bodies if "pending" not in b}
         document, snapshot, active, hidden, model_revision = source[-1]
         self.session.record(action, self.document, document, model_revision)
         destination.append(entry)
@@ -451,7 +469,7 @@ class History:
         # A Save As changes the name of the entire part, including earlier edits.
         document.name = self.document.name
         self.document, self.snapshot = document, snapshot
-        new_ids = {b["id"] for b in self.document.bodies}
+        new_ids = {b["id"] for b in self.document.bodies if "pending" not in b}
         # Restore the work object when crossing a body insertion/deletion.
         # Ordinary feature edits leave the user's view choices alone.
         if old_ids != new_ids:

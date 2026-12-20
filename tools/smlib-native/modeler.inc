@@ -154,6 +154,7 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
 }
 
 #include "dressup.inc"
+#include "solid.inc"
 
 // Only this object's BRep can receive material or be cut. Other bodies
 // supply values (frames or axes) at the current point in part history.
@@ -165,6 +166,19 @@ class BodyState
 public:
     SmBrep* solid() const { return body.get(); }
     py::object bounds() const { return last_metrics["bounds"]; }
+
+    void seed(long id, const py::dict& item)
+    {
+        if (body) throw std::runtime_error("A result solid must be the first solid in its body.");
+        if (id <= 0 || !item.contains("data") || !py::isinstance<py::bytes>(item["data"]))
+            throw std::runtime_error("Invalid result solid.");
+        body = import_solid(id, item["data"].cast<std::string>());
+        last_metrics = measure(body.get());
+        const double volume = last_metrics["volume"].cast<double>();
+        if (!last_metrics["valid"].cast<bool>() || !last_metrics["manifold"].cast<bool>()
+            || last_metrics["solid_count"].cast<long>() != 1 || !std::isfinite(volume) || volume <= 1e-9)
+            throw std::runtime_error("The pasted result must be one valid connected solid.");
+    }
 
     void dress(const py::dict& feature, const std::set<long>& previous)
     {
@@ -283,7 +297,7 @@ public:
             throw std::runtime_error(subtract ? "The profile removes no material.":"The profile adds no material.");
     }
 
-    py::dict snapshot() const
+    py::dict snapshot(py::dict* exported = nullptr) const
     {
         py::dict result;
         if (body)
@@ -300,6 +314,7 @@ public:
             for (const auto* vertex : vertices)
                 corners.append(py::cast(incident_roles(vertex)));
             result["corner_refs"] = corners;
+            if (exported) *exported = export_solid(body.get(), edges, vertices);
         }
         else
         {
@@ -313,7 +328,8 @@ public:
     }
 };
 
-py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup)
+py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup,
+                           const std::vector<long>& export_bodies)
 {
     // Document IDs are monotonic. Interleave all bodies, resolving each
     // sketch once, even if its first consumer comes much later (or never).
@@ -372,6 +388,12 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             }
 
             const auto kind = item["kind"].cast<std::string>();
+            if (kind == "Solid")
+            {
+                target.seed(id, item);
+                feature_owners.emplace(id, owner);
+                continue;
+            }
             if (kind == "EdgeFillet" || kind == "Chamfer")
             {
                 if (target.solid()) input_bounds[py::int_(id)] = target.bounds();
@@ -454,12 +476,20 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             return validation_failure(e.what());
         }
     }
-    py::dict result, snapshots;
+    py::dict result, snapshots, exports;
+    std::set<long> requested(export_bodies.begin(), export_bodies.end());
     for (const auto& [owner, body] : bodies)
-        snapshots[py::int_(owner)] = body.snapshot();
+    {
+        const bool requested_solid = body.solid() && requested.erase(owner);
+        py::dict payload;
+        snapshots[py::int_(owner)] = body.snapshot(requested_solid ? &payload : nullptr);
+        if (requested_solid) exports[py::int_(owner)] = payload;
+    }
+    if (!requested.empty()) throw std::runtime_error("The selected body has no solid to copy.");
     result["bodies"] = snapshots;
     result["frames"] = frames;
     result["resolved_refs"] = resolved_refs;
     result["input_bounds"] = input_bounds;
+    if (!export_bodies.empty()) result["exports"] = exports;
     return result;
 }

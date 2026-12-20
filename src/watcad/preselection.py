@@ -101,6 +101,8 @@ class Preselection(QObject):
         elif kind == "plane":
             label = row.text(0)
         elif kind == "body":
+            if "pending" in self.window.history.document.body(index):
+                return row.text(0) + "  —  Double-click to review the errors and repair references."
             return row.text(0) + "  —  Right-click to define as work object or press Space to hide or show."
         elif kind in ("feature", "sketch"):
             parent = row.parent()
@@ -192,6 +194,9 @@ class Preselection(QObject):
         self.view.render()
 
     def click(self, x, y, *, toggle=False):
+        if self.window.state == "Repairing" and not self.window.busy:
+            self.window.body_commands.dialog.pick(x, y)
+            return True
         if not self._active():
             return True
         command = self.window.dressup_command

@@ -115,6 +115,8 @@ class AppearanceController:
         if self.view.selection is not None:
             hit = self.view.selection
             return (topology_key(self.view.snapshot, hit.kind, hit.index),)
+        if any(k[0] == "body" and "pending" in w.history.document.body(k[1]) for k in w.part_tree.keys()):
+            return ()
         if w.selected_key is not None:
             return (w.selected_key,) if w.selected_key[0] in ("body", "sketch") else ()
         keys = w.part_tree.keys() if not w.part_tree.linked else ()
@@ -141,7 +143,7 @@ class AppearanceController:
         active = self._can_edit()
         self.target.setEnabled(active)
         if active:
-            bodies = [(b["id"], b["name"]) for b in w.history.document.bodies]
+            bodies = [(b["id"], b["name"]) for b in w.history.document.bodies if "pending" not in b]
             selected = self._selected()
             # Even a change involving only datums should leave an explicitly
             # chosen Body and switch the toolbar back to Selection.

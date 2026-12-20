@@ -6,19 +6,56 @@ from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidgetItem
 
 from .chrome import tool_icon
 from .references import feature_reference
+from .repairui import isolated_inputs, describe
 from .sketchdisplay import HIDDEN
 
 ROLE = Qt.ItemDataRole.UserRole
 
 
-def _row(parent, key, text, icon=None, *, isolated=False):
+def _row(parent, key, text, icon=None, *, isolated=False, error=False):
     item = QTreeWidgetItem(parent, [text + ("  ◇" if isolated else "")])
     item.setData(0, ROLE, key)
     if icon:
-        item.setIcon(0, tool_icon(icon))
+        item.setIcon(0, tool_icon(icon, error=error))
     if isolated:
         item.setToolTip(0, "Isolated reference — fixed in part coordinates.")
     return item
+
+
+def _pending_rows(parent, body):
+    pending = body["pending"]
+    model = pending["model"]
+    issues = {}
+    for issue in pending["issues"]:
+        issues.setdefault(issue["target"], []).append(issue)
+    # Keep the original hierarchy visible, but never resolve temporary IDs
+    # as live sketches or features.
+    sketches = {s["id"]: s for s in model["sketches"]}
+    used = set()
+
+    def member(parent, obj, blocked=False):
+        ident = obj["id"]
+        key = "pending", (body["id"], ident)
+        entries = issues.get(ident, ())
+        item = _row(parent, key, obj["name"], obj.get("kind", "Sketch"), error=bool(entries or blocked))
+        item.setToolTip(0, pending["message"] if entries else "Waiting for the body to be repaired.")
+        for issue in entries:
+            child = _row(item, key, "Missing " + issue["kind"].title(), "Isolated", error=True)
+            child.setToolTip(0, issue["label"])
+        item.setExpanded(bool(entries or blocked))
+        return item
+
+    blocked = False
+    for feature in model["features"]:
+        sid = feature.get("sketch_id")
+        blocked |= sid in issues or feature["id"] in issues
+        row = member(parent, feature, blocked)
+        if sid in sketches:
+            member(row, sketches[sid])
+            used.add(sid)
+    for sid, sketch in sketches.items():
+        if sid not in used:
+            member(parent, sketch)
 
 
 class PartTree(QObject):
@@ -46,6 +83,7 @@ class PartTree(QObject):
         self.refresh_timer.stop()
         self.linked = True
         w.delete_action.setEnabled(False)
+        w.body_commands.refresh()
         with QSignalBlocker(self.tree):
             self.tree.clearSelection()
             self.tree.setCurrentItem(row, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
@@ -72,12 +110,22 @@ class PartTree(QObject):
                 w.items[key] = _row(root, key, f"{plane} plane")
             for body in doc.bodies:
                 key = ("body", body["id"])
-                w.items[key] = _row(root, key, body["name"], "Body")
+                w.items[key] = _row(root, key, body["name"], "Body", error="pending" in body)
+                if "pending" in body:
+                    _pending_rows(w.items[key], body)
+
+            def references(item, obj):
+                for slot, label, value in isolated_inputs(obj):
+                    key = ("isolated", slot)
+                    row = _row(item, key, label, "Isolated")
+                    row.setToolTip(0, describe(value) + "\nDouble-click to replace this reference.")
+                    w.items.setdefault(key, row)
 
             def profile(parent, sketch):
                 key = ("sketch", sketch["id"])
-                row = _row(parent, key, sketch["name"], "Sketch", isolated="isolated" in sketch["support"])
+                row = _row(parent, key, sketch["name"], "Sketch", isolated=any(isolated_inputs(sketch)))
                 w.items.setdefault(key, row)
+                references(row, sketch)
 
             used = set()
             for f in doc.features:
@@ -92,6 +140,7 @@ class PartTree(QObject):
                 if "sketch_id" in f:
                     profile(item, doc.sketch(f["sketch_id"]))
                     used.add(f["sketch_id"])
+                references(item, f)
                 item.setExpanded(expanded.get(key, False))
             for s in doc.sketches:
                 if s["id"] not in used:
@@ -109,6 +158,9 @@ class PartTree(QObject):
         doc = w.history.document
         for b in doc.bodies:
             row = w.items["body", b["id"]]
+            if "pending" in b:
+                row.setToolTip(0, b["pending"]["message"] + "\nDouble-click to repair references.")
+                continue
             active = b["id"] == w.active_body_id
             hidden = b["id"] in w.hidden_bodies
             font = row.font(0)
@@ -138,6 +190,7 @@ class PartTree(QObject):
         self.window.part_selection.forget()
         self.linked = False
         self.window.delete_action.setEnabled(self.deletable())
+        self.window.body_commands.refresh()
 
     def selection_changed(self):
         w = self.window
@@ -195,8 +248,20 @@ class PartTree(QObject):
         kind, ident = key = item.data(0, ROLE)
         menu = QMenu(self.tree)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        commands = w.body_commands
+        if kind == "body" and commands.copy_action.isEnabled():
+            menu.addAction(commands.copy_action)
+        if kind in ("part", "body"):
+            paste = menu.addAction("Paste...", lambda: commands.paste(special=True, anchor=ident))
+            paste.setEnabled(commands.paste_action.isEnabled())
+        pending = kind == "body" and "pending" in w.history.document.body(ident)
         if len(keys) == 1:
-            if kind == "body":
+            if pending or kind == "pending":
+                owner = ident if pending else ident[0]
+                menu.addAction("Repair References...", lambda: commands.repair(owner))
+            elif kind == "isolated":
+                menu.addAction("Replace Reference...", lambda: commands.repair(ident[0], ident))
+            elif kind == "body":
                 work = menu.addAction("Define In Work Object", lambda: w.define_in_work_object(ident))
                 work.setEnabled(ident != w.active_body_id or ident in w.hidden_bodies)
                 menu.addAction("Show" if ident in w.hidden_bodies else "Hide", lambda: w.toggle_body(ident))
@@ -204,17 +269,19 @@ class PartTree(QObject):
                 if kind == "sketch":
                     menu.addAction("Hide" if w.sketch_display.visible[ident] else "Show",
                                    lambda: w.sketch_display.toggle(ident))
-                menu.addAction("Edit", lambda: w._edit_item(item))
-            if kind in ("body", "sketch", "feature", "plane"):
+                solid = kind == "feature" and any(f["id"] == ident and f["kind"] == "Solid"
+                                                   for f in w.history.document.features)
+                menu.addAction("Properties" if solid else "Edit", lambda: w._edit_item(item))
+            if not pending and kind in ("body", "sketch", "feature", "plane"):
                 menu.addAction("Parents/Children...", lambda: w.show_parents(key))
             if kind == "feature":
                 for diagnostic in w.history.snapshot.get("rebuild_diagnostics", {}).values():
                     if ident in diagnostic.related_ids:
                         menu.addAction("Rebuild Details", lambda: w.rebuild_warning.display(diagnostic, reopen=True))
                         break
-            if kind in ("body", "part"):
+            if not pending and kind in ("body", "part"):
                 menu.addAction("Properties", lambda: w.properties(ident))
-        if all(k[0] in ("part", "body", "feature", "sketch") for k in keys):
+        if not pending and all(k[0] in ("part", "body", "feature", "sketch") for k in keys):
             w.appearance.add_reset(menu, keys)
         if self.deletable():
             if not menu.isEmpty():

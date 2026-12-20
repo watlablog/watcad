@@ -2,6 +2,7 @@
 
 import multiprocessing as mp
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -22,6 +23,35 @@ def _sketch_loop(connection):
             connection.send((request, None, str(error)))
 
 
+@dataclass
+class _BodyJob:
+    action: str
+    draft: object
+    options: dict
+
+    def run(self):
+        from . import bodycopy
+        from .document import evaluate
+        if self.action == "copy":
+            ids = self.options["ids"]
+            export = self.options["solids"]
+            error = None
+            try:
+                source = evaluate(self.draft, export_bodies=export)
+            except (ValueError, RuntimeError) as exc:
+                if not export:
+                    raise
+                # A failed SMB conversion must not prevent a history copy.
+                source = evaluate(self.draft)
+                error = str(exc)
+            return bodycopy.capture(self.draft, source, ids), error
+        if self.action == "paste":
+            return bodycopy.paste(self.draft, **self.options)
+        if self.action == "repair":
+            return bodycopy.repair(self.draft, **self.options)
+        raise ValueError("Unknown body command.")
+
+
 def _modeling_loop(connection):
     from .document import evaluate
     from .rebuild import RebuildFailure
@@ -31,7 +61,9 @@ def _modeling_loop(connection):
         except EOFError:
             return
         try:
-            if isinstance(document, Path):
+            if isinstance(document, _BodyJob):
+                result = document.run()
+            elif isinstance(document, Path):
                 from .partfile import load_history
                 result = load_history(document)
             else:
@@ -65,6 +97,9 @@ class ModelingProcess:
 
     def open_part(self, path, callback):
         return self._submit(Path(path), callback, None)
+
+    def body_job(self, action, draft, callback, **options):
+        return self._submit(_BodyJob(action, draft, options), callback, None)
 
     def _submit(self, candidate, callback, recovery_for):
         self.counter += 1

@@ -22,6 +22,8 @@ from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_docum
 from .dressupui import DressUpCommand
 from .dressuppanel import DressUpPanel
 from .panels import FeaturePanel
+from .pasteui import BodyCommands
+from .repairui import highlight_isolated
 from .mdi import MdiWorkspace
 from .workspace import DocumentManager, WorkspaceSettings
 from .dependencies import Deletion
@@ -256,6 +258,7 @@ class ViewerWindow(QMainWindow):
         self.undo_action = self._action("Undo", self.undo, QKeySequence.StandardKey.Undo)
         self.redo_action = self._action("Redo", self.redo, QKeySequence.StandardKey.Redo)
         menus["Edit"].addActions([self.undo_action, self.redo_action])
+        self.body_commands = BodyCommands(self, menus["Edit"])
         self.delete_action = self._action("Delete", self.delete_selected)
         self.delete_action.setEnabled(False)
         menus["Edit"].addAction(self.delete_action)
@@ -456,6 +459,7 @@ class ViewerWindow(QMainWindow):
         idle = self.panel is None and self.state == "Idle"
         self.body_action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and idle and self.part_tree.deletable())
+        self.body_commands.refresh()
         for action in (self.new_action, self.open_action, self.sample_action):
             action.setEnabled(self.can_switch())
         for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
@@ -678,6 +682,8 @@ class ViewerWindow(QMainWindow):
             text = "Review the affected elements before deleting."
         elif self.state == "Dependencies":
             text = "Click a parent or child to highlight it. Double-click to follow the link."
+        elif self.state == "Repairing":
+            text = self.body_commands.dialog.prompt()
         elif self.state == "AwaitSupport":
             text = "Select a plane or a planar face for the sketch."
         elif isinstance(self.panel, SketchEditor):
@@ -707,6 +713,11 @@ class ViewerWindow(QMainWindow):
                 text = "Click a feature or its corner arrow, double-click to edit, or press Space to hide or show the sketch."
             else:
                 text = "To use this profile, right-click its body and choose Define In Work Object."
+        elif self.selected_key and (self.selected_key[0] == "pending" or
+                self.selected_key[0] == "body" and "pending" in self.history.document.body(self.selected_key[1])):
+            text = "Double-click to review missing references and repair this body."
+        elif self.selected_key and self.selected_key[0] == "isolated":
+            text = "Fixed reference. Double-click to replace it with a live reference."
         elif self.selected_key and self.selected_key[0] == "body":
             text = "Right-click to define the work object. Press Space to hide or show the body."
         else:
@@ -791,6 +802,10 @@ class ViewerWindow(QMainWindow):
         if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
+        if self.state == "Repairing":
+            if not self.busy and key[0] == "plane":
+                self.body_commands.dialog.pick_plane(key[1])
+            return
         feature = isinstance(self.panel, FeaturePanel)
         selecting = feature and self.panel.target in ("direction", "axis")
         if (self.busy or selecting or self.dressup_command or (self.state == "AwaitSupport" and key[0] != "plane")
@@ -818,6 +833,8 @@ class ViewerWindow(QMainWindow):
             self._plane_selected(key[1])
         elif key[0] in ("feature", "body"):
             self._highlight_rows([key])
+        elif key[0] == "isolated":
+            highlight_isolated(self, key[1])
         self.selection_label.setText(item.text(0))
         self._prompt()
 
@@ -859,11 +876,20 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
-        if kind == "sketch":
+        if kind == "pending":
+            self.body_commands.repair(identifier[0])
+        elif kind == "isolated":
+            self.body_commands.repair(identifier[0], identifier)
+        elif kind == "body" and "pending" in self.history.document.body(identifier):
+            self.body_commands.repair(identifier)
+        elif kind == "sketch":
             self._open_sketch(None, identifier)
         elif kind == "feature":
             feature = next(f for f in self.history.document.features if f["id"] == identifier)
-            self.start_feature(feature["kind"], identifier)
+            if feature["kind"] == "Solid":
+                self.properties(feature["body_id"])
+            else:
+                self.start_feature(feature["kind"], identifier)
         elif kind in ("part", "body"):
             self.properties(identifier)
 
@@ -1212,6 +1238,9 @@ class ViewerWindow(QMainWindow):
     def escape(self):
         if self.files.active or not self.history:
             return
+        if self.body_commands.dialog:
+            self.body_commands.dialog.reject()
+            return
         if self.delete_dialog:
             self.delete_dialog.reject()
             return
@@ -1301,7 +1330,8 @@ class ViewerWindow(QMainWindow):
             self._show_document()
 
     def define_in_work_object(self, body_id):
-        if self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items:
+        if (self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items
+                or "pending" in self.history.document.body(body_id)):
             return
         self.history.active_body_id = body_id
         if body_id in self.hidden_bodies:
@@ -1313,7 +1343,8 @@ class ViewerWindow(QMainWindow):
         self.statusBar().showMessage(f"{self.history.document.body(body_id)['name']} is now the work object.")
 
     def toggle_body(self, body_id):
-        if self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items:
+        if (self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items
+                or "pending" in self.history.document.body(body_id)):
             return
         self.hidden_bodies.symmetric_difference_update({body_id})
         self._show_document()
@@ -1446,8 +1477,9 @@ class ViewerWindow(QMainWindow):
             form.addRow(label, value)
         chooser = QComboBox()
         for b in self.history.document.bodies:
-            chooser.addItem(b["name"], b["id"])
-        chooser.setCurrentIndex(chooser.findData(self.active_body_id if body_id is None else body_id))
+            if "pending" not in b:
+                chooser.addItem(b["name"], b["id"])
+        chooser.setCurrentIndex(max(0, chooser.findData(self.active_body_id if body_id is None else body_id)))
         form.addRow("Body", chooser)
         values = [QLabel() for _ in range(4)]
         for label, value in zip(("Volume (mm³)", "Centroid (mm)", "Bounds (mm)", "Validation"), values):

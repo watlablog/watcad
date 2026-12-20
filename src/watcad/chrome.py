@@ -185,16 +185,21 @@ _SHAPES = {
     "Groove": _shaft((5, 12, 8, False), (12, 20, 5, True), (20, 27, 8, False)),
     "EdgeFillet": _dressed_corner(True),
     "Chamfer": _dressed_corner(False),
+    "Solid": _view_cube("Front"),
+    "Isolated": (_path("M16 2 30 16 16 30 2 16Z", fill="#f8dc86")
+                 + _path("M10 14V8h12v6M8 14h16v9H8z", _INK, 2, "#5a91ad")),
     "Exit": _path("M5 5h14v22H5z", fill="#eddfb8") + _path("M13 16h15m-6-6 6 6-6 6", _BLUE, 2.6),
     "Select": _path("m7 3 19 17-10 1-5 9z", fill="#faf2ba"),
     "Cancel": _path("m7 7 18 18m0-18L7 25", "#b74739", 4),
 }
 
 
-def tool_icon(name):
+def tool_icon(name, *, error=False):
+    badge = ('<circle cx="22" cy="21" r="10" fill="#dc1927" stroke="white" stroke-width="1.6"/>'
+             '<path d="M22 15v7m0 4v.1" stroke="white" stroke-width="3.5"/>') if error else ""
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">'
            f'<g stroke="{_INK}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'
-           f'{_SHAPES[name]}</g></svg>')
+           f'{_SHAPES[name]}{badge}</g></svg>')
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     with QPainter(pixmap) as painter:

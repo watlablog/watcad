@@ -9,7 +9,7 @@
 |---|---|
 | 指定版のソースを確認する、ネイティブ拡張を更新する、起動できない原因を調べる | [ビルドと更新](build.md) |
 | GUI を起動する前に実形状と計測値を確かめる、テストやマニュアル用の撮影を再現する | [検証の実行方法](testing.md) |
-| 仕様の経緯、手動確認の手順、画像や当時の制約を調べる | [M0〜M25 の検証索引](verification.md) |
+| 仕様の経緯、手動確認の手順、画像や当時の制約を調べる | [M0〜M26 の検証索引](verification.md) |
 
 ## 変更箇所を探す
 
@@ -18,9 +18,10 @@
 | CLI と依存 | [cli.py](../../src/watcad/cli.py) の `view` / `verify`、[pyproject.toml](../../pyproject.toml)、[uv.lock](../../uv.lock) |
 | 形状計算 | [CMakeLists.txt](../../tools/smlib-native/CMakeLists.txt) が SMLib、SM_API、Python 拡張を構築。[worker.py](../../src/watcad/worker.py) が計算を別プロセスで実行 |
 | 部品と加工 | [document.py](../../src/watcad/document.py) が部品・サンプル・再評価を定義。[dependencies.py](../../src/watcad/dependencies.py) が参照を管理し、[rebuild.py](../../src/watcad/rebuild.py) が再計算の診断を担当 |
+| Body のコピーと修復 | [bodycopy.py](../../src/watcad/bodycopy.py) が履歴と参照を再構成。[pasteui.py](../../src/watcad/pasteui.py) と [repairui.py](../../src/watcad/repairui.py) が操作画面、[solid.inc](../../tools/smlib-native/solid.inc) が結果ソリッドの入出力を担当 |
 | スケッチ | [sketch.py](../../src/watcad/sketch.py) の幾何と拘束、[sketchui.py](../../src/watcad/sketchui.py) の入力制御、[sketchcanvas.py](../../src/watcad/sketchcanvas.py) の注記 |
 | 画面と表示 | [ui.py](../../src/watcad/ui.py) の Qt ウィンドウ、[chrome.py](../../src/watcad/chrome.py) のアイコン、[viewport.py](../../src/watcad/viewport.py) の VTK 表示・選択、[mdi.py](../../src/watcad/mdi.py) の複数文書表示 |
-| 保存 | [fileui.py](../../src/watcad/fileui.py) の操作、[partcodec.py](../../src/watcad/partcodec.py) の変換、[storage.py](../../src/watcad/storage.py) の SQLite 入出力。[形式の記録](../m24-verification.md) |
+| 保存 | [fileui.py](../../src/watcad/fileui.py) の操作、[partcodec.py](../../src/watcad/partcodec.py) の変換、[storage.py](../../src/watcad/storage.py) の SQLite 入出力。[初期形式](../m24-verification.md) · [結果ソリッドと修復待ちの履歴](../m26-verification.md) |
 | テスト | [tests](../../tests/) の単体テストと Mac デスクトップ上の統合テスト |
 
 ## ドキュメントを更新する

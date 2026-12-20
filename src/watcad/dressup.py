@@ -46,6 +46,9 @@ class _Boundaries:
     def __init__(self, snapshot, feature):
         self.feature = feature
         self.owner = feature.get("body_id", 0)
+        # Copies have different document IDs. Retain the generated face roles
+        # referenced by later operations, including tangent and corner patches.
+        self.roles = {record["key"]: record["role"] for record in feature.get("role_map", ())}
         self.keys = snapshot["topology_keys"]
         self.refs = snapshot["dressup_refs"]
         self.local = [i for i, body in enumerate(snapshot["edge_body_ids"]) if body == self.owner]
@@ -125,7 +128,8 @@ class _Boundaries:
         beta = math.degrees(math.acos(float(np.clip(u @ v, -1., 1.))))
         if not 1e-4 < beta < 180 - 1e-4:
             raise ValueError("Select a sharp edge between two faces.")
-        info = dict(key=key, index=i, kind=key[2], role=_role(key), faces=ref["faces"],
+        role = self.roles[key] if key in self.roles else _role(key)
+        info = dict(key=key, index=i, kind=key[2], role=role, faces=ref["faces"],
                     first=list(key[3][first]), origin=ref["origin"], u=u.tolist(), v=v.tolist(), beta=beta)
         if self.feature["kind"] == "Chamfer":
             sides = sorted(ref["surfaces"])

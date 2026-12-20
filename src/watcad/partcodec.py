@@ -1,4 +1,4 @@
-"""Version 1 Part definitions and independent checks of rebuilt geometry.
+"""Part definitions and independent checks of rebuilt geometry.
 
 Only committed inputs belong in the file. In particular, neither the kernel
 payload (expanded profiles and dress-up plans) nor VTK indices are persistent.
@@ -12,10 +12,29 @@ import numpy as np
 from . import sketch as sk
 from .document import DRESS_UP_KINDS, KINDS, PartDocument
 from .graphics import prune_appearance
-from .references import LINEAR, PLANES
+from .references import DIST_TOL, LINEAR, PLANES, fixed_frame
+from .storage import check_solids
 
 # Native sweep wall roles encode 100 + entity_id * 1000 + ordinal in a long.
 MAX_COUNTER = (1 << 63) // 1000 - 1
+
+
+def _solid_ids(document):
+    """Collect live BRep references, including frozen paste candidates."""
+    ids = {f["solid_id"] for f in document.features if f["kind"] == "Solid"}
+    for body in document.bodies:
+        if pending := body.get("pending"):
+            ids.update(f["solid_id"] for f in pending["model"]["features"] if f["kind"] == "Solid")
+            if result := pending.get("result"):
+                ids.add(result["solid_id"])
+    return ids
+
+
+def prune_solids(document):
+    """Drop unused bytes only from this revision. Undo keeps its own references."""
+    if document.solids:
+        used = _solid_ids(document)
+        document.solids = {key: data for key, data in document.solids.items() if key in used}
 
 
 def _require(valid, reason="Invalid Part definition."):
@@ -85,6 +104,17 @@ def _number(value):
 def _vector(value, size=2):
     for coordinate in _array(value, size):
         _number(coordinate)
+
+
+def _frame(value):
+    _fields(value, "o u v")
+    for vector in value.values():
+        _vector(vector, 3)
+    fixed_frame({"isolated": value})
+
+
+def _solid_id(value):
+    _require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "Invalid result solid ID.")
 
 
 def _table(entries):
@@ -173,9 +203,7 @@ def _sketch(sketch):
     support = sketch["support"]
     if "isolated" in support:
         _fields(support, "isolated")
-        _fields(support["isolated"], "o u v")
-        for vector in support["isolated"].values():
-            _vector(vector, 3)
+        _frame(support["isolated"])
     elif "plane" in support:
         _fields(support, "plane")
         _require(support["plane"] in PLANES)
@@ -247,11 +275,16 @@ def _reference(ref):
     if kind == "isolated":
         _vector(ref["o"], 3)
         _vector(ref["d"], 3)
+        _require(math.hypot(*ref["d"]) >= DIST_TOL, "Invalid isolated direction.")
 
 
 def _feature(feature):
     base = "id name kind body_id reverse angle "
     kind = feature["kind"]
+    if kind == "Solid":
+        _fields(feature, "id name kind body_id solid_id")
+        _solid_id(feature["solid_id"])
+        return
     _require(type(feature["reverse"]) is bool)
     _number(feature["angle"])
     if kind in KINDS:
@@ -265,7 +298,7 @@ def _feature(feature):
             _reference(feature[ref])
         return
     _require(kind in DRESS_UP_KINDS, "Unknown feature type.")
-    _fields(feature, base + "targets tangent flipped radius length1 length2 mode")
+    _fields(feature, base + "targets tangent flipped radius length1 length2 mode", "role_map")
     _require(type(feature["tangent"]) is bool and feature["mode"] in ("angle", "lengths"))
     for key in ("radius", "length1", "length2"):
         _number(feature[key])
@@ -276,6 +309,16 @@ def _feature(feature):
         target["first"] = _face(target["first"])
         _require(target["first"] in target["key"][3], "Invalid dress-up side.")
     feature["flipped"] = [_key(key, ("edge",)) for key in _array(feature["flipped"])]
+    keys, roles = set(), set()
+    for record in _array(feature.get("role_map", [])):
+        _fields(record, "key role")
+        record["key"] = key = _key(record["key"], ("edge",))
+        role = _integer(record["role"])
+        _require(key not in keys and role not in roles and role < 1 << 62
+                 and key[1] == feature["body_id"] and all(fid < feature["id"] for fid, _ in key[3]),
+                 "Invalid copied dress-up role.")
+        keys.add(key)
+        roles.add(role)
 
 
 def _styles(document, appearance):
@@ -303,8 +346,107 @@ def _styles(document, appearance):
         styles[key] = props
 
 
-def decode_document(name, model, appearance):
+def decode_result_appearance(appearance):
+    """Restore the independent fallback solid's overrides in its local namespace."""
+    document = PartDocument()
+    _styles(document, _plain(appearance))
+    for key in document.appearance:
+        _require(key[0] == "body" or key[0] in ("edge", "face", "point")
+                 and all(fid == 1 for fid, _ in key[3]), "Invalid result appearance.")
+    return document.appearance
+
+
+def _issue(issue, sketches, features, owner):
+    _fields(issue, "id kind target label fallback projection frame")
+    _name(issue["id"])
+    _name(issue["label"])
+    target = _integer(issue["target"])
+    kind, fallback = issue["kind"], issue["fallback"]
+    if kind != "projection":
+        _require(issue["projection"] is None and issue["frame"] is None)
+    if kind == "support":
+        _require(target in sketches)
+        if fallback is not None:
+            _fields(fallback, "isolated")
+            _frame(fallback["isolated"])
+    elif kind == "projection":
+        _require(_integer(issue["projection"]) in sketches[target].get("external_refs", {}))
+        if issue["frame"] is not None:
+            _frame(issue["frame"])
+        if fallback is not None:
+            _require(fallback.get("isolated") is True)
+            _projection(fallback)
+    elif kind in ("direction", "axis"):
+        operation = features[target]["kind"]
+        _require(operation in KINDS and (operation in LINEAR) == (kind == "direction"))
+        if fallback is not None:
+            _require(fallback["kind"] == "isolated")
+            _reference(fallback)
+    else:
+        _require(kind == "rebuild" and fallback is None
+                 and (target == owner or target in sketches or target in features))
+
+
+def _pending(body):
+    """Validate a saved repair candidate without executing its incomplete history."""
+    owner, record = body["id"], body["pending"]
+    _fields(record, "model appearance message issues result metrics")
+    _name(record["message"])
+    local = decode_pending(record["model"], record["appearance"])
+    _require(owner > 0 and {b["id"] for b in local.bodies} == {0, owner})
+    sketches = {s["id"]: s for s in local.sketches}
+    features = {f["id"]: f for f in local.features}
+    _require(all(item.get("body_id") == owner and owner < item["id"]
+                 for item in (*local.sketches, *local.features)))
+    # Incomplete references may point outside this group. Input profiles
+    # and dress-up targets, however, are always local to their own body.
+    for feature in local.features:
+        if "sketch_id" in feature:
+            _require(feature["sketch_id"] in sketches and feature["sketch_id"] < feature["id"])
+        for target in feature.get("targets", ()):
+            _require(target["key"][1] == owner and all(
+                fid in features and fid < feature["id"] for fid, _ in target["key"][3]))
+    for kind, key, *_ in local.appearance:
+        _require(key in sketches if kind == "sketch" else key == owner)
+    issues = _array(record["issues"])
+    _require(issues and len({issue["id"] for issue in issues}) == len(issues))
+    for issue in issues:
+        _issue(issue, sketches, features, owner)
+    _require(len({(i["target"], i["projection"]) for i in issues}) == len(issues))
+    metrics = record["metrics"]
+    _require((metrics is not None) == bool(features))
+    if metrics is not None:
+        _fields(metrics, "volume centroid bounds face_count")
+        _require(type(metrics["volume"]) in (int, float) and metrics["volume"] > 0)
+        _integer(metrics["face_count"])
+        _vector(metrics["centroid"], 3)
+        for point in _array(metrics["bounds"], 2):
+            _vector(point, 3)
+    result = record["result"]
+    if result is not None:
+        _fields(result, "solid_id appearance")
+        _solid_id(result["solid_id"])
+        _require(metrics is not None)
+        for key in decode_result_appearance(result["appearance"]):
+            _require(key[1] == owner and (key[0] == "body"
+                     or all(role <= metrics["face_count"] for _, role in key[3])))
+    # Repair candidates reserve IDs even though they are not part of the
+    # active model. Keep them disjoint from other candidates and live objects.
+    return [*sketches, *features, *(e["id"] for s in local.sketches if "version" not in s
+                                   for e in s["entities"])]
+
+
+def decode_pending(model, appearance):
+    """Rehydrate only the candidate, whose missing references are resolved on repair."""
+    return _decode_definition("Pending", model, appearance, None, pending=True)
+
+
+def decode_document(name, model, appearance, solids=None):
     """Validate file data and reconstitute the typed model before invoking SMLib."""
+    return _decode_definition(name, model, appearance, solids, pending=False)
+
+
+def _decode_definition(name, model, appearance, solids, *, pending):
     try:
         _name(name)
         _fields(model, "bodies sketches features next_id name_counters")
@@ -312,7 +454,7 @@ def decode_document(name, model, appearance):
         counters = document.name_counters
         _require(isinstance(counters, dict))
         for key, number in counters.items():
-            _require(key in ("Body", "Sketch", *KINDS, *DRESS_UP_KINDS))
+            _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS))
             _integer(number, 0)
         ids = []
         for items in (document.bodies, document.sketches, document.features):
@@ -321,7 +463,9 @@ def decode_document(name, model, appearance):
                 _integer(obj["id"], 0 if items is document.bodies else 1)
                 ids.append(obj["id"])
                 if items is document.bodies:
-                    _fields(obj, "id name")
+                    _fields(obj, "id name", "" if pending else "pending")
+                    if "pending" in obj:
+                        ids.extend(_pending(obj))
                 else:
                     _integer(obj.get("body_id", 0), 0)
                     if items is document.sketches:
@@ -333,6 +477,12 @@ def decode_document(name, model, appearance):
         _require(len(ids) == len(set(ids)), "Duplicate document identifiers.")
         _require(max(ids) < _integer(document.next_id) <= MAX_COUNTER, "Invalid document counter.")
         _styles(document, _plain(appearance))
+        if pending:
+            return document
+        if solids is not None:
+            check_solids(solids)
+            document.solids = dict(solids)
+        _require(_solid_ids(document) == set(document.solids), "Missing or unused result solid data.")
         document.payload()  # Existing ID, constraint, closed profile and history-order validation.
         return document
     except (TypeError, KeyError, AttributeError, IndexError, ArithmeticError, StopIteration,

@@ -40,8 +40,9 @@ Macの `⌘` はCommand、`⌃` はControl、`⌥` はOption、`⇧` はShiftで
 | 操作 | 結果 |
 |---|---|
 | ⌘ ＋クリック ／ ⇧ ＋クリック | ツリーの行を個別に追加・解除 ／ 範囲選択 |
+| ⌘C ／ ⌘V | ツリーで直接選んだBodyをコピー ／ 同じ部品や別の部品に履歴付きで貼り付け。[結果だけを貼る場合](body-copy.md#履歴と結果を選ぶ)は右クリックの `Paste...` |
 | Space | ツリーで1つ選んだBodyまたはスケッチの表示切替 |
-| ダブルクリック | スケッチ・加工は再編集。部品名・Bodyは Properties で情報を確認 |
+| ダブルクリック | スケッチ・加工は再編集。部品名・Body・Solidは Properties を表示。赤い「！」付きのBodyは参照の修復、固定した参照の行は付け替え |
 | Delete または Backspace | ツリーで直接選んだ対象を削除。ほかへの影響がなければ即時実行 |
 | Enter ／ Return | [削除確認](dependencies.md)で Delete が有効な場合は削除を実行。Edge Fillet・Chamferの3D画面では有効なOKを実行 |
 | 参照欄にフォーカスして Space、↑、↓ または F4 | Pad・Pocket・Shaft・Grooveの輪郭、方向、軸の候補を開く |

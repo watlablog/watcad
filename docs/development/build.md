@@ -62,7 +62,8 @@ uv run --locked --extra gui watcad view --holes 4
 
 ## ネイティブ拡張を再ビルドする
 
-C++ 接続や CMake 設定を変えた後、または M22 以前の環境から更新した後は、起動中の WATCAD を閉じてから実行します。
+C++ 接続や CMake 設定を変えた後、または M25 以前の環境から更新した後は、起動中の WATCAD を閉じてから実行します。
+M26 の Body コピーでは、ネイティブ拡張が選択した Body の立体と面・辺・頂点の対応情報を書き出します。
 
 ```sh
 uv sync --locked --extra gui --reinstall-package watcad

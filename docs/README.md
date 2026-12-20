@@ -38,21 +38,22 @@
 | 11　<img src="assets/icons/shaft.png" alt="Shaft" width="26"> <img src="assets/icons/groove.png" alt="Groove" width="26"> [Shaft / Groove](manual/shaft-groove.md) | 回転軸を選び、段付き軸と溝を作る |
 | 12　<img src="assets/icons/edgefillet.png" alt="Edge Fillet" width="26"> <img src="assets/icons/chamfer.png" alt="Chamfer" width="26"> [Edge Fillet / Chamfer](manual/fillet-chamfer.md) | 複数の辺を丸める、角度や2方向の長さで面取りする |
 | 13　<img src="assets/icons/body.png" alt="Body" width="26"> [複数の Body](manual/bodies.md) | 作図先を切り替え、別の Body の上面やエッジを使う |
-| 14　[依存関係と削除](manual/dependencies.md) | Parents/Children で参照を調べ、削除や切り離しの影響を判断する |
+| 14　[Body のコピーと貼り付け](manual/body-copy.md) | 別の部品に履歴付きで貼る、結果の立体だけを使う、失われた参照を修復する |
+| 15　[依存関係と削除](manual/dependencies.md) | Parents/Children で参照を調べ、削除や切り離しの影響を判断する |
 
 ## 見直す・残す・比較する
 
 | 章 | 目的 |
 |---|---|
-| 15　[色・透明度・表示スタイル](manual/appearance.md) | 1面だけを透かす、外観を戻す、7種類の表示を比べる |
-| 16　[再編集と履歴](manual/history.md) | 加工をやり直す、体積と重心を調べる、Undo / Redo を使う |
-| 17　[ファイルの操作](manual/files.md) | .watPart を開く、上書きと別名保存を使い分ける、まとめて閉じる |
-| 18　[複数の部品を並べる](manual/windows.md) | タブと子ウィンドウを切り替え、違う角度で並べる |
-| 19　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
-| 20　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
-| 21　[アイコン一覧](manual/icons.md) | 画面上の絵から機能を探す |
+| 16　[色・透明度・表示スタイル](manual/appearance.md) | 1面だけを透かす、外観を戻す、7種類の表示を比べる |
+| 17　[再編集と履歴](manual/history.md) | 加工をやり直す、体積と重心を調べる、Undo / Redo を使う |
+| 18　[ファイルの操作](manual/files.md) | .watPart を開く、上書きと別名保存を使い分ける、まとめて閉じる |
+| 19　[複数の部品を並べる](manual/windows.md) | タブと子ウィンドウを切り替え、違う角度で並べる |
+| 20　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
+| 21　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
+| 22　[アイコン一覧](manual/icons.md) | 画面上の絵から機能を探す |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。
 
-[開発者向けガイド](development/README.md) · [M0〜M25 の検証記録](development/verification.md) · [最初の章へ →](manual/introduction.md)
+[開発者向けガイド](development/README.md) · [M0〜M26 の検証記録](development/verification.md) · [最初の章へ →](manual/introduction.md)

@@ -123,6 +123,19 @@ class DocumentSession:
         self.model_revision = revision
 
 
+def _requires_v2(model, operations):
+    # Even after Undo, the log can contain a detached solid's ID or a
+    # pending repair. Its BRep bytes belong only to live definitions.
+    def extended(item):
+        return item and ("pending" in item or "role_map" in item or "solid_id" in item
+                         or item.get("kind") == "Solid")
+
+    return ("Solid" in model["name_counters"]
+            or any(extended(item) for collection in ("bodies", "features") for item in model[collection])
+            or any(extended(target[side]) for op in operations for target in op["targets"]
+                   for side in ("before", "after")))
+
+
 def prepare_save(history, path: Path, view_state: dict):
     """Capture a proposed save. Cancellation or I/O failure leaves the session intact."""
     from .partcodec import encode_document, verification
@@ -140,10 +153,11 @@ def prepare_save(history, path: Path, view_state: dict):
         "created_at": now if fork else session.created_at, **source,
     }
     model, appearance = encode_document(history.document)
+    version = 2 if _requires_v2(model, session.operations) else 1
     return {
         "document": header,
         "metadata": {
-            "schema_version": 1, "api_version": 1, "app_version": __version__,
+            "schema_version": version, "api_version": 1, "app_version": __version__,
             "kernel_commit": history.snapshot["kernel_commit"],
             "units": "mm", "angles": "degrees", "coordinates": "right-handed",
             "allocation": {"next_id": session.next_id,
@@ -151,6 +165,7 @@ def prepare_save(history, path: Path, view_state: dict):
         },
         "model": model, "appearance": appearance, "view_state": view_state,
         "operations": list(session.operations), "validation": verification(history.snapshot),
+        **({"solids": dict(history.document.solids)} if version == 2 else {}),
     }
 
 
@@ -204,7 +219,8 @@ def _validate_record(record):
         if (not _valid_id(header["source_document_id"]) or not _valid_id(header["source_save_revision"])
                 or header["source_document_id"] == header["document_id"]):
             raise ValueError("Invalid source document identity.")
-    if (info["schema_version"] != 1 or info["api_version"] != 1 or info["units"] != "mm"
+    if (type(info["schema_version"]) is not int or info["schema_version"] not in (1, 2)
+            or info["api_version"] != 1 or info["units"] != "mm"
             or info["angles"] != "degrees" or info["coordinates"] != "right-handed"
             or not all(isinstance(info[k], str) and info[k] for k in ("kernel_commit", "app_version"))):
         raise ValueError("Unsupported Part metadata, units or coordinate system.")
@@ -257,6 +273,8 @@ def _validate_record(record):
                     raise ValueError("A sketch ID in change history could be reused.")
     if previous is not None and previous != header["model_revision"]:
         raise ValueError("The latest change does not match the saved model revision.")
+    if info["schema_version"] == 1 and _requires_v2(record["model"], operations):
+        raise ValueError("The saved Part needs version 2.")
 
 
 def validate_record(record):

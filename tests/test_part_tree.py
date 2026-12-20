@@ -178,7 +178,8 @@ def test_active_body_controls_new_work_and_editing_preserves_it(window):
     w = window
     w.part_tree.menu(click(w, ("part", None)))
     menu = QApplication.activePopupWidget()
-    assert [action.text() for action in menu.actions()] == ["Properties"]
+    assert [action.text() for action in menu.actions()] == ["Paste...", "Properties"]
+    assert not menu.actions()[0].isEnabled()
     menu.close()
     insert = next(action.menu() for action in w.menuBar().actions() if action.text() == "Insert")
     next(action for action in insert.actions() if action.text() == "Body").trigger()

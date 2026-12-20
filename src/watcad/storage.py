@@ -14,12 +14,12 @@ import tempfile
 from uuid import UUID
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
 _FIELDS = ("document_id", "save_revision", "model_revision", "kind", "name", "created_at", "updated_at")
-_SCHEMA = (
+_SCHEMA_V1 = (
     "CREATE TABLE document (id INTEGER PRIMARY KEY CHECK(id=1), "
     + ", ".join(f"{key} TEXT NOT NULL" for key in _FIELDS) + ", extra TEXT NOT NULL) STRICT",
     *(f"CREATE TABLE {key} (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL) STRICT"
@@ -31,6 +31,10 @@ _SCHEMA = (
     'CREATE TABLE "references" (reference_id TEXT PRIMARY KEY, document_id TEXT NOT NULL, '
     'relative_path TEXT NOT NULL, model_revision TEXT NOT NULL, occurrence_path TEXT, element_key TEXT) STRICT',
 )
+_SCHEMAS = {
+    1: _SCHEMA_V1,
+    SCHEMA_VERSION: (*_SCHEMA_V1, "CREATE TABLE solids (solid_id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT"),
+}
 
 
 class StorageError(ValueError):
@@ -73,19 +77,44 @@ def _check_id(value):
     UUID(value)
 
 
-def _check_record(record):
-    if set(record) != {"document", "operations", *_SECTIONS}:
+def check_solids(solids):
+    """Only the supported single-BRep container can be sent to the modeler."""
+    if not isinstance(solids, dict):
+        raise StorageError("Invalid result solid table.")
+    total = 0
+    for key, data in solids.items():
+        if not isinstance(data, bytes):
+            raise StorageError("Invalid result solid data.")
+        total += len(data)
+        if total > MAX_BYTES:
+            raise StorageError("This part exceeds the 64 MiB file size limit.")
+        if (not data.startswith(b"Version 42\nHealer Version 10\n//Brep Starts\n")
+                or b"\n//Face Data\n" not in data or b"\0" in data
+                or hashlib.sha256(data).hexdigest() != key):
+            raise StorageError("Invalid or damaged result solid data.")
+
+
+def _check_record(record, *, file_version=None):
+    metadata = record["metadata"]
+    version = metadata["schema_version"]
+    api = metadata.get("api_version", 1)
+    if (type(version) is not int or version not in _SCHEMAS
+            or file_version is not None and version != file_version
+            or type(api) is not int or api != 1):
+        raise StorageError("Unsupported WATCAD file version.")
+    sections = {"document", "operations", *_SECTIONS}
+    if version == 2:
+        sections.add("solids")
+        check_solids(record["solids"])
+    if set(record) != sections:
         raise StorageError("Unexpected sections in the part file.")
     for section in record:
         expected = list if section in ("appearance", "operations") else dict
         if not isinstance(record[section], expected):
             raise StorageError(f"Invalid {section} section in the part file.")
-    document, metadata = record["document"], record["metadata"]
+    document = record["document"]
     if document["kind"] != "Part":
         raise StorageError("This document is not a WATCAD Part.")
-    if (type(metadata["schema_version"]) is not int or metadata["schema_version"] != SCHEMA_VERSION
-            or metadata.get("api_version", 1) != 1):
-        raise StorageError("Unsupported WATCAD file version.")
     if metadata["units"] != "mm":
         raise StorageError("Unsupported part units.")
     if any(not isinstance(document[key], str) or not document[key] for key in _FIELDS):
@@ -123,14 +152,17 @@ def _decode(text):
 
 def _serialize(record):
     _check_record(record)
+    version = record["metadata"]["schema_version"]
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
-        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        db.execute(f"PRAGMA user_version={version}")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute(f"PRAGMA max_page_count={MAX_BYTES // db.execute('PRAGMA page_size').fetchone()[0]}")
         with db:
-            for statement in _SCHEMA:
+            for statement in _SCHEMAS[version]:
                 db.execute(statement)
+            if version == 2:
+                db.executemany("INSERT INTO solids VALUES (?, ?)", record["solids"].items())
             doc = record["document"]
             extra = {k: v for k, v in doc.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -161,10 +193,12 @@ def _deserialize(image):
         db.execute("PRAGMA query_only=ON")
         if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise StorageError("This is not a WATCAD file.")
-        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in _SCHEMAS:
             raise StorageError("Unsupported WATCAD file version.")
-        statements = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(_SCHEMA) + 1)
-        if len(statements) != len(_SCHEMA) or {s for s, in statements} != set(_SCHEMA):
+        schema = _SCHEMAS[version]
+        statements = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(schema) + 1)
+        if len(statements) != len(schema) or {s for s, in statements} != set(schema):
             raise StorageError("Unsupported or damaged WATCAD file structure.")
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise StorageError("The part failed the database integrity check.")
@@ -192,7 +226,9 @@ def _deserialize(image):
         for key in _SECTIONS:
             (data,), = db.execute(f"SELECT payload FROM {key}")
             record[key] = _decode(data)
-        _check_record(record)
+        if version == 2:
+            record["solids"] = dict(db.execute("SELECT solid_id, payload FROM solids"))
+        _check_record(record, file_version=version)
         return record
 
 

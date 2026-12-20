@@ -29,6 +29,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -36,6 +39,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unistd.h>
 #include <vector>
 
 namespace py = pybind11;
@@ -293,7 +297,7 @@ PYBIND11_MODULE(_watcad_native, m)
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
     m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"),
-          py::arg("resolve_dressup") = py::none());
+          py::arg("resolve_dressup") = py::none(), py::arg("export_bodies") = py::tuple());
     // The GIL remains held; the process-global API context is used serially.
     m.def("evaluate_case", [](int holes, const std::optional<std::string>& save_path) {
         auto body = create_plate(holes);
