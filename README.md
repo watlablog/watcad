@@ -57,7 +57,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 ## 最初の操作
 
-起動時は白紙です。画面上部の `File` メニューから部品を開くとツールが使えるようになります。
+起動時は白い作業領域の中央に薄い「WATCAD」が表示されます。`File` メニューから部品を作成するか、保存した部品を画面にドロップすると、ロゴが消えて作図ツールが使えるようになります。
 
 | 試したいこと | 操作 |
 |---|---|
@@ -89,6 +89,7 @@ uv run --locked --extra gui watcad view --holes 4
 - [距離・角度・半径・質量の計測と結果の保存](docs/manual/measure.md)
 - [複数部品の表示](docs/manual/windows.md) · [Body のコピーと参照の修復](docs/manual/body-copy.md) · [保存とファイルの互換性](docs/manual/files.md)
 - [操作で困ったとき](docs/manual/troubleshooting.md) · [開発・検証記録](docs/development/verification.md)
+- [WATCAD ロゴの設計とアプリアイコン](docs/brand/README.md)
 
 ## ライセンス
 

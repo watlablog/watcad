@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from .appearance import AppearanceController
 from .booleanui import BooleanPanel, LABELS as BOOLEAN_LABELS
+from .branding import application_icon
 from .cadview import PLANES, to_world
 from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, highlight_tool, tool_icon
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
@@ -196,7 +197,9 @@ class ViewerWindow(QMainWindow):
         return self.manager.active.visible_snapshot if self.manager.active else None
 
     def _action(self, title, callback, shortcut=None, icon=None):
-        action = QAction(tool_icon(icon) if icon else self.windowIcon(), title, self)
+        action = QAction(title, self)
+        if icon:
+            action.setIcon(tool_icon(icon))
         action.setToolTip(title)
         action.triggered.connect(lambda checked=False: callback())
         if shortcut:
@@ -1663,6 +1666,7 @@ def run(holes=None):
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("WATCAD")
+    app.setWindowIcon(application_icon())
     window = ViewerWindow(sample=holes == 4)
     window.show()
     return app.exec()

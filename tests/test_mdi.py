@@ -1,9 +1,11 @@
 """Qt-only checks for document windows, including native frame behavior."""
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QPushButton, QSizePolicy, QToolButton
 
@@ -34,6 +36,41 @@ def add(mdi, count=3):
         mdi.add_document(key, button, f"Bracket {key}.watPart", f"/parts/{key}")
         mdi.activate(key)
     QApplication.processEvents()
+
+
+def test_wordmark_centering_opacity_and_document_lifetime(mdi):
+    view = mdi.area.viewport()
+
+    def pixels():
+        image = view.grab().toImage().convertToFormat(QImage.Format_RGBA8888)
+        rgba = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.width(), 4)
+        return rgba[:, :, :3].min(axis=2)
+
+    def check_blank():
+        values = pixels()
+        height, width = values.shape
+        assert 205 < values.min() < 220  # 18% ink over white, including layer overlaps.
+        y, x = np.nonzero(values < 250)
+        scale = view.devicePixelRatioF()
+        assert (x.min() + x.max()) / 2 == pytest.approx(width / 2, abs=2 * scale)
+        assert (y.min() + y.max()) / 2 == pytest.approx(height / 2, abs=2 * scale)
+        assert x.max() - x.min() + 1 == pytest.approx(min(.30 * width, 480 * scale), abs=3 * scale)
+        assert view.childAt(view.rect().center()) is None
+
+    check_blank()
+    mdi.window().resize(1750, 540)
+    QApplication.processEvents()
+    check_blank()
+    mdi.set_windowed(True)
+    add(mdi, 1)
+    mdi.windows[0].showMinimized()
+    QApplication.processEvents()
+    values = pixels()
+    h = values.shape[0]
+    assert values[h // 3:2 * h // 3].min() == 255
+    mdi.remove_document(0)
+    QApplication.processEvents()
+    check_blank()
 
 
 def test_tabs_switch_titles_scroll_and_close_requests(mdi):

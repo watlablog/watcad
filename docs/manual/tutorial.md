@@ -168,7 +168,7 @@
 
 | 最後の部品を閉じた画面 | 開き直した画面 |
 |---|---|
-| ![部品をすべて閉じて白紙になった状態](../assets/tutorials/13-blank.jpg) | ![Plate.watPartが開き、2つの加工がツリーに復元された状態](../assets/tutorials/13-reopened.jpg) |
+| ![最後の部品を閉じ、中央に薄いWATCADの文字が表示された状態](../assets/tutorials/13-blank.jpg) | ![Plate.watPartが開き、2つの加工がツリーに復元された状態](../assets/tutorials/13-reopened.jpg) |
 
 ### 14. 板厚を変え、穴の追従を確かめる
 

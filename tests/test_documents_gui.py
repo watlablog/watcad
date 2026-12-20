@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget, QMessageBox, QPushButton, QToolButton
 
 from test_file_gui import choose, ready, save
+from watcad.branding import application_icon
 from watcad.document import History, PartDocument, evaluate, sample_document
 from watcad.partfile import save_candidate
 from watcad.storage import read_part
@@ -56,6 +57,14 @@ def capture(w, name):
     if folder := os.environ.get("WATCAD_GUI_ARTIFACTS"):
         Path(folder).mkdir(exist_ok=True, parents=True)
         assert w.grab().save(str(Path(folder) / f"{name}.png"))
+
+
+def test_application_icon_sizes_and_menu_defaults(window):
+    icon = application_icon()
+    assert {s.width() for s in icon.availableSizes()} == {16, 32, 64, 128, 256, 512, 1024}
+    window.setWindowIcon(icon)
+    assert window._action("Text only", lambda: None).icon().isNull()
+    assert not window.sketch_action.icon().isNull()
 
 
 def test_blank_new_close_reopen_and_most_recent_document(window):
@@ -300,7 +309,8 @@ def test_file_drop_on_blank_and_model_bypasses_mesh_import(window, tmp_path):
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
         args = (Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-        for event in (QDragEnterEvent(QPointF(40, 40), *args), QDropEvent(QPointF(40, 40), *args)):
+        point = QPointF(widget.rect().center())
+        for event in (QDragEnterEvent(point, *args), QDropEvent(point, *args)):
             QApplication.sendEvent(widget, event)
             assert event.isAccepted()
         ready(w)

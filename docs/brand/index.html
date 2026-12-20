@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WATCAD — ロゴの比較</title>
+<link rel="stylesheet" href="brand.css">
+<script defer src="brand.js"></script>
+<main>
+  <section id="choices" aria-labelledby="title">
+    <header>
+      <h1 id="title"><b>WATCAD</b> ロゴの検討案</h1>
+      <a href="watcad.png">正式版を見る</a>
+      <a href="#preview">白紙画面と Dock で見る <span>↓</span></a>
+    </header>
+    <p>各項目からひとつずつ選ぶと、ほかの項目と使用イメージにも反映されます。
+      <a href="#inlay">E4+ の WAT／CAD 案へ ↓</a>
+    </p>
+    <fieldset>
+      <legend><small>01</small> シンボル</legend>
+      <div class="grid" id="shapes"></div>
+    </fieldset>
+    <fieldset>
+      <legend><small>02</small> 配色</legend>
+      <div class="grid" id="palettes"></div>
+    </fieldset>
+    <fieldset>
+      <legend><small>03</small> 文字ロゴ</legend>
+      <div class="grid" id="types"></div>
+    </fieldset>
+  </section>
+  <section id="preview" aria-labelledby="example">
+    <header>
+      <h2 id="example">使用イメージ</h2>
+      <a href="#choices">一覧に戻る <span>↑</span></a>
+    </header>
+    <div class="studio">
+      <div>
+        <figure class="workspace">
+          <img src="../assets/tutorials/13-blank.jpg" width="1160" height="750" alt="文書をすべて閉じたWATCADの画面">
+          <div id="watermark"></div>
+        </figure>
+        <div class="docks" aria-label="Dockの表示例"></div>
+        <p>Dock は明暗の異なる背景で、小さく表示したときの比較用です。</p>
+      </div>
+      <aside>
+        <div id="lockup" aria-label="シンボルと文字ロゴの組み合わせ"></div>
+        <div class="selects"></div>
+        <div class="ranges">
+          <label>文字のずれ <output for="offset"></output>
+            <input type="range" id="offset" min="5" max="9" value="7">
+          </label>
+          <label>白紙画面の不透明度 <output for="alpha"></output>
+            <input type="range" id="alpha" min="10" max="30" value="18">
+          </label>
+          <label>作業領域に対する幅 <output for="width"></output>
+            <input type="range" id="width" min="20" max="45" value="30">
+          </label>
+        </div>
+        <div class="sizes" aria-label="アイコンの実寸比較"></div>
+        <div class="reply">
+          <p id="selection"></p>
+          <button id="copy">選択内容をコピー</button>
+          <button id="reset">初期値に戻す</button>
+          <div role="status" id="status"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
+</html>

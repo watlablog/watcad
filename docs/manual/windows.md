@@ -61,6 +61,6 @@
 
 `Finish or cancel the current command before switching documents.` が表示されたら、いまの部品でコマンドが続いています。Sketcherでは `Exit Sketcher` または `Cancel Sketch`、加工パネルでは `OK` または `Cancel` を選んでから切り替えます。計算・保存・読込中は完了を待ちます。
 
-全部品を閉じると白紙の画面に戻り、作図・表示ツールはグレーになります。[新規作成・ファイルを開く操作](files.md)とドロップはそのまま使えます。
+最後の部品を閉じると、白い作業領域の中央に「WATCAD」が薄く表示され、作図・表示ツールがグレーになります。[新規作成・ファイルを開く操作](files.md)とドロップはそのまま使えます。子ウィンドウをすべて最小化した場合は部品が開いているため、ロゴは表示されません。
 
 [← ファイル操作](files.md) · [操作マニュアル](../README.md) · [困ったときは →](troubleshooting.md)

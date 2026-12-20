@@ -7,13 +7,14 @@ lets the shell veto switches and closes before Qt touches a live editor.
 from contextlib import contextmanager
 from math import ceil, sqrt
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QMdiArea, QMdiSubWindow, QProxyStyle, QStyle, QStyleOptionTitleBar, QTabBar,
     QVBoxLayout, QWidget,
 )
 
+from .branding import wordmark
 from .chrome import tool_icon
 
 
@@ -46,6 +47,30 @@ class _FrameStyle(QProxyStyle):
                 option.titleBarState &= ~active
                 option.state &= ~QStyle.State_Active
         super().drawComplexControl(control, option, painter, widget)
+
+
+class _DocumentArea(QMdiArea):
+    """Paint the empty state behind documents without an input overlay."""
+
+    def __init__(self):
+        super().__init__()
+        self.setBackground(QBrush(Qt.white))
+        self._wordmark = wordmark()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.subWindowList():
+            return
+        view = self.viewport()
+        bounds = QSize(min(480, round(view.width() * .30)), view.height())
+        # Composite the two SVG layers first so their overlap stays as pale
+        # as the rest of the wordmark. QIcon caches rasterizations by scale.
+        image = self._wordmark.pixmap(bounds, view.devicePixelRatioF())
+        size = image.deviceIndependentSize()
+        origin = QPointF((view.width() - size.width()) / 2, (view.height() - size.height()) / 2)
+        with QPainter(view) as painter:
+            painter.setOpacity(.18)
+            painter.drawPixmap(origin, image)
 
 
 class _DocumentWindow(QMdiSubWindow):
@@ -124,8 +149,7 @@ class MdiWorkspace(QWidget):
         tabs.tabCloseRequested.connect(lambda index: self.request_close(tabs.tabData(index)))
         tabs.hide()
         layout.addWidget(tabs)
-        self.area = QMdiArea()
-        self.area.setBackground(QBrush(Qt.white))
+        self.area = _DocumentArea()
         self.area.setOption(QMdiArea.DontMaximizeSubWindowOnActivation, True)
         self.area.subWindowActivated.connect(self._window_changed)
         layout.addWidget(self.area)
@@ -176,6 +200,8 @@ class MdiWorkspace(QWidget):
             window.setWidget(widget)
             window.windowStateChanged.connect(self._state_changed)
             self.area.addSubWindow(window, _FRAMED if self.windowed else _BORDERLESS)
+            if len(self.windows) == 1:
+                self.area.viewport().update()
             index = self.tabs.addTab("")
             self.tabs.setTabData(index, key)
             action = self.documents[key] = QAction(self.menu)
@@ -208,6 +234,8 @@ class MdiWorkspace(QWidget):
                 self.current = None
             window.hide()
             self.area.removeSubWindow(window)
+            if not self.windows:
+                self.area.viewport().update()
             # The caller disposes the renderer before the deferred deletion.
             window.deleteLater()
             action = self.documents.pop(key)
