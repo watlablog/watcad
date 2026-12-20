@@ -54,6 +54,7 @@
 | 22　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
 | 23　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
 | 24　[アイコン一覧](manual/icons.md) | 画面上の絵から機能を探す |
+| 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、作図しながら別ウィンドウで文章による相談をする |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。

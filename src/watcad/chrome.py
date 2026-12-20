@@ -132,6 +132,8 @@ def _boolean_icon(kind):
 
 _SHAPES = {
     **{name: _boolean_icon(name) for name in ("Add", "Remove", "Assemble", "Intersect", "UnionTrim", "RemoveLump")},
+    "Pop Out": _path("M15 6H5v21h21V17", _INK, 2.6) + _path("M14 18 28 4M18 4h10v10", _BLUE, 3),
+    "Dock": _path("M15 6H5v21h21V17", _INK, 2.6) + _path("M28 4 14 18M14 8v10h10", _BLUE, 3),
     "Fit All": _path("M3 10V3h7m12 0h7v7M3 22v7h7m12 0h7v-7", _BLUE, 2.6)
                + '<g transform="translate(6 6) scale(.625)">' + _view_cube() + "</g>",
     "Normal View": _path("M3 27 10 14h19l-7 13Z", fill="#a9daf2")

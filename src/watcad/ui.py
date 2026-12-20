@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QSizePolicy, QToolBar, QToolButton,
 )
 
+from .ai.dock import AIChatDock
 from .appearance import AppearanceController
 from .booleanui import BooleanPanel, LABELS as BOOLEAN_LABELS
 from .branding import application_icon
@@ -328,6 +329,9 @@ class ViewerWindow(QMainWindow):
         self.style_palette = self._view_palette(menus["View"], "View Mode", VIEW_MODES,
                                                 self.set_render_style)
         self._view_menus = [a for a in menus["View"].actions() if a.menu()]
+        self.ai_dock = AIChatDock(self)
+        menus["View"].addSeparator()
+        menus["View"].addAction(self.ai_dock.toggleViewAction())
         self.measure_actions = {}
         view.addSeparator()
         for kind, title in TITLES.items():
@@ -1654,6 +1658,7 @@ class ViewerWindow(QMainWindow):
         if not self.files.close_all(exiting=True):
             event.ignore()
             return
+        self.ai_dock.shutdown()
         self.timer.stop()
         self.files.pool.shutdown(wait=False)
         self.kernel.close()
