@@ -105,7 +105,33 @@ _EYE = _path("M12 23Q21 11 30 23 21 35 12 23Z", _INK, 1.8, "#ffffff") + (
     '<circle cx="21" cy="23" r="3" fill="#14669a" stroke="none"/>'
 )
 _RULER = _path("M5 6v19M27 6v19") + _path("M6 14h20M10 11l-4 3 4 3m12-6 4 3-4 3", _BLUE)
+def _boolean_icon(kind):
+    # Paired blocks, with a contrasting common region or tool cut.
+    body = (_path("M2 10 12 5 23 10 13 16Z", fill="#c3e8fa")
+            + _path("M2 10v12l11 6V16Z", fill="#68badc")
+            + _path("M13 16v12l10-6V10Z", fill="#347aa9"))
+    tool = (_path("M12 16 21 11 30 16 21 21Z", fill="#fff2ad")
+            + _path("M12 16v9l9 5v-9Z", fill=_GOLD)
+            + _path("M21 21v9l9-5v-9Z", fill="#d8842b"))
+    if kind == "Intersect":
+        return ('<g opacity=".48">' + body + tool + '</g>'
+                + _path("M12 16 21 11 24 13V22L15 27 12 25Z", fill=_GOLD)
+                + _path("M12 16l3 2 9-5M15 18v9", _INK, 1.6))
+    if kind == "RemoveLump":
+        return ('<g transform="translate(0 7) scale(.8)">' + body + '</g>'
+                + _path("M19 7 25 4 30 7v7l-6 3-5-3Z", fill="#f4bca2")
+                + _path("M18 4l12 13M30 4 18 17", "#b62326", 2.8))
+    symbol, color = {
+        "Add": ("M24 2v10M19 7h10", "#087350"),
+        "Remove": ("M19 7h10", "#b22431"),
+        "Assemble": ("M5 4v8M1 8h8M21 7h9", _BLUE),
+        "UnionTrim": ("M11 26 27 8M20 25l8 4", "#b22431"),
+    }[kind]
+    return body + tool + _path(symbol, "white", 5) + _path(symbol, color, 2.9)
+
+
 _SHAPES = {
+    **{name: _boolean_icon(name) for name in ("Add", "Remove", "Assemble", "Intersect", "UnionTrim", "RemoveLump")},
     "Fit All": _path("M3 10V3h7m12 0h7v7M3 22v7h7m12 0h7v-7", _BLUE, 2.6)
                + '<g transform="translate(6 6) scale(.625)">' + _view_cube() + "</g>",
     "Normal View": _path("M3 27 10 14h19l-7 13Z", fill="#a9daf2")
@@ -124,6 +150,9 @@ _SHAPES = {
         '<path d="M16 16v13l12-6V10Z" fill="#399374"/>'
         + _path("M24 2v10M19 7h10", "#f7fcff", 4) + _path("M24 2v10M19 7h10", _BLUE)
     ),
+    "NegativeBody": _path("M4 10 16 4 28 10V23L16 29 4 23Z", fill="#faa59c")
+                    + _path("M4 10 16 16 28 10M16 16v13") + _path("M17 7h13", "white", 6)
+                    + _path("M17 7h13", "#ba2836", 3.6),
     "Sketch": _path("M5 7h20v19H5z", fill="#faf2ba") + _path("m11 23 13-17 3 3-13 17-4 1z", fill="#df934b"),
     "Line": _path("M5 26 27 6", _BLUE, 2.5) + _nodes((5, 26), (27, 6)),
     "Profile": _path("M4 24 9 6 25 9 28 21 17 27Z", _BLUE) + _nodes((4, 24), (9, 6), (25, 9), (28, 21), (17, 27)),

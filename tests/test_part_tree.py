@@ -9,9 +9,9 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("pyvistaqt")
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QContextMenuEvent, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLabel
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QInputDialog, QLabel, QMenu
 
 from watcad import sketch as sk
 from watcad.document import PartDocument, rectangle
@@ -73,6 +73,207 @@ def click(window, key, modifiers=Qt.KeyboardModifier.NoModifier):
     QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, modifiers, pos)
     QApplication.processEvents()
     return pos
+
+
+def context(window, key):
+    tree = window.tree
+    item = window.items[key]
+    tree.scrollToItem(item)
+    rect = tree.visualItemRect(item)
+    pos = QPoint(rect.left() + 24, rect.center().y())
+    assert tree.itemAt(pos) is item
+    target = tree.viewport()
+    QTest.mouseClick(target, Qt.MouseButton.RightButton, pos=pos)
+    # Synthetic mouse clicks don't always produce a native context event.
+    if not QApplication.activePopupWidget():
+        event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, target.mapToGlobal(pos))
+        QApplication.sendEvent(target, event)
+    QApplication.processEvents()
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu)
+    return menu
+
+
+def actions(menu):
+    return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+
+
+def choose(menu, *path):
+    current = menu
+    for name in path[:-1]:
+        current = actions(current)[name].menu()
+    action = actions(current)[path[-1]]
+    assert action.isEnabled()
+    menu.close()
+    action.trigger()
+    QApplication.processEvents()
+
+
+def test_hidden_plane_remains_a_tree_support_and_multiple_planes_share_visibility(window):
+    w = window
+    w.new_part()
+    ready(w)
+    view = w.viewport
+    view.set_view("top")
+    pos = view.qt_position([8, 7, 0])
+    xy, yz, zx = (("plane", p) for p in ("XY", "YZ", "ZX"))
+    assert view.pick_datum(*pos) == "XY"
+    click(w, xy)
+    assert w.selected_support == {"plane": "XY"} and view.overlays
+    choose(context(w, xy), "Hide")
+    assert not view.datums["XY"].visibility and not view.overlays
+    assert view.pick_datum(*pos) is None
+    assert "Hidden" in w.items[xy].toolTip(0)
+    w.preselection._hover(xy)
+    assert w.preselection.actor is None
+    click(w, yz)
+    click(w, xy)
+    assert w.selected_support == {"plane": "XY"} and not view.overlays
+    w.start_sketch()
+    assert w.panel.sketch["support"] == {"plane": "XY"}
+    assert not any(actor.visibility for actor in view.datums.values())
+    w.cancel_command()
+    assert {p for p, actor in view.datums.items() if actor.visibility} == {"YZ", "ZX"}
+
+    click(w, xy)
+    click(w, zx, Qt.KeyboardModifier.ShiftModifier)
+    menu = context(w, yz)
+    assert set(w.part_tree.keys()) == {xy, yz, zx}
+    assert set(actions(menu)) == {"Show", "Hide"}
+    choose(menu, "Hide")
+    assert w.history.hidden_planes == {"XY", "YZ", "ZX"} and not view.overlays
+    assert not any(actor.visibility for actor in view.datums.values())
+    assert not w.history.dirty and not w.history.undo_stack
+    QTest.keyClick(w.tree, Qt.Key.Key_Space)
+    assert not w.history.hidden_planes and len(view.overlays) == 3
+    assert view.pick_datum(*pos) == "XY"
+    QTest.keyClick(w.tree, Qt.Key.Key_Space)
+    assert not view.overlays and view.pick_datum(*pos) is None
+    # A right-click outside the selection acts on that row alone.
+    menu = context(w, ("body", 0))
+    assert w.part_tree.keys() == [("body", 0)]
+    assert "Define In Work Object" in actions(menu)
+    menu.close()
+    click(w, xy)
+    choose(context(w, xy), "Show")
+    assert w.history.hidden_planes == {"YZ", "ZX"} and view.datums["XY"].visibility
+
+
+def test_multi_body_tree_menu_unifies_each_property_and_preserves_selection(window, monkeypatch):
+    w = window
+    doc = PartDocument()
+    a, b = (("body", doc.add_body()["id"]) for _ in range(2))
+    for j, owner in enumerate((0, a[1], b[1])):
+        profile = doc.add_sketch({"plane": "XY"}, [rectangle(30*j, 0, 12, 10)], body_id=owner)
+        doc.add_feature("Pad", profile["id"])
+    doc.appearance = {a: {"color": "#123456", "transparency": 5},
+                      b: {"color": "#652342", "transparency": 60}}
+    w._reset(doc)
+    ready(w)
+    click(w, b)
+    choose(context(w, b), "Hide")
+    click(w, a)
+    click(w, b, Qt.KeyboardModifier.ControlModifier)
+    menu = context(w, a)
+    assert w.part_tree.ordered_bodies() == [a[1], b[1]]
+    options = actions(menu)
+    assert {"Copy", "Hide", "Show", "Color", "Transparency", "Reset Property", "Delete"} <= options.keys()
+    assert not {"Define In Work Object", "Properties", "Parents/Children...", "Paste..."} & options.keys()
+    assert set(actions(options["Boolean Operations"].menu())) == {"Add", "Remove", "Assemble"}
+    assert w.selected_key is None and w.selection_label.text() == "2 selected"
+    choose(menu, "Hide")
+    assert w.hidden_bodies == {a[1], b[1]} and set(w.part_tree.keys()) == {a, b}
+    assert {f["body_id"] for f in w.visible_snapshot["faces"]} == {0}
+    assert not w.history.dirty and not w.history.undo_stack
+    QTest.keyClick(w.tree, Qt.Key.Key_Space)
+    assert not w.hidden_bodies and set(w.part_tree.keys()) == {a, b}
+    assert {f["body_id"] for f in w.visible_snapshot["faces"]} == {0, a[1], b[1]}
+    bar = w.appearance
+    assert bar.color.text() == "Mixed" and bar.percent.text() == "Mixed"
+    bar.target.setCurrentIndex(bar.target.findData(0))
+    menu = context(w, b)
+    for label in ("Color", "Transparency"):
+        assert not actions(actions(menu)[label].menu())["Mixed"].isEnabled()
+    choose(menu, "Color", "Blue")
+    assert bar.target.currentData() is None and bar.percent.text() == "Mixed"
+    colored = w.history.document.appearance
+    assert colored == {a: {"color": "#3d82e0", "transparency": 5},
+                       b: {"color": "#3d82e0", "transparency": 60}}
+    choose(context(w, a), "Transparency", "50%")
+    assert bar.percent.value() == 50 and len(w.history.undo_stack) == 2
+    assert all(w.history.document.appearance[k] == {"color": "#3d82e0", "transparency": 50}
+               for k in (a, b))
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *args: (73, True))
+    choose(context(w, a), "Transparency", "Custom...")
+    assert all(w.history.document.appearance[k]["transparency"] == 73 for k in (a, b))
+    choose(context(w, b), "Reset Property")
+    assert not w.history.document.appearance
+    w.undo()
+    assert all(w.history.document.appearance[k]["transparency"] == 73 for k in (a, b))
+    w.undo()
+    w.undo()
+    assert w.history.document.appearance == colored
+    w.undo()
+    assert w.history.document.appearance == doc.appearance
+
+
+def test_mixed_tree_rows_offer_only_shared_commands(window):
+    w = window
+    body = ("body", 0)
+    plane = ("plane", "XY")
+    sketch = ("sketch", w.history.document.sketches[0]["id"])
+    feature = ("feature", w.history.document.features[0]["id"])
+    click(w, body)
+    click(w, sketch, Qt.KeyboardModifier.ControlModifier)
+    menu = context(w, body)
+    assert set(actions(menu)) == {"Show", "Hide", "Color", "Transparency", "Reset Property"}
+    choose(menu, "Show")
+    assert sketch[1] in w.sketch_display.actors
+    click(w, plane, Qt.KeyboardModifier.ControlModifier)
+    menu = context(w, sketch)
+    assert set(actions(menu)) == {"Hide"}
+    choose(menu, "Hide")
+    assert not w.viewport.datums["XY"].visibility and not w.sketch_display.visible[sketch[1]]
+    assert w.hidden_bodies == {0} and not w.appearance.color.isEnabled()
+    assert set(w.part_tree.keys()) == {plane, sketch, body}
+    choose(context(w, plane), "Show")
+    assert w.viewport.datums["XY"].visibility and sketch[1] in w.sketch_display.actors
+    assert not w.hidden_bodies and w.active_body_id == 0
+    click(w, feature)
+    click(w, sketch, Qt.KeyboardModifier.ControlModifier)
+    menu = context(w, sketch)
+    assert set(actions(menu)) == {"Delete"}
+    menu.close()
+
+
+def test_multiple_bodies_respect_boolean_work_context(window):
+    doc = PartDocument()
+    owner = doc.add_body()["id"]
+    for i in (0, owner):
+        profile = doc.add_sketch({"plane": "XY"}, [rectangle(0, 0, 10, 10)], body_id=i)
+        doc.add_feature("Pad", profile["id"], length=12 if i else 6)
+    doc.add_boolean("Add", owner)
+    w = window
+    w._reset(doc)
+    ready(w)
+    parent, tool = ("body", 0), ("body", owner)
+    click(w, parent)
+    click(w, tool, Qt.KeyboardModifier.ControlModifier)
+    menu = context(w, parent)
+    assert not {"Hide", "Show", "Boolean Operations"} & actions(menu).keys()
+    menu.close()
+    w.define_in_work_object(owner)
+    click(w, tool)
+    click(w, parent, Qt.KeyboardModifier.ControlModifier)
+    choose(context(w, tool), "Show")
+    ready(w)
+    assert w.visible_snapshot["bodies"][0]["metrics"]["volume"] == pytest.approx(600)
+    assert set(w.part_tree.keys()) == {parent, tool}
+    assert {f["body_id"] for f in w.visible_snapshot["faces"]} == {0, owner}
+    QTest.keyClick(w.tree, Qt.Key.Key_Space)
+    assert not w.visible_snapshot["faces"]
+    assert w.manager.active.work_parent is None and w.active_body_id == owner
+    assert not w.history.dirty and not w.history.undo_stack
 
 
 def select_top(window):
@@ -407,9 +608,13 @@ def test_pad_delete_resolves_support_and_missing_stock(window):
 
 def test_invalid_rebuild_stays_tentative_until_resolved(window):
     doc = PartDocument()
-    for x in (0, 8, 16):
+    for x in (0, 8):
         profile = doc.add_sketch({"plane": "XY"}, [rectangle(x, 0, 10, 10)])
         doc.add_feature("Pad", profile["id"])
+    # Disconnected pads are valid. Removing the extension instead leaves
+    # this pocket entirely outside the surviving material.
+    pocket = doc.add_sketch({"plane": "XY"}, [rectangle(12, 2, 3, 4)])
+    doc.add_feature("Pocket", pocket["id"], reverse=True, length=4)
     window._reset(doc)
     ready(window)
     click(window, ("feature", doc.features[1]["id"]))

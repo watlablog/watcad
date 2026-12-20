@@ -264,7 +264,8 @@ def rebuild(features, sketches, *, export_bodies=()):
     """Try normal evaluation first. Each failed step can extend a plan once."""
     from . import _watcad_native
 
-    steps = sorted(features + sketches, key=lambda step: step["id"])
+    steps = sorted(features + sketches, key=lambda step: step.get("_rank", step["id"]))
+    ranks = {s["id"]: i for i, s in enumerate(steps)}
     previous = {b["id"]: a for a, b in zip(steps, steps[1:])}
     plans = {}
     deferred = {}
@@ -275,7 +276,7 @@ def rebuild(features, sketches, *, export_bodies=()):
 
         def prepare(feature, body):
             nonlocal last_input
-            last_input = assemble_snapshot({"bodies": {feature["body_id"]: body}})
+            last_input = assemble_snapshot({"bodies": {feature["body_id"]: body}, "ranks": ranks})
             fid = feature["id"]
             item = (plans[fid].prepare(last_input) if fid in plans else
                     {**feature, "edges": resolve_targets(last_input, feature)})

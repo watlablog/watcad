@@ -125,12 +125,12 @@ def feature_ids(record):
     return {fid for fid, role in record["key"][3]} if record.get("key") else set()
 
 
-def validate_sources(sketch, owners):
+def validate_sources(sketch, owners, ranks):
     for identifier, record in sketch.get("external_refs", {}).items():
         if record.get("isolated"):
             continue
         ids = feature_ids(record)
-        if (not ids or any(fid not in owners or fid >= sketch["id"]
+        if (not ids or any(fid not in owners or ranks[fid] >= ranks[sketch["id"]]
                            or owners[fid] != record["key"][1] for fid in ids)):
             raise ValueError(f'{sketch["name"]}: External {identifier} needs an earlier feature '
                              'in the source body. Check for missing or circular references.')

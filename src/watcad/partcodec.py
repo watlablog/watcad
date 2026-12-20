@@ -10,7 +10,7 @@ import re
 import numpy as np
 
 from . import sketch as sk
-from .document import DRESS_UP_KINDS, KINDS, PartDocument
+from .document import BOOLEAN_KINDS, DRESS_UP_KINDS, KINDS, PartDocument, _track_material
 from .graphics import prune_appearance
 from .references import DIST_TOL, LINEAR, PLANES, fixed_frame
 from .storage import check_solids
@@ -74,6 +74,8 @@ def encode_document(document):
         sketches.append(sketch)
     model = dict(bodies=document.bodies, sketches=sketches, features=document.features,
                  next_id=document.next_id, name_counters=document.name_counters)
+    if document.order:
+        model["order"] = document.order
     return _plain(model), _plain([{"key": key, "properties": p} for key, p in appearance.items()])
 
 
@@ -278,12 +280,68 @@ def _reference(ref):
         _require(math.hypot(*ref["d"]) >= DIST_TOL, "Invalid isolated direction.")
 
 
-def _feature(feature):
+def region_key(value):
+    """Decode a canonical region by the stable face tags of its boundary."""
+    _name(value)
+    prefix, separator, encoded = value.partition("/")
+    _require(separator and prefix in ("target", "tool", "cavity"), "Invalid Boolean region source.")
+    faces = []
+    for token in encoded.split(","):
+        _require(re.fullmatch("[1-9][0-9]{0,18}:(?:0|[1-9][0-9]{0,18})", token),
+                 "Invalid Boolean region face.")
+        feature, role = map(int, token.split(":"))
+        _require(feature < MAX_COUNTER and role < 1 << 63, "Invalid Boolean region face.")
+        faces.append((feature, role))
+    _require(faces == sorted(set(faces)), "Invalid Boolean region order.")
+    return prefix, faces
+
+
+def _boolean_fields(feature, ranks):
+    _fields(feature, "id name kind body_id tool_body_id keep remove fill", "role_map refine")
+    _require(type(feature.get("refine", False)) is bool, "Invalid Boolean boundary cleanup setting.")
+    kind, tool = feature["kind"], feature["tool_body_id"]
+    if kind == "RemoveLump":
+        _require(tool is None)
+    else:
+        _require(_integer(tool) != feature["body_id"], "A body cannot consume itself.")
+    sides = {"RemoveLump": ("target",), "UnionTrim": ("target", "tool")}.get(kind, ())
+    selections = set()
+    for key in ("keep", "remove", "fill"):
+        allowed = sides if key != "fill" else (("cavity",) if kind == "RemoveLump" else ())
+        for region in _array(feature[key]):
+            source, faces = region_key(region)
+            _require(source in allowed and region not in selections, "Invalid Boolean region selection.")
+            _require(all(fid in ranks and ranks[fid] < ranks[feature["id"]] for fid, _ in faces),
+                     "A Boolean region requires earlier geometry.")
+            selections.add(region)
+
+    def tag(pair):
+        fid, role = _array(pair, 2)
+        _require(_integer(fid, 0) in ranks and ranks[fid] < ranks[feature["id"]]
+                 or fid == 0 and role == 0, "Invalid Boolean source face.")
+        return fid, _integer(role, 0)
+
+    keys, roles = set(), set()
+    for record in _array(feature.get("role_map", [])):
+        _fields(record, "source neighbors role")
+        neighbors = tuple(map(tag, _array(record["neighbors"])))
+        key = (tag(record["source"]), neighbors)
+        role = _integer(record["role"])
+        _require(neighbors == tuple(sorted(set(neighbors))) and key not in keys and role not in roles,
+                 "Invalid copied Boolean role.")
+        keys.add(key)
+        roles.add(role)
+
+
+def _feature(feature, ranks):
     base = "id name kind body_id reverse angle "
     kind = feature["kind"]
     if kind == "Solid":
         _fields(feature, "id name kind body_id solid_id")
         _solid_id(feature["solid_id"])
+        return
+    if kind in BOOLEAN_KINDS:
+        _boolean_fields(feature, ranks)
         return
     _require(type(feature["reverse"]) is bool)
     _number(feature["angle"])
@@ -315,7 +373,8 @@ def _feature(feature):
         record["key"] = key = _key(record["key"], ("edge",))
         role = _integer(record["role"])
         _require(key not in keys and role not in roles and role < 1 << 62
-                 and key[1] == feature["body_id"] and all(fid < feature["id"] for fid, _ in key[3]),
+                 and key[1] == feature["body_id"] and all(
+                     fid in ranks and ranks[fid] < ranks[feature["id"]] for fid, _ in key[3]),
                  "Invalid copied dress-up role.")
         keys.add(key)
         roles.add(role)
@@ -393,32 +452,43 @@ def _pending(body):
     _fields(record, "model appearance message issues result metrics")
     _name(record["message"])
     local = decode_pending(record["model"], record["appearance"])
-    _require(owner > 0 and {b["id"] for b in local.bodies} == {0, owner})
+    members = {b["id"] for b in local.bodies}
+    _require(owner > 0 and {0, owner} <= members)
+    members.remove(0)
+    # A pending Boolean owns all of its operands, not unrelated live bodies.
+    consumers = local.consumers()
+    _require(set(consumers) == members - {owner}, "Invalid pending Boolean group.")
+    ranks = local.ranks()
+    local._check_operands(ranks, members)
     sketches = {s["id"]: s for s in local.sketches}
     features = {f["id"]: f for f in local.features}
-    _require(all(item.get("body_id") == owner and owner < item["id"]
+    _require(all(item.get("body_id") in members and item["body_id"] < item["id"]
                  for item in (*local.sketches, *local.features)))
     # Incomplete references may point outside this group. Input profiles
     # and dress-up targets, however, are always local to their own body.
     for feature in local.features:
         if "sketch_id" in feature:
-            _require(feature["sketch_id"] in sketches and feature["sketch_id"] < feature["id"])
+            sid = feature["sketch_id"]
+            _require(sid in sketches and sketches[sid]["body_id"] == feature["body_id"]
+                     and ranks[sid] < ranks[feature["id"]])
         for target in feature.get("targets", ()):
-            _require(target["key"][1] == owner and all(
-                fid in features and fid < feature["id"] for fid, _ in target["key"][3]))
+            _require(target["key"][1] == feature["body_id"] and all(
+                fid in features and ranks[fid] < ranks[feature["id"]] for fid, _ in target["key"][3]))
     for kind, key, *_ in local.appearance:
-        _require(key in sketches if kind == "sketch" else key == owner)
+        _require(key in sketches if kind == "sketch" else key in members)
     issues = _array(record["issues"])
     _require(issues and len({issue["id"] for issue in issues}) == len(issues))
     for issue in issues:
         _issue(issue, sketches, features, owner)
     _require(len({(i["target"], i["projection"]) for i in issues}) == len(issues))
     metrics = record["metrics"]
-    _require((metrics is not None) == bool(features))
+    _require((metrics is not None) == any(f["kind"] in (*KINDS, "Solid") for f in features.values()))
     if metrics is not None:
-        _fields(metrics, "volume centroid bounds face_count")
+        _fields(metrics, "volume centroid bounds face_count", "solid_count void_count")
         _require(type(metrics["volume"]) in (int, float) and metrics["volume"] > 0)
         _integer(metrics["face_count"])
+        _integer(metrics.get("solid_count", 1))
+        _integer(metrics.get("void_count", 0), 0)
         _vector(metrics["centroid"], 3)
         for point in _array(metrics["bounds"], 2):
             _vector(point, 3)
@@ -432,7 +502,7 @@ def _pending(body):
                      or all(role <= metrics["face_count"] for _, role in key[3])))
     # Repair candidates reserve IDs even though they are not part of the
     # active model. Keep them disjoint from other candidates and live objects.
-    return [*sketches, *features, *(e["id"] for s in local.sketches if "version" not in s
+    return [*(members - {owner}), *sketches, *features, *(e["id"] for s in local.sketches if "version" not in s
                                    for e in s["entities"])]
 
 
@@ -449,13 +519,19 @@ def decode_document(name, model, appearance, solids=None):
 def _decode_definition(name, model, appearance, solids, *, pending):
     try:
         _name(name)
-        _fields(model, "bodies sketches features next_id name_counters")
+        _fields(model, "bodies sketches features next_id name_counters", "order")
         document = PartDocument(name=name, **_plain(model))
         counters = document.name_counters
         _require(isinstance(counters, dict))
         for key, number in counters.items():
-            _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS))
+            _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS, *BOOLEAN_KINDS))
             _integer(number, 0)
+        if "order" in model:
+            order = [_integer(i) for i in _array(model["order"])]
+            steps = {s["id"] for s in (*document.sketches, *document.features)}
+            _require(order and len(order) == len(steps) and set(order) == steps, "Invalid history order.")
+        ranks = document.ranks()
+        feature_ranks = {f["id"]: ranks[f["id"]] for f in document.features}
         ids = []
         for items in (document.bodies, document.sketches, document.features):
             for obj in _array(items):
@@ -473,7 +549,7 @@ def _decode_definition(name, model, appearance, solids, *, pending):
                         if "version" not in obj:
                             ids.extend(e["id"] for e in obj["entities"])
                     else:
-                        _feature(obj)
+                        _feature(obj, feature_ranks)
         _require(len(ids) == len(set(ids)), "Duplicate document identifiers.")
         _require(max(ids) < _integer(document.next_id) <= MAX_COUNTER, "Invalid document counter.")
         _styles(document, _plain(appearance))
@@ -488,6 +564,27 @@ def _decode_definition(name, model, appearance, solids, *, pending):
     except (TypeError, KeyError, AttributeError, IndexError, ArithmeticError, StopIteration,
             RecursionError) as error:
         raise ValueError("Invalid Part definition or reference.") from error
+
+
+def replay_signature(document):
+    """Geometry alone cannot distinguish a negative operand from a positive copy."""
+    order = document.step_ids()
+    features = {item["id"]: item for item in document.features}
+    polarity, operands, refined = {}, [], []
+    for identifier in order:
+        feature = features.get(identifier)
+        if feature is None:
+            continue
+        _track_material(polarity, feature)
+        if feature.get("tool_body_id") is not None:
+            operands.append([identifier, feature["body_id"], feature["tool_body_id"]])
+        if feature.get("refine"):
+            refined.append(identifier)
+    signature = dict(order=order, operands=operands, negative=sorted(i for i, sign in polarity.items() if sign))
+    # Keep the original v3 signature for files predating boundary cleanup.
+    if refined:
+        signature["refined"] = refined
+    return signature
 
 
 def verification(snapshot):
@@ -527,7 +624,7 @@ def _check_frames(document, snapshot, saved):
 def check_rebuild(document, snapshot, validation):
     """Reject a different result, including loss of an override during History setup."""
     try:
-        _fields(validation, "bodies frames resolved_refs")
+        _fields(validation, "bodies frames resolved_refs", "replay")
         validation = _plain(validation)
         _check_frames(document, snapshot, validation)
         expected = _array(validation["bodies"], len(document.bodies))

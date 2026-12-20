@@ -163,7 +163,7 @@ class SketchDisplay(QObject):
         self.visible = self._visibility()
         self.graphics = self.window.history.document.appearance
         self.hidden_by_body = {s["id"] for s in self.window.history.document.sketches
-                               if s.get("body_id", 0) in self.window.hidden_bodies}
+                               if s.get("body_id", 0) in self.window.manager.active.display_hidden}
         self.items = {}
         iterator = QTreeWidgetItemIterator(self.tree)
         while (item := iterator.value()) is not None:
@@ -300,9 +300,14 @@ class SketchDisplay(QObject):
         if self.window.busy or self.window.state != "Idle" or sid not in self.visible:
             return
         self.window.preselection.clear()
-        self.visible[sid] = not self.visible[sid]
-        self._display(self.window.history.document.sketch(sid))
+        self.set_visibility((sid,), not self.visible[sid])
         self.view.redraw()
+
+    def set_visibility(self, ids, visible):
+        for sid in ids:
+            if self.visible[sid] != visible:
+                self.visible[sid] = visible
+                self._display(self.window.history.document.sketch(sid))
 
     def _tree_id(self, pos):
         item = self.tree.itemAt(pos)

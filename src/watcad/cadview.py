@@ -33,10 +33,12 @@ class CADViewport(Viewport):
         self.sketch_modifiers = Qt.KeyboardModifier.NoModifier
         self.overlays = []
         self.datums = {}
+        self.hidden_planes = set()
         super().__init__(parent)
         self.setMouseTracking(True)
         self.set_background("#203650", top="#526f94")
         self.snapshot = None
+        self.region_bounds = None
 
     def show_snapshot(self, snapshot):
         self.cancel_navigation()
@@ -69,7 +71,13 @@ class CADViewport(Viewport):
             plane = pv.PolyData(corners, np.array([4, 0, 1, 2, 3]))
             self.datums[name] = self.add_mesh(plane, style="wireframe", color="#b7ccd9", opacity=.55,
                                                line_width=1, lighting=False, reset_camera=False, render=False)
+        self.update_plane_visibility()
         self.redraw()
+
+    def update_plane_visibility(self):
+        # Sketcher temporarily suppresses all datums, including after a snapshot swap.
+        for name, actor in self.datums.items():
+            actor.visibility = self.sketch_frame is None and name not in self.hidden_planes
 
     def _apply_selection(self, selections):
         if self.preselection:
@@ -85,6 +93,8 @@ class CADViewport(Viewport):
         if self.preselection:
             self.preselection.clear()
         bounds = self.surface.bounds if self.data is not None else (-30, 30, -30, 30, -30, 30)
+        if self.region_bounds is not None:
+            bounds = self.region_bounds
         # In an empty Sketcher, frame the visible solid instead of an
         # arbitrary square around the sketch origin.
         if self.sketch_editor is not None and (self.sketch_editor.annotations.curves or self.data is None):
@@ -129,8 +139,7 @@ class CADViewport(Viewport):
         self._apply_selection(())
         self.sketch_frame = frame
         self.cancel_navigation()
-        for actor in self.datums.values():
-            actor.SetVisibility(False)
+        self.update_plane_visibility()
         n = np.cross(frame["u"], frame["v"])
         center = np.array(frame["o"], dtype=float)
         if self.data is not None:
@@ -148,6 +157,7 @@ class CADViewport(Viewport):
         self.sketch_editor = None
         self.set_tool_cursor(None)
         self.sketch_frame = None
+        self.update_plane_visibility()
         self._left_start = None
         self.clear_overlays()
 
@@ -196,7 +206,8 @@ class CADViewport(Viewport):
         picker = vtkCellPicker()
         picker.PickFromListOn()
         for actor in self.datums.values():
-            picker.AddPickList(actor)
+            if actor.visibility:
+                picker.AddPickList(actor)
         if not picker.Pick(*self._display_xy(x, y), 0, self.renderer):
             return None
         surface = None if self.render_style == "wireframe" else self.pick_surface(x, y)

@@ -14,7 +14,7 @@ import tempfile
 from uuid import UUID
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -31,10 +31,9 @@ _SCHEMA_V1 = (
     'CREATE TABLE "references" (reference_id TEXT PRIMARY KEY, document_id TEXT NOT NULL, '
     'relative_path TEXT NOT NULL, model_revision TEXT NOT NULL, occurrence_path TEXT, element_key TEXT) STRICT',
 )
-_SCHEMAS = {
-    1: _SCHEMA_V1,
-    SCHEMA_VERSION: (*_SCHEMA_V1, "CREATE TABLE solids (solid_id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT"),
-}
+_SCHEMA_V2 = (*_SCHEMA_V1, "CREATE TABLE solids (solid_id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT")
+# Version 3 extends the typed model payload; the SQLite tables stay unchanged.
+_SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, SCHEMA_VERSION: _SCHEMA_V2}
 
 
 class StorageError(ValueError):
@@ -103,7 +102,7 @@ def _check_record(record, *, file_version=None):
             or type(api) is not int or api != 1):
         raise StorageError("Unsupported WATCAD file version.")
     sections = {"document", "operations", *_SECTIONS}
-    if version == 2:
+    if version >= 2:
         sections.add("solids")
         check_solids(record["solids"])
     if set(record) != sections:
@@ -161,7 +160,7 @@ def _serialize(record):
         with db:
             for statement in _SCHEMAS[version]:
                 db.execute(statement)
-            if version == 2:
+            if version >= 2:
                 db.executemany("INSERT INTO solids VALUES (?, ?)", record["solids"].items())
             doc = record["document"]
             extra = {k: v for k, v in doc.items() if k not in _FIELDS}
@@ -226,7 +225,7 @@ def _deserialize(image):
         for key in _SECTIONS:
             (data,), = db.execute(f"SELECT payload FROM {key}")
             record[key] = _decode(data)
-        if version == 2:
+        if version >= 2:
             record["solids"] = dict(db.execute("SELECT solid_id, payload FROM solids"))
         _check_record(record, file_version=version)
         return record

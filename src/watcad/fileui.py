@@ -27,6 +27,7 @@ def _capture_view(w):
     return {
         "active_body": w.active_body_id,
         "hidden_bodies": sorted(w.hidden_bodies),
+        "hidden_planes": sorted(w.history.hidden_planes),
         "visible_sketches": sorted(i for i, visible in w.sketch_display.visible.items() if visible),
         "position": list(camera.position),
         "focal_point": list(camera.focal_point),

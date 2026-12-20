@@ -120,7 +120,14 @@ class RepairDialog(QDialog):
         self.tree.setColumnWidth(0, 110)
         self.tree.setColumnWidth(1, 100)
         self.tree.setMaximumHeight(155)
-        names = {obj["id"]: obj["name"] for obj in self.document.features + self.document.sketches}
+        names = {}
+        grouped = self.pending and len(self.document.bodies) > 2
+        if grouped:
+            self.setMinimumWidth(455)
+            self.tree.setColumnWidth(0, 178)
+        for obj in self.document.features + self.document.sketches:
+            prefix = self.document.body(obj["body_id"])["name"] + " / " if grouped else ""
+            names[obj["id"]] = prefix + obj["name"]
         for issue in self.issues:
             name = names.get(issue["target"], issue["label"].split(" · ")[0])
             row = QTreeWidgetItem(self.tree, [name, issue["kind"].title(), "Missing" if self.pending else "Isolated"])

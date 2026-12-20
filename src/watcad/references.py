@@ -162,8 +162,18 @@ def _local_points(sketch, ref):
     raise ValueError("Select a valid sketch axis.")
 
 
-def prepare_reference(document, feature, seen):
+def prepare_reference(document, feature, seen, *, ranks=None):
     """Bind sketch entities and check dependencies before entering SMLib."""
+    if ranks is None:
+        earlier = document.predecessors(feature)
+    else:
+        earlier = None
+
+    def precedes(identifier):
+        if earlier is not None:
+            return identifier in earlier
+        return ranks[identifier] < ranks[feature["id"]]
+
     linear = feature["kind"] in LINEAR
     ref = deepcopy(feature_reference(document, feature))
     if not isinstance(ref, dict):
@@ -187,7 +197,7 @@ def prepare_reference(document, feature, seen):
             raise ValueError("Select a reference plane.")
     elif kind in ("sketch_axis", "line"):
         sketch = _sketch(document, ref.get("sketch_id"))
-        if sketch["id"] >= feature["id"]:
+        if not precedes(sketch["id"]):
             raise ValueError("This reference points forward in history or creates a cycle. Choose an earlier sketch.")
         if kind == "sketch_axis" and (linear or sketch["id"] != feature["sketch_id"]):
             raise ValueError("Choose an axis from the profile sketch.")
@@ -214,7 +224,7 @@ def prepare_reference(document, feature, seen):
                 raise ValueError("Both faces of a straight edge must belong to the same body.")
     elif kind != "normal":
         raise ValueError("Unknown direction or axis reference.")
-    if any(fid not in seen or fid >= feature["id"] for fid in dependencies):
+    if any(fid not in seen or not precedes(fid) for fid in dependencies):
         raise ValueError("The reference is missing or creates a dependency cycle. Choose an earlier feature.")
     return ref
 

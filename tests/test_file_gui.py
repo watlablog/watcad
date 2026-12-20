@@ -143,6 +143,7 @@ def test_open_restores_appearance_visibility_camera_and_properties(window, tmp_p
     work = w.active_body_id
     w.sketch_display.toggle(w.history.document.sketches[1]["id"])
     w.toggle_body(work)
+    w.part_tree.set_visibility([("plane", "XY"), ("plane", "ZX")], False)
     w.viewport.set_view("front")
     w.viewport.pan(24, -36)
     w.viewport.set_render_style("soft")
@@ -156,6 +157,7 @@ def test_open_restores_appearance_visibility_camera_and_properties(window, tmp_p
     assert not w.documents
     w.new_part()
     ready(w)
+    assert all(actor.visibility for actor in w.viewport.datums.values())
     w.open_action.trigger()
     ready(w)
     assert w.history.session.path == path, w.statusBar().currentMessage()
@@ -168,6 +170,8 @@ def test_open_restores_appearance_visibility_camera_and_properties(window, tmp_p
     assert len(w.sketch_display.actors) == 1
     assert w.history.document.appearance[face]["transparency"] == 46
     assert w.active_body_id == work and work in w.hidden_bodies
+    assert w.history.hidden_planes == {"XY", "ZX"}
+    assert {p for p, actor in w.viewport.datums.items() if actor.visibility} == {"YZ"}
     assert not w.history.dirty
     w.properties()
     dialog = next(d for d in w.findChildren(QDialog) if d.windowTitle() == "Part Properties")

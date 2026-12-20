@@ -40,6 +40,8 @@ class PartWorkspace(QObject):
         self.items = {}
         self.selected_key = self.selected_support = None
         self.source_snapshot = self.visible_snapshot = None
+        self.display_hidden = set()
+        self.work_parent = None
         self.selection_text = "No selection"
         self.notice = (None, False, False)
         self.dialogs = []

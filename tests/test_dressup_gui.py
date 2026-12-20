@@ -10,12 +10,12 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("pyvistaqt")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QPainter, qGray
+from PySide6.QtGui import QMouseEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from watcad.document import rectangle, sample_document
-from gui_helpers import sample_window
+from gui_helpers import activate_window, assert_ok_visible, sample_window
 
 
 def ready(window):
@@ -68,35 +68,17 @@ def test_ok_label_visible_when_picking_in_viewport(window, kind):
     panel = window.panel
     view = window.viewport
 
-    def activate(widget, focus):
-        widget.activateWindow()
-        focus.setFocus()
-        deadline = time.monotonic() + 3
-        while QApplication.activeWindow() is not widget and time.monotonic() < deadline:
-            QTest.qWait(10)
-        assert QApplication.activeWindow() is widget
-
-    def check_ok():
-        button = panel.ok
-        assert button.isEnabled() and button.isDefault() and button.text() == "OK"
-        # Sample the lettering and its background, excluding the bezel.
-        image = button.grab().toImage()
-        w, h = image.width(), image.height()
-        light = [qGray(image.pixel(x, y)) for y in range(h // 3, 2 * h // 3)
-                 for x in range(w // 3, 2 * w // 3)]
-        assert max(light) - min(light) > 80
-
     field = panel.length1 if panel.chamfer else panel.radius
-    activate(panel, field)
+    activate_window(panel, field)
     assert not panel.ok.isEnabled()
-    activate(window, view)
+    activate_window(window, view)
     click(view, view.qt_position([50, 30, 10]))
     assert panel.targets.count() == 1
-    check_ok()
-    activate(panel, field)
-    check_ok()
-    activate(window, view)
-    check_ok()
+    assert_ok_visible(panel)
+    activate_window(panel, field)
+    assert_ok_visible(panel)
+    activate_window(window, view)
+    assert_ok_visible(panel)
 
 
 @pytest.mark.parametrize("kind,point,count", [

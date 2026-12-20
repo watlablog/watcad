@@ -13,15 +13,18 @@
 #include <SmAxis2Placement.h>
 #include <SmBSplineCurve.h>
 #include <SmBrep.h>
+#include <SmCopyBrepMap.h>
 #include <SmCurve.h>
 #include <SmEdge.h>
 #include <SmEdgeuse.h>
 #include <SmFace.h>
+#include <SmFaceuse.h>
 #include <SmFilletExecutive.h>
 #include <SmFilletStandardSolver.h>
 #include <SmPointClass.h>
 #include <SmPoly.h>
 #include <SmRegion.h>
+#include <SmShell.h>
 #include <SmSurface.h>
 #include <SmLine.h>
 #include <SmVertex.h>
@@ -194,7 +197,7 @@ void edge_metadata(py::dict& mesh, const SmTArray<SmEdge*>& edges,
 }
 
 py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
-              std::vector<SmVertex*>* ordered_vertices = nullptr)
+              std::vector<SmVertex*>* ordered_vertices = nullptr, bool triangles_only = false)
 {
     SmTArray<SmFace*> faces;
     check(SmApiGetFaces(brep, faces), "SmApiGetFaces");
@@ -240,10 +243,25 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
         std::array<int, 3> ids;
         for (int i = 0; i < 3; ++i)
             ids[i] = vertex_ids.at(edges[i]->GetStartPolyVertex());
+        // SmTess aims outer normals at infinity. For material islands in
+        // enclosed cavities the outward side is a bounded void instead.
+        const auto up = original->first->GetUpwardFaceuse()->GetRegion();
+        const bool reverse = !triangles_only && !up->IsInfiniteRegion() && up->IsVoid();
+        if (reverse) std::swap(ids[1], ids[2]);
         indices.push_back(ids);
         source_faces.push_back(original->second);
-        normals.push_back(xyz(triangle->GetNormal(TRUE, FALSE)));
+        if (!triangles_only)
+        {
+            auto normal = xyz(triangle->GetNormal(TRUE, FALSE));
+            if (reverse) for (auto& coord : normal) coord = -coord;
+            normals.push_back(normal);
+        }
     }
+    py::dict result;
+    result["points"] = points;
+    result["triangles"] = indices;
+    result["triangle_face_ids"] = source_faces;
+    if (triangles_only) return result;
     SmTArray<SmPoint3d> edge_points;
     SmTArray<ULONG> counts;
     SmTArray<SmEdge*> local_edges;
@@ -260,10 +278,6 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
             boundary.push_back(xyz(edge_points[offset++]));
         boundaries.append(py::cast(boundary));
     }
-    py::dict result;
-    result["points"] = points;
-    result["triangles"] = indices;
-    result["triangle_face_ids"] = source_faces;
     result["face_normals"] = normals;
     result["edges"] = boundaries;
     edge_metadata(result, source_edges, ordered_vertices);

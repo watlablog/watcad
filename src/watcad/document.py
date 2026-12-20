@@ -12,6 +12,19 @@ from .session import DocumentSession
 TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
 DRESS_UP_KINDS = ("EdgeFillet", "Chamfer")
+BOOLEAN_KINDS = ("Add", "Remove", "Assemble", "Intersect", "UnionTrim", "RemoveLump")
+
+
+def _track_material(polarity, feature):
+    """Map bodies with stock to their sign. Empty tools cannot seed a body."""
+    owner, kind = feature.get("body_id", 0), feature["kind"]
+    if owner not in polarity:
+        if kind in ("Pad", "Shaft", "Solid"):
+            polarity[owner] = False
+        elif owner != 0 and kind in ("Pocket", "Groove") and not feature["through_all"]:
+            polarity[owner] = True
+        elif kind in ("Add", "Assemble") and feature["tool_body_id"] in polarity:
+            polarity[owner] = False
 
 
 def rectangle(x, y, width, height):
@@ -110,13 +123,15 @@ class PartDocument:
     # Immutable SMB payloads are shared between revisions. Operations refer
     # to their digest, so copying a solid does not duplicate its bytes.
     solids: dict[str, bytes] = field(default_factory=dict)
+    # Empty means the original creation order. In a consumed body a new
+    # operation belongs before its consumer, without changing any identity.
+    order: list[int] = field(default_factory=list)
 
     def clone(self):
         return deepcopy(self)
 
     def allocate(self):
-        # Document IDs are also the creation order across all bodies. Editing
-        # keeps that position, and deleting never renumbers surviving inputs.
+        # Allocation order remains monotonic even when editing an operand.
         value = self.next_id
         self.next_id += 1
         return value
@@ -126,6 +141,83 @@ class PartDocument:
 
     def body(self, identifier):
         return next(b for b in self.bodies if b["id"] == identifier)
+
+    def step_ids(self):
+        """Return the complete replay order across sketches and features."""
+        ids = [s["id"] for s in (*self.sketches, *self.features)]
+        if not self.order:
+            return sorted(ids)
+        if len(self.order) != len(ids) or set(self.order) != set(ids):
+            raise ValueError("History must list every sketch and feature exactly once.")
+        return self.order.copy()
+
+    def ranks(self):
+        return {key: i for i, key in enumerate(self.step_ids())}
+
+    def set_order(self, ids):
+        ids = list(ids)
+        if sorted(ids) != sorted(item["id"] for item in (*self.sketches, *self.features)):
+            raise ValueError("History must list every sketch and feature exactly once.")
+        self.order = [] if ids == sorted(ids) else ids
+
+    def retain_order(self):
+        """Keep surviving positions when filtering members or appending a paste."""
+        if self.order:
+            present = {s["id"] for s in (*self.sketches, *self.features)}
+            self.set_order([i for i in self.order if i in present] + sorted(present.difference(self.order)))
+
+    def consumers(self):
+        return {f["tool_body_id"]: f for f in self.features if f.get("tool_body_id") is not None}
+
+    def consumer(self, body_id):
+        return self.consumers().get(body_id)
+
+    def work_prefix(self, body_id):
+        """Geometry available to a new operation in the selected work body."""
+        consumer = self.consumer(body_id)
+        return self.before_feature(consumer["id"]) if consumer else self
+
+    def predecessors(self, feature):
+        """Earlier steps for a stored feature or a panel's uncommitted insertion."""
+        ids = self.step_ids()
+        stop = feature["id"]
+        if stop not in ids:
+            consumer = self.consumer(feature.get("body_id", 0))
+            if not consumer:
+                return set(ids)
+            stop = consumer["id"]
+        return set(ids[:ids.index(stop)])
+
+    def _stock(self, before=None):
+        ranks = self.ranks()
+        polarity = {}
+        for feature in sorted(self.features, key=lambda f: ranks[f["id"]]):
+            if before is not None and feature["id"] not in before:
+                break
+            _track_material(polarity, feature)
+        return polarity
+
+    def negative_bodies(self):
+        """Bodies whose first material was defined by a Pocket or Groove."""
+        return {owner for owner, negative in self._stock().items() if negative}
+
+    def negative(self, body_id):
+        return body_id in self.negative_bodies()
+
+    def can_use_through_all(self, feature):
+        """Only a Pocket cutting an existing positive body has a through limit."""
+        return (feature["kind"] == "Pocket" and
+                self._stock(self.predecessors(feature)).get(feature.get("body_id", 0)) is False)
+
+    def _append_step(self, collection, item):
+        consumer = self.consumer(item["body_id"])
+        if consumer:
+            order = self.step_ids()
+            order.insert(order.index(consumer["id"]), item["id"])
+            self.order = order
+        elif self.order:
+            self.order.append(item["id"])
+        collection.append(item)
 
     def _name(self, kind):
         number = self.name_counters.get(kind, 0) + 1
@@ -144,7 +236,7 @@ class PartDocument:
         sketch = {"id": self.allocate(), "name": self._name("Sketch"), "body_id": body_id,
                   "support": deepcopy(support), "entities": deepcopy(entities), "axis": axis}
         self.assign_entity_ids(sketch)
-        self.sketches.append(sketch)
+        self._append_step(self.sketches, sketch)
         return sketch
 
     def assign_entity_ids(self, sketch):
@@ -159,7 +251,7 @@ class PartDocument:
                    "kind": kind, "sketch_id": sketch_id, "length": 10., "angle": 360.,
                    "reverse": False, "through_all": False, "axis_mode": "V"}
         feature.update(parameters)
-        self.features.append(feature)
+        self._append_step(self.features, feature)
         return feature
 
     def add_dress_up(self, kind, targets=(), *, body_id=0, **parameters):
@@ -171,20 +263,82 @@ class PartDocument:
                    "reverse": False, "flipped": [], "radius": 1., "length1": 1.,
                    "length2": 1., "angle": 45., "mode": "angle"}
         feature.update(parameters)
-        self.features.append(feature)
+        self._append_step(self.features, feature)
         return feature
+
+    def add_boolean(self, kind, tool_body_id=None, *, body_id=0, keep=(), remove=(), fill=()):
+        """Store operands and stable region choices, never transient mesh indices."""
+        if kind not in BOOLEAN_KINDS:
+            raise ValueError("Choose a Boolean operation.")
+        # Keep the cleanup policy on each history step. Older operations must
+        # rebuild their original split faces, even inside a newly pasted body.
+        feature = dict(id=self.allocate(), name=self._name(kind), body_id=body_id, kind=kind,
+                       tool_body_id=tool_body_id, keep=list(keep), remove=list(remove), fill=list(fill),
+                       refine=True)
+        self._append_step(self.features, feature)
+        return feature
+
+    def _prefix(self, identifier, *, include):
+        ids = self.step_ids()
+        boundary = ids.index(identifier) + int(include)
+        kept = set(ids[:boundary])
+        previous = self.clone()
+        previous.features = [f for f in previous.features if f["id"] in kept]
+        previous.sketches = [s for s in previous.sketches if s["id"] in kept]
+        owners = {obj.get("body_id", 0) for obj in (*previous.sketches, *previous.features)}
+        owners.update(previous.consumers())
+        previous.bodies = [b for b in previous.bodies if b["id"] < identifier or b["id"] in owners]
+        previous.retain_order()
+        return previous
 
     def before_feature(self, identifier):
         """Replay all bodies up to, but excluding, the edited feature."""
-        previous = self.clone()
-        previous.features = [f for f in previous.features if f["id"] < identifier]
-        previous.sketches = [s for s in previous.sketches if s["id"] < identifier]
-        previous.bodies = [b for b in previous.bodies if b["id"] < identifier]
-        return previous
+        return self._prefix(identifier, include=False)
+
+    def through_feature(self, identifier):
+        return self._prefix(identifier, include=True)
 
     def before_sketch(self, identifier):
         """A sketch may only reference topology created before its own step."""
         return self.before_feature(identifier)
+
+    def _check_operands(self, ranks, available):
+        """Each operand has one owner and cannot receive steps after it is used."""
+        consumed = {}
+        for feature in self.features:
+            kind = feature["kind"]
+            if kind not in BOOLEAN_KINDS:
+                continue
+            target, tool = feature["body_id"], feature["tool_body_id"]
+            name = feature["name"]
+            if type(feature.get("refine", False)) is not bool:
+                raise ValueError(f"{name}: Invalid Boolean boundary cleanup setting.")
+            if kind == "RemoveLump":
+                if tool is not None:
+                    raise ValueError(f"{name}: Remove Lump operates on the target body only.")
+            else:
+                if type(tool) is not int or tool not in available or tool >= feature["id"]:
+                    raise ValueError(f"{name}: Select an earlier, available tool body.")
+                if tool == 0 or tool == target:
+                    raise ValueError(f"{name}: Choose a different tool body. PartBody can only be a target.")
+                if tool in consumed:
+                    raise ValueError(f"{name}: The tool body already belongs to another operation.")
+                consumed[tool] = feature
+            picks = []
+            for key in ("keep", "remove", "fill"):
+                choices = feature[key]
+                if not isinstance(choices, list) or not all(isinstance(s, str) and s for s in choices):
+                    raise ValueError(f"{name}: Invalid region selection.")
+                if choices and (kind not in ("UnionTrim", "RemoveLump")
+                                or key == "fill" and kind != "RemoveLump"):
+                    raise ValueError(f"{name}: This operation does not accept those region choices.")
+                picks.extend(choices)
+            if len(picks) != len(set(picks)):
+                raise ValueError(f"{name}: A region cannot be selected more than once.")
+        for item in (*self.sketches, *self.features):
+            consumer = consumed.get(item.get("body_id", 0))
+            if consumer and ranks[item["id"]] >= ranks[consumer["id"]]:
+                raise ValueError(f"{consumer['name']}: A tool has later steps or creates a dependency cycle.")
 
     def payload(self):
         seen = set()
@@ -203,15 +357,17 @@ class PartDocument:
                 raise ValueError("Resolve the pasted body's references before using it.")
             if owner not in bodies or owner >= item["id"]:
                 raise ValueError(f"{item['name']}: Select an existing earlier body.")
+        ranks = self.ranks()
+        self._check_operands(ranks, bodies - pending)
         feature_ids = {f["id"]: f.get("body_id", 0) for f in self.features}
         for sketch in self.sketches:
             if sketch.get("external_refs"):
                 from .external import validate_sources
-                validate_sources(sketch, feature_ids)
+                validate_sources(sketch, feature_ids, ranks)
             support = sketch["support"]
             if fixed_frame(support) is None:
                 source = support.get("feature")
-                if source not in feature_ids or source >= sketch["id"] or "role" not in support:
+                if source not in feature_ids or ranks[source] >= ranks[sketch["id"]] or "role" not in support:
                     raise ValueError(f"{sketch['name']}: Sketch support is missing or creates a dependency cycle.")
             if sketch.get("version") == 2:
                 from .sketch import validate, constraint_residual, ANGLE_TOL, DIST_TOL
@@ -229,7 +385,17 @@ class PartDocument:
                 if axis.shape != (2, 2) or not np.isfinite(axis).all() or np.linalg.norm(axis[1]-axis[0]) < TOL:
                     raise ValueError("An axis needs two finite, different points.")
         features = []
-        for feature in sorted(self.features, key=lambda f: f["id"]):
+        polarity = {}
+        for feature in sorted(self.features, key=lambda f: ranks[f["id"]]):
+            owner = feature.get("body_id", 0)
+            if feature["kind"] in BOOLEAN_KINDS:
+                prepared = deepcopy(feature)
+                if feature["kind"] == "Assemble":
+                    prepared["tool_negative"] = polarity.get(feature["tool_body_id"], False)
+                _track_material(polarity, feature)
+                features.append(prepared)
+                seen.add(feature["id"])
+                continue
             if feature["kind"] == "Solid":
                 if any(feature_ids[fid] == feature["body_id"] for fid in seen):
                     raise ValueError("A result solid must be the first operation in its body.")
@@ -237,6 +403,7 @@ class PartDocument:
                 if not data:
                     raise ValueError("Missing result solid data.")
                 features.append({**feature, "data": data})
+                _track_material(polarity, feature)
                 seen.add(feature["id"])
                 continue
             if feature["kind"] in DRESS_UP_KINDS:
@@ -257,7 +424,7 @@ class PartDocument:
                 sketch = self.sketch(feature["sketch_id"])
             except StopIteration:
                 raise ValueError("Select a valid profile sketch.") from None
-            if sketch["id"] >= feature["id"]:
+            if ranks[sketch["id"]] >= ranks[feature["id"]]:
                 raise ValueError("Choose an earlier profile sketch to avoid a dependency cycle.")
             if sketch.get("body_id", 0) != feature.get("body_id", 0):
                 raise ValueError("Select a profile in the target body.")
@@ -276,7 +443,7 @@ class PartDocument:
                 raise ValueError("Angle must be greater than 0 and no greater than 360 degrees.")
             linear = feature["kind"] in LINEAR
             field_name = "direction_ref" if linear else "axis_ref"
-            ref = prepare_reference(self, feature, seen)
+            ref = prepare_reference(self, feature, seen, ranks=ranks)
             local = ref.get("sketch_id") == sketch["id"]
             # Validate references whose frames are known without consulting
             # the solid. The native resolver checks every step again after
@@ -291,10 +458,16 @@ class PartDocument:
                 if "support" in ref:
                     frames[ref["sketch_id"]] = fixed_frame(ref["support"])
                 resolve_geometry({"frames": frames}, feature, ref, native_sketch["entities"])
-            features.append({**feature, "sketch": native_sketch, field_name: ref,
+            if feature["through_all"] and (feature["kind"] != "Pocket" or polarity.get(owner) is not False):
+                raise ValueError(f"{feature['name']}: Through All requires a Pocket cutting an existing positive solid.")
+            _track_material(polarity, feature)
+            features.append({**feature, "sketch": native_sketch, "negative": polarity.get(owner, False), field_name: ref,
                              "axis": ref["points"] if local else [[0, 0], [0, 1]]})
             seen.add(feature["id"])
-        return features, deepcopy(self.sketches)
+        sketches = deepcopy(self.sketches)
+        for item in (*features, *sketches):
+            item["_rank"] = ranks[item["id"]]
+        return features, sketches
 
 
 def sample_document():
@@ -341,7 +514,8 @@ def evaluate(document, *, recovery_for=None, export_bodies=()):
 
 def _evaluate_document(document, export_bodies=()):
     """Resolve projections in history order before building their consumers."""
-    linked = sorted(s["id"] for s in document.sketches if s.get("external_refs"))
+    ranks = document.ranks()
+    linked = sorted((s["id"] for s in document.sketches if s.get("external_refs")), key=ranks.get)
     if not linked:
         return _evaluate_native(document, export_bodies)
     from .external import resolve, validate_sources
@@ -351,12 +525,12 @@ def _evaluate_document(document, export_bodies=()):
     previous_step = None
     for sid in linked:
         sketch = draft.sketch(sid)
-        validate_sources(sketch, owners)
+        validate_sources(sketch, owners, ranks)
         if not any(ref.get("key") for ref in sketch["external_refs"].values()):
             continue
         # Adjacent sketches can share a source BRep. Resolving each new
         # prefix after solving earlier sketches also updates any sweep axes.
-        step = max(fid for fid in owners if fid < sid)
+        step = max(ranks[fid] for fid in owners if ranks[fid] < ranks[sid])
         if step != previous_step:
             prefix = _evaluate_native(draft.before_sketch(sid))
             previous_step = step
@@ -376,6 +550,9 @@ def _evaluate_native(document, export_bodies=()):
     snapshot = build(features, sketches, **({"export_bodies": tuple(export_bodies)} if export_bodies else {}))
     # The UI can write the producing kernel version without importing SMLib.
     snapshot["kernel_commit"] = _watcad_native.kernel_commit
+    snapshot["ranks"] = document.ranks()
+    snapshot["consumed"] = {owner: feature["id"] for owner, feature in document.consumers().items()
+                            if not feature.get("analyze")}
     native = snapshot["bodies"]
     snapshot["bodies"] = {
         b["id"]: native.get(b["id"], {"mesh": None, "metrics": None, "faces": [], "edge_refs": []})
@@ -398,6 +575,13 @@ def _evaluate_native(document, export_bodies=()):
 def _resolved_document(document, snapshot):
     """Clone the actual solved revision including positions from the worker."""
     draft = document.clone()
+    # Only pasted features need an explicit role map. A replaced tool or a
+    # deleted predecessor may have invalidated some of their original sources.
+    for feature in draft.features:
+        if "role_map" in feature:
+            maps = "boolean_role_maps" if feature["kind"] in BOOLEAN_KINDS else "role_maps"
+            if feature["id"] in snapshot.get(maps, {}):
+                feature["role_map"] = deepcopy(snapshot[maps][feature["id"]])
     for sid, resolved in snapshot.get("resolved_sketches", {}).items():
         sketch = draft.sketch(sid)
         for field_name in ("points", "entities", "external_refs", "constraints"):
@@ -420,6 +604,7 @@ class History:
         self.undo_stack, self.redo_stack = [], []
         self.active_body_id = 0
         self.hidden_bodies = set()
+        self.hidden_planes = set()
         self.revision = 0
 
     @property
@@ -470,12 +655,18 @@ class History:
         document.name = self.document.name
         self.document, self.snapshot = document, snapshot
         new_ids = {b["id"] for b in self.document.bodies if "pending" not in b}
-        # Restore the work object when crossing a body insertion/deletion.
-        # Ordinary feature edits leave the user's view choices alone.
-        if old_ids != new_ids:
+        # A Boolean can also change the work object and reveal a hidden
+        # target. Restore those targets without resetting unrelated views.
+        def operations(doc):
+            return {(f["id"], f["body_id"], f["tool_body_id"]) for f in doc.features
+                    if f["kind"] in BOOLEAN_KINDS}
+
+        changed = operations(entry[0]) ^ operations(document)
+        if old_ids != new_ids or changed:
             self.active_body_id = active
-            self.hidden_bodies.intersection_update(new_ids)
-            self.hidden_bodies.update(hidden - old_ids)
+            targets = {owner for _, owner, _ in changed}
+            self.hidden_bodies.intersection_update(new_ids - targets)
+            self.hidden_bodies.update(hidden & ((new_ids - old_ids) | targets))
         self.revision += 1
         return True
 

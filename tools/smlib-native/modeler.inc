@@ -155,9 +155,9 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
 
 #include "dressup.inc"
 #include "solid.inc"
+#include "boolean.inc"
 
-// Only this object's BRep can receive material or be cut. Other bodies
-// supply values (frames or axes) at the current point in part history.
+// A tool always retains its own exact BRep for editing, later references and export.
 class BodyState
 {
     BrepOwner body;
@@ -173,21 +173,25 @@ public:
         if (id <= 0 || !item.contains("data") || !py::isinstance<py::bytes>(item["data"]))
             throw std::runtime_error("Invalid result solid.");
         body = import_solid(id, item["data"].cast<std::string>());
-        last_metrics = measure(body.get());
-        const double volume = last_metrics["volume"].cast<double>();
-        if (!last_metrics["valid"].cast<bool>() || !last_metrics["manifold"].cast<bool>()
-            || last_metrics["solid_count"].cast<long>() != 1 || !std::isfinite(volume) || volume <= 1e-9)
-            throw std::runtime_error("The pasted result must be one valid connected solid.");
+        last_metrics = validated_material(body.get());
     }
 
-    void dress(const py::dict& feature, const std::set<long>& previous)
+    void combine(const py::dict& feature, SmBrep* tool, py::dict& regions, py::dict& warnings,
+                 py::dict& sources, py::dict& role_maps)
+    {
+        auto result = combine_material(body.get(), tool, feature, regions, warnings, sources, role_maps);
+        if (result)
+        {
+            body = std::move(result);
+            last_metrics = validated_material(body.get());
+        }
+    }
+
+    void dress(const py::dict& feature, const std::set<long>& previous, const std::map<long, long>& ranks)
     {
         if (!body) throw std::runtime_error("Select an edge of an existing solid.");
-        dress_solid(body.get(), feature, previous);
-        last_metrics = measure(body.get());
-        if (!last_metrics["valid"].cast<bool>() || !last_metrics["manifold"].cast<bool>()
-            || last_metrics["solid_count"].cast<long>() != 1 || last_metrics["volume"].cast<double>() <= 1e-9)
-            throw std::runtime_error("The operation must leave one valid connected solid.");
+        dress_solid(body.get(), feature, previous, ranks);
+        last_metrics = validated_material(body.get());
     }
 
     void apply(const py::dict& feature, const Frame& f, Axis axis)
@@ -197,7 +201,9 @@ public:
         const auto sketch=feature["sketch"].cast<py::dict>();
         auto entities=sketch["entities"].cast<py::list>();
         const bool linear = kind == "Pad" || kind == "Pocket";
-        const bool subtract = kind == "Pocket" || kind == "Groove";
+        const bool cut = kind == "Pocket" || kind == "Groove";
+        const bool negative = feature.contains("negative") && feature["negative"].cast<bool>();
+        const bool subtract = cut != negative;
         if (subtract && !body) throw std::runtime_error("This tool requires an existing solid.");
         const double sign = feature["reverse"].cast<bool>() ? -1. : 1.;
         double extent = feature[linear ? "length" : "angle"].cast<double>();
@@ -207,11 +213,12 @@ public:
             const double alignment = dot(f.n(), axis.d);
             if (std::abs(alignment) <= kAngleTol)
                 throw std::runtime_error("The direction cannot be parallel to the sketch plane.");
-            const bool flip = (alignment < 0) != subtract;
+            const bool flip = (alignment < 0) != cut;
             axis.d = mul(axis.d, flip ? -sign : sign);
             if (feature["through_all"].cast<bool>())
             {
-                if (!subtract) throw std::runtime_error("Through All requires a Pocket in a solid.");
+                if (!cut || !subtract || !body)
+                    throw std::runtime_error("Through All requires a subtractive Pocket in a solid.");
                 extent = through_length(body.get(), f, axis.d);
             }
         }
@@ -288,11 +295,8 @@ public:
             check(status,"Feature Boolean");
             if(result!=body.get()) throw std::runtime_error("Unexpected Boolean ownership.");
         }
-        auto metrics=measure(body.get());
-        last_metrics=metrics;
-        if(!metrics["valid"].cast<bool>() || !metrics["manifold"].cast<bool>() || metrics["solid_count"].cast<long>()!=1 || metrics["volume"].cast<double>()<=1e-9)
-            throw std::runtime_error("The operation must leave one valid connected solid.");
-        const double after=metrics["volume"].cast<double>();
+        last_metrics=validated_material(body.get());
+        const double after=last_metrics["volume"].cast<double>();
         if((subtract && after>=before-1e-8) || (!subtract && after<=before+1e-8))
             throw std::runtime_error(subtract ? "The profile removes no material.":"The profile adds no material.");
     }
@@ -331,16 +335,19 @@ public:
 py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup,
                            const std::vector<long>& export_bodies)
 {
-    // Document IDs are monotonic. Interleave all bodies, resolving each
-    // sketch once, even if its first consumer comes much later (or never).
+    // Rank can differ from ID when editing inside a Boolean's operand subtree.
+    // IDs remain unchanged so all external references retain their identity.
     struct Step { py::dict item; bool sketch; };
     std::map<long, Step> history;
+    std::map<long, long> ranks;
     auto collect = [&](const py::list& items, bool sketch) {
         for (auto value : items)
         {
             const auto item = py::cast<py::dict>(value);
-            if (!history.emplace(item["id"].cast<long>(), Step{item, sketch}).second)
-                throw std::runtime_error("Duplicate document identifiers.");
+            const long id = item["id"].cast<long>();
+            const long rank = item.contains("_rank") ? item["_rank"].cast<long>() : id;
+            if (!ranks.emplace(id, rank).second || !history.emplace(rank, Step{item, sketch}).second)
+                throw std::runtime_error("Duplicate document identifiers or history ranks.");
         }
     };
     collect(sketches, true);
@@ -348,7 +355,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
 
     std::map<long, BodyState> bodies;
     std::map<long, long> feature_owners, sketch_owners;
-    py::dict frames, resolved_refs, input_bounds;
+    py::dict frames, resolved_refs, input_bounds, regions, warnings, sources, role_maps;
     auto source = [&](long feature) {
         const auto it = feature_owners.find(feature);
         if (it == feature_owners.end())
@@ -356,9 +363,10 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
         return bodies.at(it->second).solid();
     };
     std::set<long> deferred;
-    for (const auto& [id, step] : history)
+    for (const auto& [rank, step] : history)
     {
         const auto& item = step.item;
+        const auto id = item["id"].cast<long>();
         const auto owner = item.contains("body_id") ? item["body_id"].cast<long>() : 0;
         const auto name = item.contains("name") ? item["name"].cast<std::string>() : std::to_string(id);
         auto& target = bodies[owner];
@@ -388,6 +396,21 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             }
 
             const auto kind = item["kind"].cast<std::string>();
+            if (kind == "Add" || kind == "Remove" || kind == "Assemble" || kind == "Intersect"
+                || kind == "UnionTrim" || kind == "RemoveLump")
+            {
+                SmBrep* tool = nullptr;
+                if (kind != "RemoveLump")
+                {
+                    const auto other = item["tool_body_id"].cast<long>();
+                    if (owner == other) throw std::runtime_error("Select a different tool body.");
+                    tool = bodies[other].solid();
+                }
+                if (target.solid()) input_bounds[py::int_(id)] = target.bounds();
+                target.combine(item, tool, regions, warnings, sources, role_maps);
+                feature_owners.emplace(id, owner);
+                continue;
+            }
             if (kind == "Solid")
             {
                 target.seed(id, item);
@@ -401,24 +424,24 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                 {
                     // Check each link: no intervening operation or sketch may
                     // observe a deferred solid, even on a different body.
-                    const auto next = history.upper_bound(id);
-                    const auto final_id = item["defer_to"].cast<long>();
+                    const auto next = history.upper_bound(rank);
+                    const auto final_rank = ranks.at(item["defer_to"].cast<long>());
                     if (kind != "EdgeFillet" || next == history.end() || next->second.sketch
-                        || next->first > final_id
+                        || next->first > final_rank
                         || next->second.item["kind"].cast<std::string>() != kind
                         || next->second.item["body_id"].cast<long>() != owner
                         || next->second.item["radius"].cast<double>() != item["radius"].cast<double>())
                         throw std::runtime_error("Invalid combined fillet sequence.");
                     const auto& following = next->second.item;
-                    if (following.contains("defer_to") != (next->first < final_id)
-                        || (next->first < final_id && following["defer_to"].cast<long>() != final_id))
+                    if (following.contains("defer_to") != (next->first < final_rank)
+                        || (next->first < final_rank && ranks.at(following["defer_to"].cast<long>()) != final_rank))
                         throw std::runtime_error("Inconsistent combined fillet destination.");
                     deferred.insert(id);
                 }
                 else
                 {
                     auto prepared = resolve_dressup.is_none() ? item : resolve_dressup(item, target.snapshot()).cast<py::dict>();
-                    target.dress(prepared, deferred);
+                    target.dress(prepared, deferred, ranks);
                     deferred.clear();
                 }
                 feature_owners.emplace(id, owner);
@@ -490,6 +513,10 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     result["frames"] = frames;
     result["resolved_refs"] = resolved_refs;
     result["input_bounds"] = input_bounds;
+    result["boolean_regions"] = regions;
+    result["boolean_warnings"] = warnings;
+    result["boolean_sources"] = sources;
+    result["boolean_role_maps"] = role_maps;
     if (!export_bodies.empty()) result["exports"] = exports;
     return result;
 }

@@ -125,7 +125,7 @@ class Preselection(QObject):
             return
         if kind == "sketch":
             self.sketches.hover(index, render=False)
-        elif kind == "plane" and self.window.selected_key != key:
+        elif kind == "plane" and self.window.selected_key != key and view.datums[index].visibility:
             datum = view.datums[index]
             prop = datum.prop
             self.plane = prop.color, prop.opacity, prop.line_width
@@ -194,6 +194,9 @@ class Preselection(QObject):
         self.view.render()
 
     def click(self, x, y, *, toggle=False):
+        if self.window.boolean_command:
+            self.window.boolean_command.pick(x, y)
+            return True
         if self.window.state == "Repairing" and not self.window.busy:
             self.window.body_commands.dialog.pick(x, y)
             return True

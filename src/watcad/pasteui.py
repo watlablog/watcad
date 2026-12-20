@@ -2,7 +2,7 @@
 
 from html import escape
 
-from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QLabel, QMessageBox, QRadioButton, QVBoxLayout,
@@ -193,17 +193,7 @@ class BodyCommands:
                   mode=mode, isolate=isolate, same_part=same)
 
     def select(self, ids):
-        w = self.window
-        rows = [w.items["body", i] for i in ids]
-        with QSignalBlocker(w.tree):
-            w.tree.clearSelection()
-            for row in rows:
-                row.setSelected(True)
-            w.tree.setCurrentItem(rows[-1], 0, QItemSelectionModel.SelectionFlag.NoUpdate)
-        w.part_tree.explicit_selection()
-        w.part_tree.sync_selection()
-        w.tree.scrollToItem(rows[-1])
-        w.tree.setFocus()
+        self.window.part_tree.select_keys([("body", i) for i in ids])
 
     def repair(self, body_id, slot=None):
         w = self.window

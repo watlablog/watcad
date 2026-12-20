@@ -181,7 +181,8 @@ void tag_dress_faces(SmBrep* body, const std::vector<DressEdge>& selected,
         face->AddAttribute(new (*body->GetContext()) SmTagAttribute(SM_AI_TAG, key[0], 0, SM_TI_ORDINAL, key[1]));
 }
 
-void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& previous)
+void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& previous,
+                 const std::map<long, long>& ranks)
 {
     const auto id = feature["id"].cast<long>();
     const bool fillet = feature["kind"].cast<std::string>() == "EdgeFillet";
@@ -275,7 +276,8 @@ void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& pr
             for (long rail : meeting)
             {
                 auto found = rail_owners.find(rail);
-                if (found == rail_owners.end() || found->second > owner)
+                if (found == rail_owners.end() || !participants.count(owner)
+                    || ranks.at(found->second) > ranks.at(owner))
                     throw std::runtime_error("Missing or later fillet corner rail.");
                 if (found->second == owner) ++owned;
                 else if (from_arc && rail != arc_rail)

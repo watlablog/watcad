@@ -5,12 +5,14 @@ from copy import deepcopy
 from dataclasses import dataclass
 import re
 
+from .document import BOOLEAN_KINDS, _track_material
 from .external import feature_ids
 from .references import LINEAR, PLANES, feature_reference
 
 
 Key = tuple[str, int | str]
 ORDER = "Body order"
+TOOL_RESULT = "Tool result"
 
 
 @dataclass(frozen=True)
@@ -27,9 +29,10 @@ class DependencyGraph:
 
     def __init__(self, document):
         self.nodes = {("body", b["id"]): b for b in document.bodies}
+        ranks = document.ranks()
         self.elements = sorted(
             [("sketch", s["id"]) for s in document.sketches]
-            + [("feature", f["id"]) for f in document.features], key=lambda key: key[1])
+            + [("feature", f["id"]) for f in document.features], key=lambda key: ranks[key[1]])
         self.nodes.update({("sketch", s["id"]): s for s in document.sketches})
         self.nodes.update({("feature", f["id"]): f for f in document.features})
         self.nodes.update({("plane", p): {"name": f"{p} plane"} for p in PLANES})
@@ -53,7 +56,15 @@ class DependencyGraph:
                         source = "Center" if record["center"] else record["key"][2].title()
                         self._link(("feature", fid), key, f"External {identifier} · {source}", identifier)
                 continue
-            if "targets" in obj:
+            if obj["kind"] in BOOLEAN_KINDS:
+                if obj["tool_body_id"] is not None:
+                    tool = ("body", obj["tool_body_id"])
+                    self._link(tool, key, "Tool body")
+                    if tool in previous:
+                        # A change to the tool propagates to the operation.
+                        # Removing its last feature can expose a valid prior tool.
+                        self._link(previous[tool], key, TOOL_RESULT)
+            elif "targets" in obj:
                 # A face selection depends on its producer. Holes in its
                 # perimeter follow body order and can disappear on rebuild.
                 operation = "Fillet" if obj["kind"] == "EdgeFillet" else "Chamfer"
@@ -109,9 +120,9 @@ class DependencyGraph:
         if key[0] != "body":
             return self._children[key]
         members = set(self.members[key])
-        return ([Link(key, obj, "Member") for obj in self.members[key]] +
+        return ([Link(key, obj, "Member") for obj in self.members[key]] + self._children[key] +
                 [link for obj in self.members[key] for link in self._children[obj]
-                 if link.target not in members])
+                 if link.target not in members and link.role != TOOL_RESULT])
 
     def downstream(self, keys):
         """Include later material operations, even with no explicit link."""
@@ -148,9 +159,17 @@ class Deletion:
 
     def reset(self):
         self.removed = self.selected.copy()
-        for key in self.selected:
-            if key[0] == "body":
-                self.removed.update(self.graph.members[key])
+        # Deleting a body includes its nested operand tree. Deleting only
+        # the operation leaves its tool intact at the original tree position.
+        todo = [key for key in self.selected if key[0] == "body"]
+        while todo:
+            body = todo.pop()
+            for key in self.graph.members[body]:
+                self.removed.add(key)
+                tool = self.graph.nodes[key].get("tool_body_id")
+                if tool is not None and ("body", tool) not in self.removed:
+                    self.removed.add(("body", tool))
+                    todo.append(("body", tool))
         self.isolated = set()
         self._frozen = defaultdict(set)
         self._check()
@@ -164,8 +183,8 @@ class Deletion:
                 return False
             return all(obj.get("external_refs", {}).get(i, {}).get("geometry")
                        for i in projections if i is not None)
-        if "targets" in obj or obj["kind"] == "Solid":
-            return False  # A dress-up operation needs real boundaries of the input solid.
+        if "sketch_id" not in obj:
+            return False
         ref = feature_reference(self.document, obj)
         return (ref["kind"] in ("face", "edge", "line") and
                 key[1] in self.snapshot.get("resolved_refs", {}))
@@ -173,21 +192,23 @@ class Deletion:
     def _check(self):
         self.issues = []
         self.rebuild_error = ""
-        solids = set()
+        polarity = {}
         for key in self.graph.elements:
             if key in self.removed:
                 continue
             obj = self.graph.nodes[key]
             owner = obj.get("body_id", 0)
             lost = [link for link in self.graph.parents(key) if link.source in self.removed
-                    and link.role != ORDER
+                    and link.role not in (ORDER, TOOL_RESULT)
                     and (link.projection not in self._frozen.get(key, ()) or link.role == "Profile")]
-            if key[0] == "feature" and obj["kind"] in ("Pad", "Shaft", "Solid"):
-                solids.add(owner)
+            if key[0] == "feature":
+                _track_material(polarity, obj)
             if any(link.role == "Profile" for link in lost):
                 self.issues.append(Issue(key, "The profile sketch will be removed.", False))
-            elif key[0] == "feature" and owner not in solids:
-                operation = "modify" if "targets" in obj else "cut"
+            elif any(link.role == "Tool body" for link in lost):
+                self.issues.append(Issue(key, "The Boolean tool body will be removed.", False))
+            elif key[0] == "feature" and owner not in polarity and obj["kind"] not in ("Add", "Assemble"):
+                operation = "cut" if obj["kind"] in ("Pocket", "Groove") else "modify"
                 self.issues.append(Issue(key, f"There is no earlier solid to {operation} in this body.", False))
             elif lost:
                 projections = tuple(dict.fromkeys(link.projection for link in lost))
@@ -238,8 +259,10 @@ class Deletion:
         """List selections first, then dependent removals and retained elements."""
         profiles = {("sketch", self.graph.nodes[k]["sketch_id"]) for k in self.removed
                     if k[0] == "feature" and "sketch_id" in self.graph.nodes[k]}
+        tools = {("body", self.graph.nodes[k]["tool_body_id"]) for k in self.removed
+                 if self.graph.nodes[k].get("tool_body_id") is not None}
         affected = self.graph.downstream(self.removed)
-        for key in sorted(self.removed | self.isolated | profiles | affected,
+        for key in sorted(self.removed | self.isolated | profiles | tools | affected,
                           key=lambda k: (k not in self.selected, k not in self.removed, k[1])):
             if key in self.removed:
                 reason = "Selected" if key in self.selected else "Dependent element"
@@ -253,6 +276,8 @@ class Deletion:
                     yield key, "Isolate", "Keep the current position and orientation"
             elif key in profiles:
                 yield key, "Keep", "Input sketch"
+            elif key in tools:
+                yield key, "Keep", "Restore tool body"
             elif key in affected:
                 yield key, "Rebuild", "Check remaining references and geometry"
 
@@ -263,6 +288,7 @@ class Deletion:
         draft.bodies = [b for b in draft.bodies if ("body", b["id"]) not in self.removed]
         draft.sketches = [s for s in draft.sketches if ("sketch", s["id"]) not in self.removed]
         draft.features = [f for f in draft.features if ("feature", f["id"]) not in self.removed]
+        draft.retain_order()
         for sketch in draft.sketches:
             frozen = self._frozen.get(("sketch", sketch["id"]), set())
             if None in frozen:

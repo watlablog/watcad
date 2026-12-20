@@ -151,7 +151,7 @@ class FeatureView(QWidget):
         if selected.get("kind") == "edge":
             self.selected_path = next((np.asarray(edge["points"]) for edge in snapshot.get("edge_refs", ())
                                        if edge and selected["faces"] == edge["faces"]), None)
-        elif selected.get("kind") == "plane":
+        elif selected.get("kind") == "plane" and self.view.datums[selected["plane"]].visibility:
             self.selected_path = _datum(selected["plane"])
         elif selected.get("kind") == "face" and self.view.data:
             matches = [f["index"] for f in win.visible_snapshot["faces"] if f["feature"] == selected["feature"]
@@ -160,10 +160,10 @@ class FeatureView(QWidget):
                 self.selected_face = self._face_points(matches[0])
         for sketch in win.history.document.sketches:
             key = sketch["id"]
-            if key >= panel.feature["id"] or key not in frames:
+            if key not in win._predecessors or key not in frames:
                 continue
             shown = key == sid or (win.sketch_display.visible.get(key)
-                                   and sketch.get("body_id", 0) not in win.hidden_bodies)
+                                   and sketch.get("body_id", 0) not in win.manager.active.display_hidden)
             if key != sid and not (self.selecting and shown) and key != selected.get("sketch_id"):
                 continue
             entities = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]

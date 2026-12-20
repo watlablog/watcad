@@ -1,15 +1,44 @@
 """Modeless feature definitions. Selection and parameter edits stay in the draft."""
 
 from copy import deepcopy
+import sys
 
 from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QStyle,
-    QStyleOptionComboBox, QVBoxLayout,
+    QStyleOptionButton, QStyleOptionComboBox, QVBoxLayout,
 )
 
 from .references import default_axis, feature_reference, object_name, reference_name
+
+
+_CHECKED_STYLE = """
+    QPushButton:checked {background: #dbeafa; color: #12466d; border: 1px solid #6993b6;
+        padding: 4px; border-radius: 4px;}
+"""
+
+
+class _ConfirmButton(QPushButton):
+    def initStyleOption(self, option):
+        super().initStyleOption(option)
+        # macOS can paint a white default label on a white button while
+        # picking in the viewport. Change only the paint hint, keeping Enter.
+        if sys.platform == "darwin" and QApplication.activeWindow() is not self.window():
+            option.features &= ~QStyleOptionButton.ButtonFeature.DefaultButton
+
+
+def panel_button(row, label, callback, *, primary=False, checkable=False):
+    widget = _ConfirmButton(label) if primary else QPushButton(label)
+    widget.setAutoDefault(False)
+    if checkable:
+        widget.setCheckable(True)
+        widget.setStyleSheet(_CHECKED_STYLE)
+    widget.clicked.connect(callback)
+    row.addWidget(widget)
+    if primary:
+        widget.setDefault(True)
+    return widget
 
 
 def number(value=0, positive=False, maximum=1e6):
@@ -103,9 +132,7 @@ class FeaturePanel(QDialog):
             QGroupBox {font-weight: 600; padding-top: 8px;}
             QComboBox[armed="true"] {background-color: #2163a9; color: white;
                 border: 1px solid #134780; border-radius: 3px; padding: 3px;}
-            QPushButton:checked {background: #dbeafa; color: #12466d; border: 1px solid #6993b6;
-                padding: 4px; border-radius: 4px;}
-        """)
+        """ + _CHECKED_STYLE)
         layout = QVBoxLayout(self)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
 
@@ -123,6 +150,7 @@ class FeaturePanel(QDialog):
         self.angle = number(feature["angle"], True, 360)
         self.angle.setSuffix(" deg")
         self.through_all = QCheckBox("Through All")
+        self._allow_through_all = document.can_use_through_all(feature)
         self.through_all.setChecked(feature["through_all"])
         if self.linear:
             limits.addRow("Length", self.length)
@@ -138,7 +166,8 @@ class FeaturePanel(QDialog):
         # The input profile belongs to the target body. Direction and axis
         # picks may use any sketch that existed before this feature.
         body_id = feature.get("body_id", 0)
-        self._line_sources = [s for s in document.sketches if s["id"] < feature["id"]]
+        earlier = document.predecessors(feature)
+        self._line_sources = [s for s in document.sketches if s["id"] in earlier]
         for sketch in self._line_sources:
             if sketch.get("body_id", 0) == body_id:
                 label = sketch["name"]
@@ -251,8 +280,9 @@ class FeaturePanel(QDialog):
         self.target_changed.emit(name)
 
     def _sync_enabled(self):
-        for widget in (self.angle, self.reverse, self.through_all, self.more, self.sketch, self.normal):
+        for widget in (self.angle, self.reverse, self.more, self.sketch, self.normal):
             widget.setEnabled(not self._busy)
+        self.through_all.setEnabled(not self._busy and self._allow_through_all)
         self.length.setEnabled(not self._busy and not self.through_all.isChecked())
         self.axis.setEnabled(not self._busy and not self.normal.isChecked())
         ready = not self._busy and not self._validation_error and not self._next_target()

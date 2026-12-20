@@ -21,6 +21,10 @@ def test_v1_example_and_view_only_save(tmp_path):
     assert len(history.session.operations) == 4 and not history.undo_stack
     assert history.snapshot["metrics"]["face_count"] == 35
     assert history.snapshot["metrics"]["volume"] == pytest.approx(58691.669, abs=.001)
+    assert "hidden_planes" not in view and not history.hidden_planes
+    history.hidden_planes.update({"XY", "ZX"})
+    assert not history.dirty
+    view["hidden_planes"] = sorted(history.hidden_planes)
     view["parallel_scale"] = 82
     path = tmp_path / "New Plate.watPart"
     saved, _ = save_candidate(history, path, view, None)
@@ -28,6 +32,7 @@ def test_v1_example_and_view_only_save(tmp_path):
     assert saved["document"]["model_revision"] == history.session.model_revision
     reopened, restored = load_history(path)
     assert restored == view
+    assert reopened.hidden_planes == {"XY", "ZX"}
     assert reopened.session.operations == history.session.operations
     assert reopened.document.features == history.document.features
     assert reopened.snapshot["topology_keys"] == history.snapshot["topology_keys"]
@@ -35,6 +40,8 @@ def test_v1_example_and_view_only_save(tmp_path):
 
 @pytest.mark.parametrize("invalid", [
     {"active_body": -1}, {"hidden_bodies": [0, 0]}, {"visible_sketches": [True]},
+    {"hidden_planes": ["XY", "XY"]}, {"hidden_planes": ["XZ"]},
+    {"hidden_planes": "YZ"}, {"hidden_planes": [0]},
     {"style": "unknown"}, {"position": [1, 2]}, {"up": [0, 0, 0]}, {"parallel_scale": 0},
     {"rotation_center": ["x", 0, 0]}, {"position": [1, 2, 3], "focal_point": [1, 2, 3]},
 ])

@@ -31,6 +31,8 @@ def _objects(document):
             objects[kind, item["id"]] = item
     for item in appearance:
         objects["appearance", json.dumps(item["key"])] = item["properties"]
+    if "order" in model:
+        objects["history", 0] = {"order": model["order"]}
     return objects
 
 
@@ -106,7 +108,7 @@ class DocumentSession:
             # A caller using a stale clone instead of History.draft() must
             # never silently retarget a reference to a different object.
             for target in targets:
-                if target["kind"] == "appearance":
+                if target["kind"] in ("appearance", "history"):
                     continue
                 ident = target["id"]
                 if target["change"] == "create" and ident < self.next_id:
@@ -136,9 +138,39 @@ def _requires_v2(model, operations):
                    for side in ("before", "after")))
 
 
+def _schema_version(model, operations, validation):
+    """Old readers may only rebuild single connected, positive bodies in ID order."""
+    from .document import BOOLEAN_KINDS
+
+    def extended(definition):
+        if "order" in definition or set(BOOLEAN_KINDS).intersection(definition["name_counters"]):
+            return True
+        first = {}
+        for feature in sorted(definition["features"], key=lambda f: f["id"]):
+            if feature["kind"] in BOOLEAN_KINDS:
+                return True
+            first.setdefault(feature["body_id"], feature["kind"])
+        return any(kind in ("Pocket", "Groove") for kind in first.values())
+
+    def new_item(item):
+        if not item:
+            return False
+        if "tool_body_id" in item or item.get("kind") in BOOLEAN_KINDS:
+            return True
+        pending = item.get("pending")
+        return pending and (extended(pending["model"]) or "solid_count" in (pending["metrics"] or {}))
+
+    if (extended(model) or any(new_item(b) for b in model["bodies"])
+            or any((b["metrics"] or {}).get("solid_count", 1) > 1 for b in validation["bodies"])
+            or any(t["kind"] == "history" or new_item(t["before"]) or new_item(t["after"])
+                   for op in operations for t in op["targets"])):
+        return 3
+    return 2 if _requires_v2(model, operations) else 1
+
+
 def prepare_save(history, path: Path, view_state: dict):
     """Capture a proposed save. Cancellation or I/O failure leaves the session intact."""
-    from .partcodec import encode_document, verification
+    from .partcodec import encode_document, replay_signature, verification
     session = history.session
     now = _now()
     fork = session.path is not None and path != session.path
@@ -153,7 +185,10 @@ def prepare_save(history, path: Path, view_state: dict):
         "created_at": now if fork else session.created_at, **source,
     }
     model, appearance = encode_document(history.document)
-    version = 2 if _requires_v2(model, session.operations) else 1
+    validation = verification(history.snapshot)
+    version = _schema_version(model, session.operations, validation)
+    if version >= 3:
+        validation["replay"] = replay_signature(history.document)
     return {
         "document": header,
         "metadata": {
@@ -164,8 +199,8 @@ def prepare_save(history, path: Path, view_state: dict):
                            "sketch_next": [[k, v] for k, v in sorted(session.sketch_next.items())]},
         },
         "model": model, "appearance": appearance, "view_state": view_state,
-        "operations": list(session.operations), "validation": verification(history.snapshot),
-        **({"solids": dict(history.document.solids)} if version == 2 else {}),
+        "operations": list(session.operations), "validation": validation,
+        **({"solids": dict(history.document.solids)} if version >= 2 else {}),
     }
 
 
@@ -219,7 +254,7 @@ def _validate_record(record):
         if (not _valid_id(header["source_document_id"]) or not _valid_id(header["source_save_revision"])
                 or header["source_document_id"] == header["document_id"]):
             raise ValueError("Invalid source document identity.")
-    if (type(info["schema_version"]) is not int or info["schema_version"] not in (1, 2)
+    if (type(info["schema_version"]) is not int or info["schema_version"] not in (1, 2, 3)
             or info["api_version"] != 1 or info["units"] != "mm"
             or info["angles"] != "degrees" or info["coordinates"] != "right-handed"
             or not all(isinstance(info[k], str) and info[k] for k in ("kernel_commit", "app_version"))):
@@ -256,6 +291,9 @@ def _validate_record(record):
             if kind == "appearance":
                 if not isinstance(target["key"], list):
                     raise ValueError("Invalid appearance change.")
+            elif kind == "history":
+                if type(target["id"]) is not int or target["id"] != 0:
+                    raise ValueError("Invalid history order change.")
             elif (kind not in ("body", "feature", "sketch") or type(target["id"]) is not int
                   or not 0 <= target["id"] < limit):
                 raise ValueError("Invalid object in change history.")
@@ -269,12 +307,18 @@ def _validate_record(record):
                         raise ValueError("Unexpected values in change history.")
                 elif not isinstance(value, dict):
                     raise ValueError("Missing values in change history.")
+                elif kind == "history":
+                    order = value["order"]
+                    if (not isinstance(order, list) or not all(type(i) is int and 0 < i < limit for i in order)
+                            or len(set(order)) != len(order)):
+                        raise ValueError("Invalid history order in change record.")
                 elif kind == "sketch" and value.get("next", 0) > floors.get(target["id"], 0):
                     raise ValueError("A sketch ID in change history could be reused.")
     if previous is not None and previous != header["model_revision"]:
         raise ValueError("The latest change does not match the saved model revision.")
-    if info["schema_version"] == 1 and _requires_v2(record["model"], operations):
-        raise ValueError("The saved Part needs version 2.")
+    required = _schema_version(record["model"], operations, record["validation"])
+    if info["schema_version"] < required:
+        raise ValueError(f"The saved Part needs version {required}.")
 
 
 def validate_record(record):

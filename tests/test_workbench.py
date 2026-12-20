@@ -51,7 +51,9 @@ def test_english_sample_tree_and_transparent_overlay(window):
     insert = next(action.menu() for action in window.menuBar().actions() if action.text() == "Insert")
     assert insert.actions() == [window.body_action]
     tools = window.part_toolbar.actions()
-    assert len(tools) == 3 and tools[0] == window.sketch_action
+    assert len(tools) == 4 and tools[0] == window.sketch_action
+    assert window.part_toolbar.widgetForAction(tools[3]) is window.boolean_palette.opener
+    assert window.boolean_palette.opener.toolTip() == "Add"
     assert window.part_toolbar.widgetForAction(tools[2]) is window.dressup_palette.opener
     assert window.dressup_palette.opener.toolTip() == "Edge Fillet"
     opener = window.part_toolbar.widgetForAction(tools[1])

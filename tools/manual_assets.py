@@ -13,6 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
 from watcad.chrome import STANDARD_VIEWS, tool_icon
+from watcad.document import BOOLEAN_KINDS
 from watcad.mdi import _layout_icon
 from watcad.sketch import materialize
 from watcad.sketchtools import GEOMETRY, SETTINGS
@@ -25,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def icons(folder):
     folder.mkdir(parents=True, exist_ok=True)
     names = (
-        "Body", "Sketch", "Pad", "Pocket", "Shaft", "Groove", "EdgeFillet", "Chamfer",
+        "Body", "Sketch", "Pad", "Pocket", "Shaft", "Groove", "EdgeFillet", "Chamfer", *BOOLEAN_KINDS,
         "Select", *(key.title() for key in GEOMETRY), "Dimension", "Constraints", "Trim",
         "Construction", "Numeric", "Exit", "Cancel", "Fit All", "Normal View",
         *STANDARD_VIEWS.values(), *VIEW_MODES.values(), *(label for label, _ in SETTINGS),

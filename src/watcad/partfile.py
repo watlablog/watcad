@@ -6,7 +6,8 @@ from pathlib import Path
 import numpy as np
 
 from .document import evaluate
-from .partcodec import check_rebuild, decode_document, encode_document
+from .partcodec import check_rebuild, decode_document, encode_document, replay_signature
+from .references import PLANES
 from .session import prepare_save, restore_history, validate_record
 from .storage import read_part, write_part
 from .viewdata import VIEW_MODES
@@ -17,8 +18,8 @@ def _validate_view(document, view):
     bodies = {b["id"] for b in document.bodies if "pending" not in b}
     sketches = {s["id"] for s in document.sketches}
 
-    def subset(values, known):
-        return (isinstance(values, list) and all(type(i) is int and i in known for i in values)
+    def subset(values, known, item_type=int):
+        return (isinstance(values, list) and all(type(i) is item_type and i in known for i in values)
                 and len(set(values)) == len(values))
 
     def number(value):
@@ -32,9 +33,10 @@ def _validate_view(document, view):
 
     if (not isinstance(view, dict) or type(view.get("active_body")) is not int
             or view["active_body"] not in bodies or not subset(view.get("hidden_bodies"), bodies)
+            or not subset(view.get("hidden_planes", []), PLANES, str)
             or not subset(view.get("visible_sketches"), sketches)
             or not isinstance(view.get("style"), str) or view["style"] not in VIEW_MODES):
-        raise ValueError("Invalid body, sketch visibility or display style in the part file.")
+        raise ValueError("Invalid active body, visibility or display style in the part file.")
     vector("rotation_center")
     direction = vector("focal_point") - vector("position")
     up = vector("up")
@@ -48,6 +50,12 @@ def _decode(record):
     validate_record(record)
     doc = decode_document(record["document"]["name"], record["model"], record["appearance"],
                           record.get("solids"))
+    validation = record["validation"]
+    if record["metadata"]["schema_version"] >= 3:
+        if validation.get("replay") != replay_signature(doc):
+            raise ValueError("The history order, operands, material polarity or boundary cleanup changed.")
+    elif "replay" in validation:
+        raise ValueError("This Part needs version 3.")
     _validate_view(doc, record["view_state"])
     return doc
 
@@ -73,4 +81,5 @@ def load_history(path: Path):
     view = record["view_state"]
     history.active_body_id = view["active_body"]
     history.hidden_bodies = set(view["hidden_bodies"])
+    history.hidden_planes = set(view.get("hidden_planes", []))
     return history, view

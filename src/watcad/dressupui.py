@@ -74,7 +74,7 @@ class DressUpCommand:
             # model. Pick on the input solid, then validate all later steps.
             w._evaluate(draft.before_feature(identifier), self._prepared, "Preparing selectable geometry…")
         else:
-            self._prepared(w.history.snapshot)
+            self._prepared(w._work_snapshot())
             if skipped and not self.feature["targets"]:
                 self.show_error(skipped)
 
@@ -150,7 +150,8 @@ class DressUpCommand:
         w.rebuild_warning.display(None)
         w.preselection.clear()
         self.panel.set_preview(False)
-        if w.preview_active or w.manager.active.source_snapshot is not w.reference_snapshot:
+        if (w.preview_active or w.manager.active.source_snapshot is not w.reference_snapshot
+                or w.manager.active.display_hidden != w._display_hidden(w.reference_snapshot)):
             w.preview_active = False
             w._show_snapshot(w.reference_snapshot)
             w.sketch_display.refresh()

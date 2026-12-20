@@ -6,7 +6,7 @@ from dataclasses import replace
 from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QColorDialog, QComboBox, QLabel, QMenu, QSlider, QSpinBox, QToolBar, QToolButton,
+    QColorDialog, QComboBox, QInputDialog, QLabel, QMenu, QSlider, QSpinBox, QToolBar, QToolButton,
 )
 
 from .external import topology_key
@@ -51,11 +51,7 @@ class AppearanceController:
         self.color.setMinimumWidth(92)
         colors = QMenu(self.color)
         self.color.setMenu(colors)
-        for name, value in _PALETTE:
-            action = colors.addAction(_swatch(value), name)
-            action.triggered.connect(lambda checked=False, v=value: self.apply({"color": v}))
-        colors.addSeparator()
-        colors.addAction("Custom...", self.choose_color)
+        self._add_colors(colors)
         bar.addWidget(self.color)
         bar.addSeparator()
         bar.addWidget(QLabel(" Transparency "))
@@ -102,6 +98,14 @@ class AppearanceController:
             return entry.get("key") if entry else None
         return None
 
+    def _tree_targets(self, keys):
+        if not keys:
+            return ()
+        doc = self.window.history.document
+        live = {("body", b["id"]) for b in doc.bodies if "pending" not in b}
+        live.update(("sketch", s["id"]) for s in doc.sketches)
+        return tuple(keys) if all(k in live for k in keys) else ()
+
     def _selected(self):
         w = self.window
         if self.editor:
@@ -115,12 +119,12 @@ class AppearanceController:
         if self.view.selection is not None:
             hit = self.view.selection
             return (topology_key(self.view.snapshot, hit.kind, hit.index),)
-        if any(k[0] == "body" and "pending" in w.history.document.body(k[1]) for k in w.part_tree.keys()):
-            return ()
-        if w.selected_key is not None:
-            return (w.selected_key,) if w.selected_key[0] in ("body", "sketch") else ()
+        # The current row can still be a single member of a multi-selection
+        # until Qt delivers the deferred tree selection update.
         keys = w.part_tree.keys() if not w.part_tree.linked else ()
-        return tuple(keys) if all(k[0] in ("body", "sketch") for k in keys) else ()
+        if not keys and w.selected_key is not None:
+            keys = (w.selected_key,)
+        return self._tree_targets(keys)
 
     def targets(self):
         if not self.window.history:
@@ -189,9 +193,10 @@ class AppearanceController:
         self.window.sketch_display.set_graphics(properties, preview=preview)
         self.view.redraw()
 
-    def _preview_value(self, values):
+    def _preview_value(self, values, keys=None):
         properties = self._properties().copy()
-        for key in self.targets():
+        keys = self.targets() if keys is None else keys
+        for key in keys:
             if key and key[0] != "element":
                 properties[key] = {**properties.get(key, {}), **values}
         self._preview = values
@@ -215,20 +220,54 @@ class AppearanceController:
         if value >= 0:
             self.apply({"transparency": value})
 
-    def choose_color(self):
-        keys = self.targets()
-        if not keys or not all(keys):
+    def _add_colors(self, menu, keys=None):
+        for name, value in _PALETTE:
+            action = menu.addAction(_swatch(value), name)
+            action.triggered.connect(lambda checked=False, v=value: self.apply({"color": v}, keys))
+        menu.addSeparator()
+        menu.addAction("Custom...", lambda: self.choose_color(keys))
+
+    def choose_color(self, keys=None):
+        targets = self.targets() if keys is None else keys
+        if not targets or not all(targets):
             return
-        dialog = QColorDialog(QColor(self._style(keys[0])["color"]), self.window)
+        dialog = QColorDialog(QColor(self._style(targets[0])["color"]), self.window)
         dialog.setWindowTitle("Color")
-        dialog.currentColorChanged.connect(lambda c: self._preview_value({"color": c.name()}))
+        dialog.currentColorChanged.connect(lambda c: self._preview_value({"color": c.name()}, targets))
         if dialog.exec():
-            self.apply({"color": dialog.selectedColor().name()})
+            self.apply({"color": dialog.selectedColor().name()}, keys)
         else:
             self._preview = None
             self.render()
             self.refresh()
         dialog.deleteLater()
+
+    def add_edits(self, menu, keys):
+        if not self._can_edit():
+            return
+        keys = self._tree_targets(keys)
+        if not keys:
+            return
+        styles = [self._style(key) for key in keys]
+        colors = menu.addMenu("Color")
+        transparency = menu.addMenu("Transparency")
+        for submenu, field in ((colors, "color"), (transparency, "transparency")):
+            if len({s[field] for s in styles}) > 1:
+                submenu.addAction("Mixed").setEnabled(False)
+                submenu.addSeparator()
+        self._add_colors(colors, keys)
+
+        def custom():
+            value, ok = QInputDialog.getInt(self.window, "Transparency", "Transparency (%)",
+                                            styles[0]["transparency"], 0, 100)
+            if ok:
+                self.apply({"transparency": value}, keys)
+
+        for value in (0, 25, 50, 75, 100):
+            action = transparency.addAction(f"{value}%")
+            action.triggered.connect(lambda checked=False, v=value: self.apply({"transparency": v}, keys))
+        transparency.addSeparator()
+        transparency.addAction("Custom...", custom)
 
     def _reset_targets(self, keys):
         draft = self.editor.sketch if self.editor else None
@@ -237,6 +276,7 @@ class AppearanceController:
 
     def apply(self, values, keys=None):
         w, editor = self.window, self.editor
+        explicit = keys is not None
         keys = self.targets() if keys is None else keys
         self._preview = None
         if not self._can_edit() or not keys or not all(keys):
@@ -245,6 +285,11 @@ class AppearanceController:
             keys = self._reset_targets(keys)
             if not keys:
                 return
+        elif explicit:
+            # A tree edit targets the captured rows even when the toolbar
+            # previously named a specific body. Refresh it on Selection.
+            with QSignalBlocker(self.target):
+                self.target.setCurrentIndex(0)
         w.preselection.clear(render=False)
         properties = deepcopy(self._properties())
         if editor:

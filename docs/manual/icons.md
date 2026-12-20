@@ -17,6 +17,16 @@
 | [<img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="32">](fillet-chamfer.md) | [Edge Fillet](fillet-chamfer.md) | 選んだエッジを同じ半径で丸める |
 | [<img src="../assets/icons/chamfer.png" alt="Chamfer" width="32">](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | [Chamfer](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | 長さと角度、または2方向の長さで面取りする |
 | [<img src="../assets/icons/body.png" alt="Body" width="32">](bodies.md) | [Body](bodies.md) | Insert メニューから空の Body を追加する |
+## Body を組み合わせる · Boolean Operations
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/add.png" alt="Add" width="32">](boolean.md) | [Add](boolean.md) | 2つ以上のBodyの材料を合わせる |
+| [<img src="../assets/icons/remove.png" alt="Remove" width="32">](boolean.md) | [Remove](boolean.md) | 工具の形に削る |
+| [<img src="../assets/icons/assemble.png" alt="Assemble" width="32">](boolean.md) | [Assemble](boolean.md) | 工具の正負に従って足す・引く |
+| [<img src="../assets/icons/intersect.png" alt="Intersect" width="32">](boolean.md) | [Intersect](boolean.md) | 重なる部分だけを残す |
+| [<img src="../assets/icons/uniontrim.png" alt="Union Trim" width="32">](boolean.md) | [Union Trim](boolean.md) | 交差で区切られた部分を選んで残す・取り除く |
+| [<img src="../assets/icons/removelump.png" alt="Remove Lump" width="32">](boolean.md) | [Remove Lump](boolean.md) | 離れた立体を消す、閉じた空洞を埋める |
 
 ## スケッチを描く · Sketcher
 

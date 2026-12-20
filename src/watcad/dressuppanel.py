@@ -1,30 +1,20 @@
 """Edge fillet and chamfer definitions and their temporary 3D guides."""
 
 import math
-import sys
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QListWidget, QPushButton, QRadioButton, QStyleOptionButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QListWidget, QRadioButton, QVBoxLayout, QWidget,
 )
 
 from .dressup import distances
 from .featureview import _label_rect
-from .panels import number
+from .panels import number, panel_button
 from .sketchcanvas import HOVER, SELECTED
 from .viewport import AXES_VIEWPORT
-
-
-class _ConfirmButton(QPushButton):
-    def initStyleOption(self, option):
-        super().initStyleOption(option)
-        # macOS can paint a white default label on a white button while
-        # picking in the viewport. Change only the paint hint, keeping Enter.
-        if sys.platform == "darwin" and QApplication.activeWindow() is not self.window():
-            option.features &= ~QStyleOptionButton.ButtonFeature.DefaultButton
 
 
 class DressUpPanel(QDialog):
@@ -100,20 +90,13 @@ class DressUpPanel(QDialog):
         self.targets.itemSelectionChanged.connect(self._sync_enabled)
         fields.addWidget(self.targets)
 
-        def button(row, label, callback, *, primary=False):
-            widget = _ConfirmButton(label) if primary else QPushButton(label)
-            widget.setAutoDefault(False)
-            widget.clicked.connect(callback)
-            row.addWidget(widget)
-            return widget
-
         controls = QHBoxLayout()
         fields.addLayout(controls)
-        self.remove = button(controls, "Remove", self._remove)
-        self.clear = button(controls, "Clear", self._clear)
+        self.remove = panel_button(controls, "Remove", self._remove)
+        self.clear = panel_button(controls, "Clear", self._clear)
         if self.chamfer:
-            self.reverse = button(controls, "Reverse", lambda checked: self._change("reverse", checked))
-            self.reverse.setCheckable(True)
+            self.reverse = panel_button(controls, "Reverse", lambda checked: self._change("reverse", checked),
+                                        checkable=True)
             self.reverse.setChecked(feature["reverse"])
             self.reverse.setToolTip("Reverse all edges")
 
@@ -145,14 +128,13 @@ class DressUpPanel(QDialog):
         layout.addWidget(self.preview_status, 0, Qt.AlignmentFlag.AlignLeft)
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.ok = button(row, "OK", lambda: self.evaluate_requested.emit(True), primary=True)
-        self.preview = button(row, "Exit Preview", lambda: self.evaluate_requested.emit(False))
-        self.cancel = button(row, "Cancel", self.reject)
+        self.ok = panel_button(row, "OK", lambda: self.evaluate_requested.emit(True), primary=True)
+        self.preview = panel_button(row, "Exit Preview", lambda: self.evaluate_requested.emit(False))
+        self.cancel = panel_button(row, "Cancel", self.reject)
         # Reserve the longer preview caption up front, including native
         # button margins, so switching modes never shifts the controls.
         self.setFixedWidth(max(304, self.minimumSizeHint().width()))
         self.preview.setText("Preview")
-        self.ok.setDefault(True)
         self._sync_enabled()
 
     def _show_mode(self):

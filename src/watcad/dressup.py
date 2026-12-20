@@ -46,6 +46,7 @@ class _Boundaries:
     def __init__(self, snapshot, feature):
         self.feature = feature
         self.owner = feature.get("body_id", 0)
+        self.ranks = snapshot.get("ranks", {})
         # Copies have different document IDs. Retain the generated face roles
         # referenced by later operations, including tangent and corner patches.
         self.roles = {record["key"]: record["role"] for record in feature.get("role_map", ())}
@@ -62,7 +63,8 @@ class _Boundaries:
             raise ValueError("Select a sharp edge between two faces, away from smooth joins and seams.")
         if key is None or any(("face", self.owner, "face", (face,)) not in self.indices for face in key[3]):
             raise ValueError("The boundary is missing or ambiguous. Select another edge.")
-        if self.feature.get("id") and any(fid >= self.feature["id"] for fid, _ in key[3]):
+        step = self.ranks.get(self.feature.get("id"))
+        if step is not None and any(self.ranks.get(fid, step) >= step for fid, _ in key[3]):
             raise ValueError("Select an edge earlier than this feature.")
         return key, ref
 

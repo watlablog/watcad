@@ -10,20 +10,21 @@ import numpy as np
 from .dependencies import DependencyGraph
 from .document import PartDocument, evaluate
 from .graphics import TOPOLOGY
-from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids
+from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids, region_key
 from .references import LINEAR
 
 
 @dataclass(frozen=True)
 class BodyClipboard:
     document: PartDocument
+    groups: dict[int, tuple[int, ...]]
     links: tuple
     results: dict
     metrics: dict
 
     @property
     def bodies(self):
-        return tuple(self.document.bodies)
+        return tuple(b for b in self.document.bodies if b["id"] in self.groups)
 
     @property
     def can_result(self):
@@ -31,8 +32,29 @@ class BodyClipboard:
 
     @property
     def issues(self):
-        selected = {b["id"] for b in self.bodies}
+        selected = {b["id"] for b in self.document.bodies}
         return tuple(issue["label"] for source, issue in self.links if source not in selected)
+
+
+def _groups(document, selected):
+    """Normalize selected roots and include each consumed operand exactly once."""
+    consumers = document.consumers()
+    children = {}
+    for tool, feature in consumers.items():
+        children.setdefault(feature["body_id"], []).append(tool)
+    # Read the same preorder as the tree. A tool may have been created
+    # before its owner, and parent + child can both be in the selection.
+    todo = [(b["id"], None) for b in reversed(document.bodies) if b["id"] not in consumers]
+    groups = {}
+    while todo:
+        owner, root = todo.pop()
+        if root is None and owner in selected:
+            root = owner
+            groups[root] = []
+        if root is not None:
+            groups[root].append(owner)
+        todo.extend((child, root) for child in reversed(children.get(owner, ())))
+    return {root: tuple(ids) for root, ids in groups.items()}
 
 
 def _members(document, ids):
@@ -42,10 +64,13 @@ def _members(document, ids):
     owned = {s["id"] for s in sketches}
     styles = {k: v for k, v in document.appearance.items()
               if k[1] in (owned if k[0] == "sketch" else ids)}
-    return PartDocument(name=document.name, sketches=deepcopy(sketches), features=deepcopy(features),
-                        next_id=document.next_id, bodies=deepcopy([b for b in document.bodies if b["id"] in ids]),
-                        name_counters=document.name_counters.copy(), appearance=deepcopy(styles),
-                        solids={f["solid_id"]: document.solids[f["solid_id"]] for f in features if "solid_id" in f})
+    result = PartDocument(name=document.name, sketches=deepcopy(sketches), features=deepcopy(features),
+                          next_id=document.next_id, bodies=deepcopy([b for b in document.bodies if b["id"] in ids]),
+                          name_counters=document.name_counters.copy(), appearance=deepcopy(styles),
+                          order=document.order.copy(),
+                          solids={f["solid_id"]: document.solids[f["solid_id"]] for f in features if "solid_id" in f})
+    result.retain_order()
+    return result
 
 
 def _links(graph, owner, snapshot):
@@ -55,6 +80,10 @@ def _links(graph, owner, snapshot):
         if link.source[0] in ("global", "plane"):
             continue
         entry, target = link.target
+        # Boolean operands travel inside their root group. They are never
+        # treated as axes or replaced by a detached geometric reference.
+        if entry != "sketch" and "sketch_id" not in graph.nodes[link.target]:
+            continue
         rid = link.projection
         if (target, rid) in seen:
             continue  # An edge or vertex can have multiple generating features.
@@ -118,9 +147,13 @@ def _result(snapshot, owner, styles):
 def capture(document, snapshot, ids):
     """Freeze the selected bodies in tree order, independent of the open source file."""
     ids = set(ids)
-    source = _members(document, ids)
-    if not ids or len(source.bodies) != len(ids) or any("pending" in b for b in source.bodies):
+    groups = _groups(document, ids)
+    members = {owner for group in groups.values() for owner in group}
+    source = _members(document, members)
+    if not ids or not ids <= members or any("pending" in b for b in source.bodies):
         raise ValueError("Select one or more healthy bodies to copy.")
+    by_id = {b["id"]: b for b in source.bodies}
+    source.bodies = [by_id[i] for group in groups.values() for i in group]
     for sketch in source.sketches:
         solved = snapshot.get("resolved_sketches", {}).get(sketch["id"])
         if solved:
@@ -129,6 +162,8 @@ def capture(document, snapshot, ids):
     for feature in source.features:
         if "targets" in feature:
             feature["role_map"] = deepcopy(snapshot["role_maps"][feature["id"]])
+        elif "tool_body_id" in feature:
+            feature["role_map"] = deepcopy(snapshot["boolean_role_maps"][feature["id"]])
     graph = DependencyGraph(document)
     links, metrics, results = [], {}, {}
     for item in source.bodies:
@@ -137,9 +172,11 @@ def capture(document, snapshot, ids):
         values = snapshot["bodies"][owner]["metrics"]
         metrics[owner] = ({k: deepcopy(values[k]) for k in ("volume", "centroid", "bounds", "face_count")}
                           if values else None)
-        if values and (result := _result(snapshot, owner, source.appearance)):
+        if values and (values["solid_count"] != 1 or values["void_count"]):
+            metrics[owner].update(solid_count=values["solid_count"], void_count=values["void_count"])
+        if owner in groups and values and (result := _result(snapshot, owner, source.appearance)):
             results[owner] = result
-    return BodyClipboard(source, tuple(links), results, metrics)
+    return BodyClipboard(source, groups, tuple(links), results, metrics)
 
 
 def _history(draft, source, bodies, *, repair=False, replacing=()):
@@ -148,9 +185,12 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
     by_id = {}
     legacy = {}
     draft.solids.update(source.solids)
-    for original in sorted(source.sketches + source.features, key=lambda item: item["id"]):
+    # Boolean-generated roles depend on the ordering of their parent tags.
+    # Keep ID order stable even for an edit inserted before its consumer.
+    prefix = draft.step_ids()
+    for original in sorted(source.sketches + source.features, key=lambda obj: obj["id"]):
         item = deepcopy(original)
-        old = item["id"]
+        old = original["id"]
         by_id[old] = item
         item["id"] = ids[old] = draft.allocate()
         item["body_id"] = bodies[item.get("body_id", 0)]
@@ -168,10 +208,13 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
         else:
             draft.features.append(item)
 
+    draft.set_order(prefix + [ids[old] for old in source.step_ids()])
     walls = {f["id"]: legacy[f["sketch_id"]] for f in source.features if f.get("sketch_id") in legacy}
 
     def face(pair):
         fid, role = pair
+        if not fid:  # untagged face, distinct from the PartBody ID
+            return fid, role
         if fid in walls and role >= 1100:
             entity, segment = divmod(role - 100, 1000)
             role = 100 + walls[fid][entity] * 1000 + segment
@@ -182,6 +225,11 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
             return key
         kind, owner, shape, adjacent = key
         return kind, bodies[owner], shape, tuple(sorted(map(face, adjacent)))
+
+    def region(key):
+        prefix, faces = region_key(key)
+        tags = sorted(map(face, faces))
+        return prefix + "/" + ",".join(f"{fid}:{role}" for fid, role in tags)
 
     def reference(ref):
         if "feature" in ref:
@@ -203,6 +251,14 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
             for rid, record in item.get("external_refs", {}).items():
                 if (old, rid) not in replacing:
                     record["key"] = topology(record["key"])
+        elif "tool_body_id" in item:
+            if item["tool_body_id"] is not None:
+                item["tool_body_id"] = bodies[item["tool_body_id"]]
+            for field in ("keep", "remove", "fill"):
+                item[field] = [region(key) for key in item[field]]
+            for record in item.get("role_map", ()):
+                record["source"] = list(face(record["source"]))
+                record["neighbors"] = sorted(list(face(pair)) for pair in record["neighbors"])
         elif "targets" in item:
             for target in item["targets"]:
                 target["key"] = topology(target["key"])
@@ -233,6 +289,7 @@ def _solid(draft, owner, solid_id, styles):
     fid = draft.allocate()
     draft.features.append(dict(id=fid, kind="Solid", name=draft._name("Solid"),
                                body_id=owner, solid_id=solid_id))
+    draft.retain_order()
     for key, props in styles.items():
         if key[0] == "body":
             key = ("body", owner)
@@ -247,6 +304,8 @@ def _verify(draft, snapshot, owner, metrics):
         raise ValueError("The copied body contains an invalid solid.")
     if metrics is not None:
         if not (current and current["face_count"] == metrics["face_count"]
+                and current["solid_count"] == metrics.get("solid_count", 1)
+                and ("void_count" not in metrics or current["void_count"] == metrics["void_count"])
                 and math.isclose(current["volume"], metrics["volume"], rel_tol=1e-6)
                 and all(np.allclose(current[k], metrics[k], atol=1e-5, rtol=0) for k in ("centroid", "bounds"))):
             raise ValueError("The rebuilt solid does not match the copied body.")
@@ -261,10 +320,10 @@ def _store_result(draft, data):
     return digest
 
 
-def _quarantine(draft, owner, clipboard, original, issues, failure):
+def _quarantine(draft, owner, members, clipboard, original, issues, failure):
     """Reserve names and IDs but keep unresolved inputs out of the live rebuild."""
     reason, target = failure
-    source = _members(draft, {owner})
+    source = _members(draft, members)
     source.bodies.insert(0, dict(id=0, name="PartBody"))
     model, styles = encode_document(source)
     if not issues:
@@ -278,8 +337,10 @@ def _quarantine(draft, owner, clipboard, original, issues, failure):
     draft.body(owner)["pending"] = _plain(dict(
         model=model, appearance=styles, message=reason, issues=issues,
         result=result, metrics=clipboard.metrics[original]))
-    draft.sketches = [s for s in draft.sketches if s.get("body_id", 0) != owner]
-    draft.features = [f for f in draft.features if f["body_id"] != owner]
+    draft.bodies = [b for b in draft.bodies if b["id"] not in members or b["id"] == owner]
+    draft.sketches = [s for s in draft.sketches if s.get("body_id", 0) not in members]
+    draft.features = [f for f in draft.features if f["body_id"] not in members]
+    draft.retain_order()
     for key in source.appearance:
         draft.appearance.pop(key)
 
@@ -290,22 +351,23 @@ def _failed_item(draft, items, error):
     for item in items:
         if item["id"] == fid or str(error).startswith(item["name"] + ":"):
             return item
-    for item in items:
+    ranks = draft.ranks()
+    for item in sorted(items, key=lambda item: ranks[item["id"]]):
         try:
-            evaluate(draft.before_feature(item["id"] + 1))
+            evaluate(draft.through_feature(item["id"]))
         except (RuntimeError, ValueError):
             return item
     raise error
 
 
-def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking):
-    # A whole Body is either usable, or a pending repair. Only quarantine
+def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots):
+    # A whole Boolean subtree is either usable, or a pending repair. Only quarantine
     # dependencies among the pasted group. Never detach a destination child.
-    origins = {value: key for key, value in bodies.items()}
+    origins = {value: roots[key] for key, value in bodies.items()}
     while True:
         blocked = set(failures)
         for source, issue in clipboard.links:
-            if source in failures:
+            if roots.get(source) in failures:
                 target = items[issue["target"]]
                 owner = origins[target["body_id"]]
                 failures.setdefault(owner, ("A copied parent body needs repair.", target["id"]))
@@ -314,12 +376,14 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking):
         trial = draft.clone() if failures else draft
         for original, failure in failures.items():
             owner = bodies[original]
+            members = {bodies[i] for i in clipboard.groups[original]}
             issues = []
             for source, issue in clipboard.links:
                 target = items[issue["target"]]
-                if target["body_id"] == owner and (source not in bodies or source in failures):
+                if (target["body_id"] in members and roots.get(source) != original
+                        and (source not in bodies or roots[source] in failures)):
                     issues.append(dict(issue, target=target["id"]))
-            _quarantine(trial, owner, clipboard, original, issues, failure)
+            _quarantine(trial, owner, members, clipboard, original, issues, failure)
         try:
             snapshot = evaluate(trial)
         except (ValueError, RuntimeError) as error:
@@ -328,13 +392,14 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking):
             failures[origins[item["body_id"]]] = (str(error), item["id"])
             continue
         for original, owner in bodies.items():
-            if original not in failures:
+            root = roots[original]
+            if root not in failures:
                 try:
-                    _verify(trial, snapshot, owner, None if original in tracking else clipboard.metrics[original])
+                    _verify(trial, snapshot, owner, None if root in tracking else clipboard.metrics[original])
                 except ValueError as error:
-                    failures[original] = (str(error), owner)
+                    failures[root] = (str(error), bodies[root])
         if blocked == set(failures):
-            return trial, snapshot, list(bodies.values())
+            return trial, snapshot, [bodies[root] for root in clipboard.groups]
 
 
 def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_part=False):
@@ -346,8 +411,12 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
     draft = draft.clone()
     position = len(draft.bodies)
     if after is not None:
+        consumers = draft.consumers()
+        while after in consumers:
+            after = consumers[after]["body_id"]
         position = [item["id"] for item in draft.bodies].index(after) + 1
-    bodies = {b["id"]: draft.add_body()["id"] for b in clipboard.bodies}
+    selected = clipboard.bodies if mode == "result" else clipboard.document.bodies
+    bodies = {b["id"]: draft.add_body()["id"] for b in selected}
     new = draft.bodies[-len(bodies):]
     del draft.bodies[-len(bodies):]
     draft.bodies[position:position] = new
@@ -361,7 +430,8 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
         return draft, snapshot, list(bodies.values())
 
     items = _history(draft, clipboard.document, bodies)
-    origins = {value: key for key, value in bodies.items()}
+    roots = {member: root for root, group in clipboard.groups.items() for member in group}
+    origins = {value: roots[key] for key, value in bodies.items()}
     failures, tracking = {}, set()
     for source, issue in clipboard.links:
         if source in bodies:
@@ -379,10 +449,11 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
     if tracking:
         while True:
             count = len(tracking)
-            tracking.update(origins[items[i["target"]]["body_id"]] for s, i in clipboard.links if s in tracking)
+            tracking.update(origins[items[i["target"]]["body_id"]]
+                            for s, i in clipboard.links if roots.get(s) in tracking)
             if len(tracking) == count:
                 break
-    return _evaluate_paste(draft, clipboard, bodies, items, failures, tracking)
+    return _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots)
 
 
 def repair(draft, body_id, *, replacements=None, auto=False, as_result=False):
@@ -403,7 +474,16 @@ def repair(draft, body_id, *, replacements=None, auto=False, as_result=False):
         # references to geometry created after the failed paste.
         replacing = {(issue["target"], issue["projection"]) for issue in pending["issues"]
                      if issue["kind"] != "rebuild"}
-        items = _history(draft, source, {body_id: body_id}, repair=True, replacing=replacing)
+        # The placeholder root keeps its ID. Its hidden operands have never
+        # been live in this document, so allocate new IDs after the undo floor.
+        owners = {body_id: body_id}
+        position = draft.bodies.index(draft.body(body_id)) + 1
+        for body in source.bodies:
+            if body["id"] not in (0, body_id):
+                owners[body["id"]] = draft.allocate()
+                draft.bodies.insert(position, dict(id=owners[body["id"]], name=body["name"]))
+                position += 1
+        items = _history(draft, source, owners, repair=True, replacing=replacing)
         replacements = replacements or {}
         if replacements.keys() - {i["id"] for i in pending["issues"] if i["kind"] != "rebuild"}:
             raise ValueError("Unknown repair target.")

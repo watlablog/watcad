@@ -2,7 +2,8 @@
 
 WATCAD は、スケッチと加工履歴から機械部品を作る 3D CAD です。
 Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソリッドを生成します。
-寸法や拘束を編集すると、後続の加工も更新されます。複数の部品を並べて比較でき、
+寸法や拘束を編集すると、後続の加工も更新されます。複数の Body を足し引きしたり、
+交差した一部分を選んで取り除いたりできます。複数の部品を並べて比較でき、
 Body を別の部品に貼り付けるときは、加工履歴を残すか、完成した立体だけを使うかを選べます。
 
 現在は Apple Silicon 搭載 Mac で動く開発版です。将来は Python による設計の自動化や
@@ -45,7 +46,7 @@ WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準�
 
 ### 以前のバージョンから更新する場合
 
-Body のコピーには新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
+ブーリアン演算と複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
 WATCAD を閉じ、ソースの更新後に次のコマンドで一度再ビルドしてください。
 
 ```sh
@@ -65,6 +66,8 @@ uv sync --locked --extra gui --reinstall-package watcad
 | 部品を一から作る | `File > New Part` で `XY plane` を選んで `Sketch` を開始。[図解付きの作例](docs/manual/tutorial.md)へ |
 | 加工履歴ごと別の部品にコピーする | サンプルのツリーで `PartBody` を選んで ⌘C。`File > New Part` で新しい部品を開き、⌘V |
 | 完成した立体だけをコピーする | コピー後、貼り付け先のツリーで部品名を右クリックし、[`Paste... > As Result`](docs/manual/body-copy.md) を選択 |
+| 2つの立体を組み合わせる | ツリーで工具の `Body.2` を右クリックし、[Boolean Operations](docs/manual/boolean.md) から `Add` や `Remove` を選択 |
+| 円柱の片側だけを取り除く | [作例](docs/m27/Union%20Trim.watPart) を開き、`UnionTrim.1` をダブルクリック。[削除部分の半透明表示](docs/manual/boolean.md)を確認 |
 | 履歴ごと保存する | [`File > Save As…`](docs/manual/files.md) で `.watPart` を作成。再編集は `File > Open…` から |
 
 標準サンプルを開いた状態で起動するには、次のコマンドを使います。
@@ -81,6 +84,7 @@ uv run --locked --extra gui watcad view --holes 4
 
 - [マウスとトラックパッド](docs/manual/navigation.md) · [アイコン一覧](docs/manual/icons.md) · [ショートカット](docs/manual/shortcuts.md)
 - [スケッチの作図](docs/manual/sketcher.md) · [押し出しと切削](docs/manual/pad-pocket.md) · [フィレットと面取り](docs/manual/fillet-chamfer.md)
+- [Body の作成](docs/manual/bodies.md) · [ブーリアン演算と領域の選択](docs/manual/boolean.md)
 - [複数部品の表示](docs/manual/windows.md) · [Body のコピーと参照の修復](docs/manual/body-copy.md) · [保存とファイルの互換性](docs/manual/files.md)
 - [操作で困ったとき](docs/manual/troubleshooting.md) · [開発・検証記録](docs/development/verification.md)
 

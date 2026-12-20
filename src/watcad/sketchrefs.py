@@ -28,10 +28,10 @@ class SketchReferences:
         self.centers.clear()
         self.sources.clear()
         snapshot = self.view.snapshot
-        sid = self.editor.sketch["id"]
+        earlier = self.editor.window.draft_document.predecessors(self.editor.sketch)
         for kind in ("point", "edge"):
             for index, key in enumerate(snapshot.get("topology_keys", {}).get(kind, ())):
-                if not key or any(fid >= sid for fid, role in key[-1]):
+                if not key or any(fid not in earlier for fid, role in key[-1]):
                     continue
                 self.sources[key] = (kind, index)
                 if kind == "edge" and key[2] in ("circle", "arc"):

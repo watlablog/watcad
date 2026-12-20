@@ -153,7 +153,7 @@ def test_either_face_breaks_single_edge_relation_and_kernel_errors_can_be_resolv
     assert plan.draft().sketches[-1] == b
 
 
-def test_removed_bridge_reports_disconnected_successor_without_silent_cascade():
+def test_removed_bridge_keeps_disconnected_successor_as_another_lump():
     doc = PartDocument()
     for x in (0, 8, 16):
         profile = doc.add_sketch({"plane": "XY"}, [rectangle(x, 0, 10, 10)])
@@ -163,15 +163,12 @@ def test_removed_bridge_reports_disconnected_successor_without_silent_cascade():
     bridge, end = [("feature", f["id"]) for f in doc.features[1:]]
     plan = Deletion(doc, snapshot, [bridge])
     assert plan.removed == {bridge} and not plan.issues
-    with pytest.raises(RuntimeError, match="Pad.3") as error:
-        evaluate(plan.draft())
-    plan.failed(str(error.value))
-    assert not plan.issues[0].can_isolate and plan.issues[0].key == end
     assert doc == initial and plan.removed == {bridge}
-    plan.delete_dependent(end)
     draft = plan.draft()
     assert draft.sketches == initial.sketches
-    assert evaluate(draft)["metrics"]["volume"] == pytest.approx(1000)
+    assert draft.features[-1]["id"] == end[1]
+    metrics = evaluate(draft)["metrics"]
+    assert metrics["solid_count"] == 2 and metrics["volume"] == pytest.approx(2000)
 
 
 @pytest.mark.parametrize("key", [("part", None), ("body", 0), ("plane", "XY"), ("body", 999)])

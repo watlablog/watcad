@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import AppearanceController
+from .booleanui import BooleanPanel, LABELS as BOOLEAN_LABELS
 from .cadview import PLANES, to_world
 from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, tool_icon
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
@@ -103,6 +104,7 @@ class ViewerWindow(QMainWindow):
         self.panel = None
         self.feature_view = None
         self.dressup_command = None
+        self.boolean_command = None
         self.reference_snapshot = None
         self.state = "Idle"
         self.busy = False
@@ -228,9 +230,9 @@ class ViewerWindow(QMainWindow):
         self.setStyleSheet("QToolBar { background: #d6dbe2; spacing: 3px; border: 1px solid #a6afbb; }"
                            "QToolButton { padding: 3px; border: 1px solid transparent; border-radius: 1px; }"
                            "QToolButton:hover { background: #edf2f7; border-color: #8b9daf; }"
-                           "QToolButton#FeaturePalette:checked, QToolButton#DressUpPalette:checked "
+                           "QToolButton#BooleanPalette:checked, QToolButton#FeaturePalette:checked, QToolButton#DressUpPalette:checked "
                            "{ background: #bcd7ed; border-color: #567c9e; }"
-                           'QToolButton#FeaturePalette[activeTool="true"], QToolButton#DressUpPalette[activeTool="true"] '
+                           'QToolButton#BooleanPalette[activeTool="true"], QToolButton#FeaturePalette[activeTool="true"], QToolButton#DressUpPalette[activeTool="true"] '
                            "{ background: #ffb553; border: 1px solid #965014; }"
                            "QStatusBar { background: #d6dbe2; color: #243448; }")
         menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Window", "Help")}
@@ -277,11 +279,14 @@ class ViewerWindow(QMainWindow):
         self.part_toolbar.addAction(self.sketch_action)
         self.feature_palette = ToolPalette(self.part_toolbar, "FeaturePalette", "Sketch-Based Features")
         self.dressup_palette = ToolPalette(self.part_toolbar, "DressUpPalette", "Dress-Up Features")
-        self.feature_actions, self.dressup_actions = [], []
+        self.boolean_palette = ToolPalette(self.part_toolbar, "BooleanPalette", "Boolean Operations")
+        self.feature_actions, self.dressup_actions, self.boolean_actions = [], [], []
         for palette, actions, kinds in ((self.feature_palette, self.feature_actions, KINDS),
-                                        (self.dressup_palette, self.dressup_actions, DRESS_UP_KINDS)):
+                                        (self.dressup_palette, self.dressup_actions, DRESS_UP_KINDS),
+                                        (self.boolean_palette, self.boolean_actions, BOOLEAN_LABELS)):
             for kind in kinds:
-                action = QAction(tool_icon(kind), "Edge Fillet" if kind == "EdgeFillet" else kind, self)
+                label = "Edge Fillet" if kind == "EdgeFillet" else BOOLEAN_LABELS.get(kind, kind)
+                action = QAction(tool_icon(kind), label, self)
                 action.setData(kind)
                 palette.add_command(action)
                 action.triggered.connect(lambda checked=False, k=kind: self.start_feature(k))
@@ -356,7 +361,7 @@ class ViewerWindow(QMainWindow):
     def _layout_viewport(self):
         # Tool windows do not move automatically when a warning takes space
         # from the bottom of the viewport. Keep its full message accessible.
-        if isinstance(self.panel, DressUpPanel) and self.rebuild_warning.isVisible():
+        if isinstance(self.panel, (DressUpPanel, BooleanPanel)) and self.rebuild_warning.isVisible():
             warning = self.rebuild_warning.geometry().translated(self.mapToGlobal(QPoint()))
             frame = self.panel.frameGeometry()
             if frame.intersects(warning):
@@ -370,8 +375,8 @@ class ViewerWindow(QMainWindow):
                 and self.viewport.navigation.mode):
             self.viewport.cancel_navigation()
             return True
-        if (obj is self.viewport and event.type() == QEvent.Type.KeyPress and self.dressup_command
-                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+        if (obj is self.viewport and event.type() == QEvent.Type.KeyPress
+                and (self.dressup_command or self.boolean_command) and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not self.busy and not event.isAutoRepeat():
                 self.panel.ok.click()
             return True
@@ -472,12 +477,13 @@ class ViewerWindow(QMainWindow):
                 button.defaultAction().setEnabled(available)
         self.sketch_action.setEnabled(available and idle)
         defining = isinstance(self.panel, (FeaturePanel, DressUpPanel))
-        for palette in (self.feature_palette, self.dressup_palette):
-            palette.sync(self.panel.feature["kind"] if defining else None)
+        selected = self.panel.feature["kind"] if defining else getattr(self.boolean_command, "kind", None)
+        for palette in (self.feature_palette, self.dressup_palette, self.boolean_palette):
+            palette.sync(selected)
             palette.opener.setEnabled(available and idle)
             if not (available and idle):
                 palette.hide()
-        for action in self.feature_actions + self.dressup_actions:
+        for action in self.feature_actions + self.dressup_actions + self.boolean_actions:
             action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and (idle or isinstance(self.panel, (SketchEditor, DressUpPanel))))
         self._update_point_markers()
@@ -547,7 +553,8 @@ class ViewerWindow(QMainWindow):
                 if target or (self.panel.reference() or {}).get("kind") in ("edge", "face"):
                     self.panel.set_validation_error(message)
                 target = False
-            self._show_snapshot(self.reference_snapshot if target else self.history.snapshot)
+            owner = self.panel.feature["body_id"] if self.feature_view else None
+            self._show_snapshot(self.reference_snapshot if target else self._work_snapshot(owner))
             self.sketch_display.refresh()
             if self.feature_view:
                 self.feature_view.refresh()
@@ -639,11 +646,41 @@ class ViewerWindow(QMainWindow):
     def hidden_bodies(self):
         return self.history.hidden_bodies if self.history else set()
 
-    def _show_snapshot(self, snapshot):
+    def _work_snapshot(self, target=None):
+        if target is not None and target != self.active_body_id:
+            return self.history.snapshot
+        part = self.manager.active
+        if part.work_parent:
+            source, owner, snapshot = part.work_parent
+            if source is self.history.snapshot and owner == self.active_body_id:
+                return snapshot
+        return self.history.snapshot
+
+    def _display_hidden(self, snapshot):
+        doc = self.history.document
+        owner = self.active_body_id
+        # Re-editing a consumed step temporarily reveals its own geometry,
+        # independently of the work object for new operations.
+        if isinstance(self.panel, (FeaturePanel, DressUpPanel)):
+            owner = self.panel.feature["body_id"]
+        elif isinstance(self.panel, SketchEditor):
+            owner = self.panel.sketch.get("body_id", 0)
+        consumer = doc.consumer(owner)
+        if consumer:
+            visible = {owner} - self.hidden_bodies
+            if (self.manager.active.work_parent and owner == self.active_body_id
+                    and consumer["id"] not in snapshot.get("consumed", {}).values()):
+                visible.add(consumer["body_id"])
+            return {b["id"] for b in doc.bodies} - visible
+        return self.hidden_bodies | set(snapshot.get("consumed", {}))
+
+    def _show_snapshot(self, snapshot, *, hidden=None):
         self.part_selection.forget()
         part = self.manager.active
         part.source_snapshot = snapshot
-        part.visible_snapshot = assemble_snapshot(snapshot, self.hidden_bodies) if self.hidden_bodies else snapshot
+        part.display_hidden = self._display_hidden(snapshot) if hidden is None else hidden
+        part.visible_snapshot = assemble_snapshot(snapshot, part.display_hidden) if part.display_hidden else snapshot
+        self.viewport.hidden_planes = self.history.hidden_planes
         self.viewport.show_snapshot(self.visible_snapshot)
         self.appearance.render()
         diagnostics = snapshot.get("rebuild_diagnostics", {})
@@ -652,13 +689,25 @@ class ViewerWindow(QMainWindow):
             # recovery as the outcome of the edit currently being previewed.
             fid = self.dressup_command.feature["id"]
             diagnostics = {k: d for k, d in diagnostics.items() if fid in d.related_ids}
-        self.rebuild_warning.display(diagnostics[max(diagnostics)] if diagnostics else None)
+        warnings = snapshot.get("boolean_warnings", {})
+        if self.boolean_command:
+            # The active Boolean displays only the current draft's warnings.
+            diagnostics = {}
+        notices = dict(diagnostics)
+        if warnings and not self.dressup_command and not self.boolean_command:
+            notices.update({f["id"]: f'{f["name"]} · {warnings[f["id"]]}'
+                            for f in self.history.document.features if f["id"] in warnings})
+        if notices:
+            fid = max(notices, key=lambda key: snapshot.get("ranks", {}).get(key, key))
+            self.rebuild_warning.display(notices[fid])
+        else:
+            self.rebuild_warning.display(None)
 
     def _show_document(self):
         self.preview_active = False
         self._syncing = True
         try:
-            self._show_snapshot(self.history.snapshot)
+            self._show_snapshot(self._work_snapshot())
             self.selected_support = self.selected_key = None
             self.selection_label.setText("No selection")
             self.part_tree.rebuild()
@@ -668,6 +717,24 @@ class ViewerWindow(QMainWindow):
         self.update_title()
         self._set_busy(self.files.active)
         self._prompt()
+        part = self.manager.active
+        if part.work_parent:
+            source, owner, _ = part.work_parent
+            if owner != self.active_body_id or not self.history.document.consumer(owner):
+                part.work_parent = None
+            elif source is not self.history.snapshot:
+                # A modeling commit invalidates the temporary parent geometry.
+                # Preserve the work context without evaluating all prefixes on Open.
+                part.work_parent = None
+
+                def refreshed(snapshot):
+                    part.work_parent = self.history.snapshot, owner, snapshot
+                    picks = self.part_selection.capture()
+                    self._show_document()
+                    if picks:
+                        self.part_selection.restore(picks)
+                self._evaluate(self.history.document.work_prefix(owner), refreshed,
+                               "Updating the target before the operation…")
 
     def update_title(self):
         self.manager.update_titles()
@@ -688,6 +755,8 @@ class ViewerWindow(QMainWindow):
             text = "Select a plane or a planar face for the sketch."
         elif isinstance(self.panel, SketchEditor):
             text = self.panel.prompt()
+        elif self.boolean_command:
+            text = self.boolean_command.prompt()
         elif self.dressup_command:
             text = self.dressup_command.prompt()
         elif isinstance(self.panel, FeaturePanel):
@@ -708,6 +777,10 @@ class ViewerWindow(QMainWindow):
                 text = ("Set the length" if self.panel.linear else "Set the angle") + " or click the arrow to reverse. Choose Preview or OK."
         elif len(self.part_selection.items) > 1:
             text = "Ctrl or ⌘ + click to add or remove. Esc to clear."
+        elif not self.part_tree.linked and len(self.part_tree.keys()) > 1:
+            text = "Right-click a selected row for shared commands. Ctrl or ⌘ + click to add or remove."
+        elif self.selected_key and self.selected_key[0] == "plane":
+            text = "Start Sketch on this plane, or press Space in the tree to hide or show it."
         elif self.selected_key and self.selected_key[0] == "sketch":
             if self.history.document.sketch(self.selected_key[1]).get("body_id", 0) == self.active_body_id:
                 text = "Click a feature or its corner arrow, double-click to edit, or press Space to hide or show the sketch."
@@ -799,7 +872,12 @@ class ViewerWindow(QMainWindow):
         return f"Point {index + 1} / {name}    X {x:z.3f}    Y {y:z.3f}    Z {z:z.3f} mm"
 
     def _tree_selected(self, item, previous):
-        if self._syncing or not self.history or not item or isinstance(self.panel, SketchEditor):
+        if self._syncing or not self.history or not item or isinstance(self.panel, (SketchEditor, BooleanPanel)):
+            return
+        # Right-clicking a different member of the selection moves Qt's
+        # current row without changing the selected rows.
+        if self.state == "Idle" and len(self.part_tree.keys()) > 1:
+            self.part_tree.refresh_timer.start(0)
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
         if self.state == "Repairing":
@@ -841,6 +919,9 @@ class ViewerWindow(QMainWindow):
     def _highlight_rows(self, keys):
         keys = set(keys)
         self.sketch_display.select_multiple({i for kind, i in keys if kind == "sketch"})
+        for kind, ident in keys:
+            if kind == "plane":
+                self.highlight_plane(ident)
         if self.viewport.data is None:
             return
         ids = [f["index"] for f in self.visible_snapshot["faces"]
@@ -863,12 +944,14 @@ class ViewerWindow(QMainWindow):
         self._prompt()
 
     def highlight_plane(self, plane):
+        if not self.viewport.datums[plane].visibility:
+            return
         corners = [[-12, -12], [12, -12], [12, 12], [-12, 12], [-12, -12]]
         self.viewport.polyline(to_world(PLANES[plane], corners), "#ffae3c", 3)
         self.viewport.redraw()
 
     def _selection_changed(self, selection):
-        if self._syncing or not self.history:
+        if self._syncing or self.boolean_command or not self.history:
             return
         self.part_selection.from_view()
 
@@ -931,7 +1014,8 @@ class ViewerWindow(QMainWindow):
             if "plane" in support:
                 frame = PLANES[support["plane"]]
             else:
-                faces = [f for f in self.history.snapshot["faces"] if f["feature"] == support["feature"] and f["role"] == support["role"]]
+                faces = [f for f in self.visible_snapshot["faces"]
+                         if f["feature"] == support["feature"] and f["role"] == support["role"]]
                 if len(faces) != 1 or not faces[0]["planar"]:
                     self._error("Sketch support is ambiguous. Select a different face.")
                     return
@@ -968,8 +1052,10 @@ class ViewerWindow(QMainWindow):
     def _prepare_sketch_sources(self, editor):
         """Show the solid at the creation step of a re-edited sketch."""
         sid = editor.sketch["id"]
-        features = self.history.document.features
-        if not any(f["id"] < sid for f in features) or not any(f["id"] > sid for f in features):
+        doc = self.draft_document
+        earlier = doc.predecessors(editor.sketch)
+        if not any(f["id"] in earlier for f in doc.features) or not any(
+                f["id"] not in earlier for f in doc.features):
             editor.relations.bind()
             return
 
@@ -982,13 +1068,11 @@ class ViewerWindow(QMainWindow):
             self._syncing = True
             try:
                 self._show_snapshot(snapshot)
-                for actor in self.viewport.datums.values():
-                    actor.SetVisibility(False)
                 self._update_point_markers()
                 editor.relations.bind()
             finally:
                 self._syncing = False
-        self.kernel.submit(self.history.document.before_sketch(sid), ready)
+        self.kernel.submit(doc.before_sketch(sid), ready)
 
     def set_sketch_tool(self, tool, repeat=False):
         if isinstance(self.panel, SketchEditor):
@@ -1043,6 +1127,9 @@ class ViewerWindow(QMainWindow):
             return
         self.preselection.clear()
         self.viewport.cancel_navigation()
+        if kind in BOOLEAN_LABELS:
+            BooleanPanel(self, kind, identifier).start()
+            return
         if kind in DRESS_UP_KINDS:
             if identifier is None and not self.history.snapshot["bodies"][self.active_body_id]["mesh"]:
                 self.statusBar().showMessage("Create a solid in the work body before selecting edges or faces.")
@@ -1062,13 +1149,9 @@ class ViewerWindow(QMainWindow):
         else:
             feature = next(f for f in self.draft_document.features if f["id"] == identifier)
         self._reveal_target(feature)
-        self.reference_snapshot = self.history.snapshot
+        self.reference_snapshot = self._work_snapshot(feature["body_id"])
         self._prefix_ready = identifier is None
-        self._predecessors = set()
-        for other in document.features:
-            if other["id"] == identifier:
-                break
-            self._predecessors.add(other["id"])
+        self._predecessors = document.predecessors(feature)
         self._profile_curves = {}
         self.panel = FeaturePanel(document, feature, self)
         self.panel.validate = self.reference_error
@@ -1174,8 +1257,9 @@ class ViewerWindow(QMainWindow):
 
             self._evaluate(previous, prepared, "Preparing selectable geometry…")
             return
-        snapshot = self.reference_snapshot if selecting else self.history.snapshot
-        if self.preview_active or self.manager.active.source_snapshot is not snapshot:
+        snapshot = self.reference_snapshot if selecting else self._work_snapshot(panel.feature["body_id"])
+        if (self.preview_active or self.manager.active.source_snapshot is not snapshot
+                or self.manager.active.display_hidden != self._display_hidden(snapshot)):
             self.preview_active = False
             self._show_snapshot(snapshot)
             self.sketch_display.refresh()
@@ -1189,6 +1273,9 @@ class ViewerWindow(QMainWindow):
         self._command_selection = ()
         self.viewport.cancel_navigation()
         self.viewport.set_tool_cursor(None)
+        if self.boolean_command:
+            self.boolean_command.shutdown()
+            self.boolean_command = None
         if self.dressup_command:
             self.dressup_command.close()
             self.dressup_command = None
@@ -1256,7 +1343,7 @@ class ViewerWindow(QMainWindow):
             return
         if isinstance(self.panel, SketchEditor):
             self.panel.escape()
-        elif isinstance(self.panel, (FeaturePanel, DressUpPanel)):
+        elif isinstance(self.panel, (FeaturePanel, DressUpPanel, BooleanPanel)):
             self.panel.reject()
         elif self.state == "AwaitSupport":
             self.cancel_command()
@@ -1333,23 +1420,34 @@ class ViewerWindow(QMainWindow):
         if (self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items
                 or "pending" in self.history.document.body(body_id)):
             return
+        doc = self.history.document
+        changed_context = doc.consumer(self.active_body_id) or doc.consumer(body_id)
         self.history.active_body_id = body_id
-        if body_id in self.hidden_bodies:
-            self.hidden_bodies.remove(body_id)
+        if body_id in self.hidden_bodies or changed_context:
+            self.manager.active.work_parent = None
+            self.hidden_bodies.discard(body_id)
             self._show_document()
         else:
             self.part_tree.style_bodies()
         self.items["body", body_id].setExpanded(True)
         self.statusBar().showMessage(f"{self.history.document.body(body_id)['name']} is now the work object.")
 
+    def can_toggle_body(self, body_id):
+        doc = self.history.document
+        if ("body", body_id) not in self.items or "pending" in doc.body(body_id):
+            return False
+        consumer = doc.consumer(self.active_body_id)
+        if consumer:
+            return body_id in (self.active_body_id, consumer["body_id"])
+        return not doc.consumer(body_id)
+
     def toggle_body(self, body_id):
-        if (self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items
-                or "pending" in self.history.document.body(body_id)):
+        if not self.history or self.state != "Idle" or self.busy:
             return
-        self.hidden_bodies.symmetric_difference_update({body_id})
-        self._show_document()
-        self.tree.setCurrentItem(self.items["body", body_id])
-        self.tree.setFocus()
+        if not self.can_toggle_body(body_id):
+            self.statusBar().showMessage("Define this body as the work object to see it.")
+            return
+        self.part_tree.set_visibility([("body", body_id)])
 
     def delete_selected(self):
         if not self.history or not self.part_tree.deletable():
@@ -1481,8 +1579,8 @@ class ViewerWindow(QMainWindow):
                 chooser.addItem(b["name"], b["id"])
         chooser.setCurrentIndex(max(0, chooser.findData(self.active_body_id if body_id is None else body_id)))
         form.addRow("Body", chooser)
-        values = [QLabel() for _ in range(4)]
-        for label, value in zip(("Volume (mm³)", "Centroid (mm)", "Bounds (mm)", "Validation"), values):
+        values = [QLabel() for _ in range(6)]
+        for label, value in zip(("Volume (mm³)", "Centroid (mm)", "Bounds (mm)", "Validation", "Solids", "Closed cavities"), values):
             form.addRow(label, value)
         bodies = self.history.snapshot["bodies"]
 
@@ -1491,7 +1589,9 @@ class ViewerWindow(QMainWindow):
             values[0].setText(f"{m['volume']:,.6f}" if m else "—")
             values[1].setText(", ".join(f"{v:.6f}" for v in m["centroid"]) if m else "—")
             values[2].setText(str([[round(v, 6) for v in row] for row in m["bounds"]]) if m else "—")
-            values[3].setText("Valid connected solid" if m else "No solid")
+            values[3].setText(("Valid connected solid" if m["solid_count"] == 1 else "Valid solids") if m else "No solid")
+            values[4].setText(str(m["solid_count"] if m else 0))
+            values[5].setText(str(m["void_count"] if m else 0))
 
         chooser.currentIndexChanged.connect(update)
         update()

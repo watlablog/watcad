@@ -43,6 +43,20 @@ def reset_targets(document, keys, *, properties=None, edited=None, cleared=()):
     sketches = {s["id"]: s for s in document.sketches}
     if edited is not None:
         sketches[edited["id"]] = edited
+    if not whole_part:
+        # Operand bodies are children of Boolean operations in the tree.
+        # A sketch merely supported by another body is not such a child.
+        children = {}
+        for tool, feature in document.consumers().items():
+            children.setdefault(feature["body_id"], []).append(tool)
+            if ("feature", feature["id"]) in selected:
+                selected.add(("body", tool))
+        todo = [owner for kind, owner, *_ in selected if kind == "body"]
+        while todo:
+            for child in children.get(todo.pop(), ()):
+                if ("body", child) not in selected:
+                    selected.add(("body", child))
+                    todo.append(child)
     for feature in document.features:
         if "sketch_id" in feature and ("feature", feature["id"]) in selected:
             selected.add(("sketch", feature["sketch_id"]))
