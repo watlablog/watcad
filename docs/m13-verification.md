@@ -1,6 +1,6 @@
 # M13　下部ツールバー・選択と対称拘束・外観の一括リセット
 
-2026年12月19日にmacOS上のQtとVTKで確認した。アプリの起動はリポジトリ直下から `uv run --locked --extra gui watcad view`。M11以前の環境を更新する場合は先に[ネイティブ拡張を再ビルドする](../README.md#cadワークベンチを開く)。
+2026年12月19日にmacOS上のQtとVTKで確認した。アプリの起動はリポジトリ直下から `uv run --locked --extra gui watcad view`。M11以前の環境を更新する場合は先に[ネイティブ拡張を再ビルドする](development/build.md#ネイティブ拡張を再ビルドする)。
 
 ## 下部ツールバー
 

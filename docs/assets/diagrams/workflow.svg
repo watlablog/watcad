@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="230" viewBox="0 0 960 230" role="img" aria-labelledby="title desc">
+  <title id="title">4穴プレートの加工履歴</title>
+  <desc id="desc">XY平面に矩形を描いて押し出し、上面に円を4個描いて、まとめて貫通させる。</desc>
+  <defs>
+    <g id="block" stroke="#203447" stroke-width="1.7" stroke-linejoin="round">
+      <path d="M-94 1L16 -43L94 -10L-16 34Z" fill="#cfdee5"/>
+      <path d="M-94 1L-16 34V54L-94 21Z" fill="#829eaf"/>
+      <path d="M-16 34L94 -10V10L-16 54Z" fill="#658193"/>
+    </g>
+    <g id="circles">
+      <ellipse cx="-62" cy="1" rx="9" ry="4"/>
+      <ellipse cx="16" cy="-30" rx="9" ry="4"/>
+      <ellipse cx="62" cy="-10" rx="9" ry="4"/>
+      <ellipse cx="-16" cy="21" rx="9" ry="4"/>
+    </g>
+    <path id="next" d="M-11 0H11M3 -8L11 0L3 8" fill="none" stroke="#94b8cc" stroke-width="3"/>
+  </defs>
+  <rect width="960" height="230" rx="12" fill="#213d58"/>
+  <g text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="21" fill="white">
+    <text x="120" y="36">Sketch.1</text><text x="360" y="36">Pad.1</text>
+    <text x="600" y="36">Sketch.2</text><text x="840" y="36">Pocket.1</text>
+    <g transform="translate(120 109)" stroke="#ffb452" stroke-width="3" fill="#304f67">
+      <path d="M-94 1L16 -43L94 -10L-16 34Z"/>
+    </g>
+    <use xlink:href="#block" x="360" y="109"/>
+    <path d="M360 111V59M352 69L360 59L368 69" fill="none" stroke="#ffae41" stroke-width="4"/>
+    <use xlink:href="#block" x="600" y="109"/>
+    <use xlink:href="#circles" x="600" y="109" stroke="#c0620a" stroke-width="3" fill="#ffda84"/>
+    <use xlink:href="#block" x="840" y="109"/>
+    <use xlink:href="#circles" x="840" y="109" stroke="#24394d" stroke-width="1.5" fill="#4b677a"/>
+    <use xlink:href="#next" x="240" y="110"/>
+    <use xlink:href="#next" x="480" y="110"/>
+    <use xlink:href="#next" x="720" y="110"/>
+    <g fill="#cbe4ee" font-size="17" font-weight="normal">
+      <text x="120" y="202">矩形 100 × 60 mm</text><text x="360" y="202">板厚 10 mm</text>
+      <text x="600" y="202">上面に ⌀6 mm × 4</text><text x="840" y="202">貫通穴 4 個</text>
+    </g>
+  </g>
+</svg>

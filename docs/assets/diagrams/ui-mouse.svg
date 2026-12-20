@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 264" width="960" height="264" role="img" aria-labelledby="title desc">
+  <title id="title">3ボタンマウスでの視点操作</title>
+  <desc id="desc">オレンジが押すボタン。中ドラッグでパン。中と右を押したままドラッグで回転。中を押し、右をクリックして離し、中だけで上下にドラッグするとズーム。</desc>
+  <defs>
+    <g id="mouse" stroke="#22455f" stroke-width="2.5" fill="#fff">
+      <rect x="-31" y="-46" width="62" height="92" rx="30"/>
+      <path d="M-31 -5H31 M0 -46V-5"/>
+    </g>
+    <rect id="middle" x="-7" y="-37" width="14" height="26" rx="7" fill="#ffad32" stroke="#22455f" stroke-width="2.5"/>
+    <path id="right" d="M0 -46 Q31 -46 31 -16V-5H0Z" fill="#ffad32" stroke="#22455f" stroke-width="2.5"/>
+  </defs>
+  <rect width="960" height="264" fill="#f1f6fa" rx="16"/>
+  <path d="M288 22V242 M580 22V242" stroke="#b5cad8" stroke-width="1.5"/>
+  <g fill="#17354f" font-family="system-ui, 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif" text-anchor="middle">
+    <g font-size="22" font-weight="bold">
+      <text x="144" y="38">パン</text>
+      <text x="434" y="38">回転</text>
+      <text x="770" y="38">ズーム</text>
+    </g>
+    <g transform="translate(111 118)">
+      <use xlink:href="#mouse"/><use xlink:href="#middle"/>
+      <path d="M84 -28V28 M56 0H112 M77 -21l7 -7 7 7 M77 21l7 7 7 -7 M63 -7l-7 7 7 7 M105 -7l7 7 -7 7" stroke="#06769f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </g>
+    <g transform="translate(395 118)">
+      <use xlink:href="#mouse"/><use xlink:href="#right"/><use xlink:href="#middle"/>
+      <path d="M61 -11C69 -38 119 -37 114 -9C111 9 59 2 59 18C59 39 107 38 113 20 M103 22L114 19 116 30" stroke="#06769f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </g>
+    <g transform="translate(678 118)">
+      <use xlink:href="#mouse"/><use xlink:href="#right"/><use xlink:href="#middle"/>
+      <path d="M10 -55L7 -65 M24 -51L31 -62 M35 -43L47 -49" stroke="#a95c08" stroke-width="3" stroke-linecap="round"/>
+      <path d="M51 0H93 M85 -7l8 7 -8 7" stroke="#587389" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <g transform="translate(146 0)"><use xlink:href="#mouse"/><use xlink:href="#middle"/></g>
+      <path d="M206 -35V35 M198 -27l8 -8 8 8 M198 27l8 8 8 -8" stroke="#06769f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </g>
+    <g font-size="19" font-weight="bold">
+      <text x="144" y="204">中を押したまま移動</text>
+      <text x="434" y="204">中＋右を押したまま移動</text>
+      <text x="770" y="204">中を保持して右をクリック</text>
+    </g>
+    <g font-size="17" fill="#34556e">
+      <text x="144" y="235">クリックだけなら中心を移動</text>
+      <text x="434" y="235">中＋左でも同じ</text>
+      <text x="770" y="235">右を離し、中だけで上下に移動</text>
+    </g>
+  </g>
+</svg>

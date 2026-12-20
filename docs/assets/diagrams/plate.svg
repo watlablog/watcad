@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="940" height="472" viewBox="0 0 940 472" role="img" aria-labelledby="title desc">
+  <title id="title">4穴プレートの上面と断面。寸法は mm</title>
+  <desc id="desc">板は幅100、高さ60、厚さ10。左下を原点とし、中心を各端から10内側に取った直径6の貫通穴を4つ設ける。</desc>
+  <rect width="940" height="472" rx="12" fill="#f1f6fa"/>
+  <defs>
+    <g id="bore">
+      <circle r="15" fill="white" stroke="#183d58" stroke-width="2"/>
+      <path d="M-23 0h46M0 -23v46" stroke="#247598" stroke-width="1.4"/>
+    </g>
+    <path id="arrow" d="M0 0l12 -4v8Z" fill="#22618a"/>
+    <pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse">
+      <path d="M0 0L10 10" stroke="#79a9be" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <g font-family="sans-serif" fill="#183d58" font-size="18">
+    <text x="36" y="38" font-weight="bold">XY</text>
+    <text x="902" y="38" text-anchor="end" font-size="16">mm</text>
+    <rect x="110" y="92" width="500" height="300" fill="#cbe4ee" stroke="#183d58" stroke-width="2.5"/>
+    <g stroke="#528aa2" stroke-dasharray="16 5 3 5" fill="none">
+      <path d="M88 142H633M88 342H633M160 69V416M560 69V416"/>
+    </g>
+    <use xlink:href="#bore" x="160" y="342"/>
+    <use xlink:href="#bore" x="160" y="142"/>
+    <use xlink:href="#bore" x="560" y="342"/>
+    <use xlink:href="#bore" x="560" y="142"/>
+    <g font-size="17" fill="#183d58">
+      <text x="183" y="325">① (10, 10)</text>
+      <text x="183" y="173">② (10, 50)</text>
+      <text x="537" y="325" text-anchor="end">③ (90, 10)</text>
+      <text x="537" y="173" text-anchor="end">④ (90, 50)</text>
+    </g>
+    <g fill="none" stroke="#22618a" stroke-width="1.4">
+      <path d="M110 85V33M610 85V33M110 46H333M387 46H610M104 92H41M104 392H41M54 92V223M54 261V392"/>
+      <path d="M110 399V448M160 411V448M110 436H191M560 82V58M610 68H647M560 68H610"/>
+    </g>
+    <use xlink:href="#arrow" x="110" y="46"/>
+    <use xlink:href="#arrow" transform="translate(610 46) rotate(180)"/>
+    <use xlink:href="#arrow" transform="translate(54 92) rotate(90)"/>
+    <use xlink:href="#arrow" transform="translate(54 392) rotate(-90)"/>
+    <use xlink:href="#arrow" x="110" y="436"/>
+    <use xlink:href="#arrow" transform="translate(160 436) rotate(180)"/>
+    <use xlink:href="#arrow" x="560" y="68"/>
+    <use xlink:href="#arrow" transform="translate(610 68) rotate(180)"/>
+    <g text-anchor="middle" fill="#22618a" font-size="20" font-weight="bold">
+      <text x="360" y="53">100</text>
+      <text x="54" y="249">60</text>
+      <text x="210" y="443">10</text>
+      <text x="663" y="75">10</text>
+    </g>
+    <path d="M110 392h211m-10 -5 10 5-10 5M110 392v-114m-5 10 5-10 5 10" fill="none" stroke="#b7540b" stroke-width="2.5"/>
+    <circle cx="110" cy="392" r="5" fill="#b7540b"/>
+    <g fill="#9c4708" font-weight="bold">
+      <text x="321" y="380">H</text>
+      <text x="92" y="282">V</text>
+      <text x="51" y="419" font-size="16">(0, 0)</text>
+    </g>
+    <g stroke="#22618a" stroke-width="1.4" fill="none">
+      <path d="M618 342H655M618 392H655M643 342V392M643 342V311"/>
+    </g>
+    <use xlink:href="#arrow" transform="translate(643 342) rotate(90)"/>
+    <use xlink:href="#arrow" transform="translate(643 392) rotate(-90)"/>
+    <text x="643" y="303" text-anchor="middle" fill="#22618a" font-weight="bold" font-size="20">10</text>
+    <path stroke="#c2d2de" d="M692 68V414"/>
+    <g text-anchor="middle">
+      <text x="814" y="120" font-weight="bold">穴の中心を通る断面</text>
+      <text x="814" y="174" fill="#22618a" font-weight="bold">4 × ⌀6</text>
+      <path fill="#cbe4ee" d="M725 230h74v50h-74zM829 230h74v50h-74z"/>
+      <path fill="url(#hatch)" stroke="#183d58" stroke-width="2" d="M725 230h74v50h-74zM829 230h74v50h-74z"/>
+      <path stroke="#22618a" fill="none" stroke-width="1.5" d="M799 223V188M829 223V188M767 200H861M872 230V280M872 280V319"/>
+      <path stroke="#528aa2" stroke-dasharray="12 3 2 3" d="M814 208V310"/>
+      <use xlink:href="#arrow" transform="translate(799 200) rotate(180)"/>
+      <use xlink:href="#arrow" x="829" y="200"/>
+      <use xlink:href="#arrow" transform="translate(872 230) rotate(90)"/>
+      <use xlink:href="#arrow" transform="translate(872 280) rotate(-90)"/>
+      <text x="872" y="342" fill="#22618a" font-weight="bold">10</text>
+      <text x="814" y="391" font-weight="bold">Through All</text>
+    </g>
+  </g>
+</svg>

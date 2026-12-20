@@ -1,0 +1,84 @@
+[← ショートカット](shortcuts.md) · [操作マニュアル](../README.md) · [4穴プレートを作る →](tutorial.md)
+
+# アイコンから操作を探す
+
+**アイコンか英語名をクリック**すると詳しい手順を開きます。右側は左下の三角、下部は左上の三角で一覧が開きます。
+表には固定の並びを掲載しています。その手前に直近の選択がもう1つ表示されます。[展開例を見る](interface.md#アイコンの本体と三角を使い分ける)
+
+## 立体を作る · Part Design
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/sketch.png" alt="Sketch" width="32">](sketcher.md) | [Sketch](sketcher.md) | 平面を選び Sketcher を始める |
+| [<img src="../assets/icons/pad.png" alt="Pad" width="32">](pad-pocket.md) | [Pad](pad-pocket.md) | 輪郭を押し出して材料を追加する |
+| [<img src="../assets/icons/pocket.png" alt="Pocket" width="32">](pad-pocket.md#止まり穴と貫通穴を比べる) | [Pocket](pad-pocket.md#止まり穴と貫通穴を比べる) | 輪郭を押し出して材料を削る |
+| [<img src="../assets/icons/shaft.png" alt="Shaft" width="32">](shaft-groove.md) | [Shaft](shaft-groove.md) | 断面を軸の周りに回して立体を作る |
+| [<img src="../assets/icons/groove.png" alt="Groove" width="32">](shaft-groove.md) | [Groove](shaft-groove.md) | 断面を回して溝を削る |
+| [<img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="32">](fillet-chamfer.md) | [Edge Fillet](fillet-chamfer.md) | 選んだエッジを同じ半径で丸める |
+| [<img src="../assets/icons/chamfer.png" alt="Chamfer" width="32">](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | [Chamfer](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | 長さと角度、または2方向の長さで面取りする |
+| [<img src="../assets/icons/body.png" alt="Body" width="32">](bodies.md) | [Body](bodies.md) | Insert メニューから空の Body を追加する |
+
+## スケッチを描く · Sketcher
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/select.png" alt="Select / Edit" width="32">](sketcher.md) | [Select / Edit](sketcher.md) | 図形を選ぶ、ドラッグする、寸法を編集する |
+| [<img src="../assets/icons/line.png" alt="Line" width="32">](sketcher.md#作図ツールの選び方) | [Line](sketcher.md#作図ツールの選び方) | 始点と終点で線分を作る |
+| [<img src="../assets/icons/profile.png" alt="Profile" width="32">](sketcher.md#折れ線を閉じる) | [Profile](sketcher.md#折れ線を閉じる) | 折れ線を描く。始点で閉じるか Enter で終える |
+| [<img src="../assets/icons/rectangle.png" alt="Rectangle" width="32">](tutorial.md#板を作る) | [Rectangle](tutorial.md#板を作る) | 対角の2点または幅と高さで矩形を作る |
+| [<img src="../assets/icons/circle.png" alt="Circle" width="32">](tutorial.md#穴を開ける) | [Circle](tutorial.md#穴を開ける) | 中心と円周、または数値の直径で円を作る |
+| [<img src="../assets/icons/arc.png" alt="Arc" width="32">](sketcher.md#作図ツールの選び方) | [Arc](sketcher.md#作図ツールの選び方) | 中心、始点、終点の順で円弧を描く |
+| [<img src="../assets/icons/point.png" alt="Point" width="32">](sketcher.md#作図ツールの選び方) | [Point](sketcher.md#作図ツールの選び方) | 寸法や拘束の基準点を置く |
+| [<img src="../assets/icons/axis.png" alt="Construction Axis" width="32">](shaft-groove.md#どの軸を使うか) | [Construction Axis](shaft-groove.md#どの軸を使うか) | 回転軸などに使う直線を描く |
+| [<img src="../assets/icons/dimension.png" alt="Dimension" width="32">](dimensions.md) | [Dimension](dimensions.md) | 長さ、距離、角度、直径、半径を指定する |
+| [<img src="../assets/icons/constraints.png" alt="Constraints" width="32">](constraints.md) | [Constraints](constraints.md) | 選択した要素に使える幾何拘束をまとめて指定する |
+| [<img src="../assets/icons/trim.png" alt="Quick Trim" width="32">](trim.md) | [Quick Trim](trim.md) | 交点で区切られた区間を取り除く |
+| [<img src="../assets/icons/construction.png" alt="Standard / Construction" width="32">](sketcher.md#補助線と表示設定) | [Standard / Construction](sketcher.md#補助線と表示設定) | 加工用の輪郭と補助図形を切り替える |
+| [<img src="../assets/icons/numeric.png" alt="Numeric Input" width="32">](sketcher.md) | [Numeric Input](sketcher.md) | 座標、長さ、直径などを入力する。N でも開く |
+| [<img src="../assets/icons/exit.png" alt="Exit Sketcher" width="32">](sketcher.md#スケッチを終了して3dに戻る) | [Exit Sketcher](sketcher.md#スケッチを終了して3dに戻る) | スケッチを確定し、3D に戻る |
+| [<img src="../assets/icons/cancel.png" alt="Cancel Sketch" width="32">](sketcher.md#スケッチを終了して3dに戻る) | [Cancel Sketch](sketcher.md#スケッチを終了して3dに戻る) | 今回のスケッチ編集全体を取り消す |
+
+## スケッチの設定 · 下部ツールバー
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/grid.png" alt="Grid" width="32">](sketcher.md#補助線と表示設定) | [Grid](sketcher.md#補助線と表示設定) | グリッドの表示と吸着を切り替える |
+| [<img src="../assets/icons/auto-constraints.png" alt="Auto Constraints" width="32">](sketcher.md#補助線と表示設定) | [Auto Constraints](sketcher.md#補助線と表示設定) | 作図時の自動拘束を切り替える |
+| [<img src="../assets/icons/show-constraints.png" alt="Show Constraints" width="32">](constraints.md) | [Show Constraints](constraints.md) | 拘束記号を表示・非表示にする |
+| [<img src="../assets/icons/show-dimensions.png" alt="Show Dimensions" width="32">](dimensions.md) | [Show Dimensions](dimensions.md) | 寸法表示を切り替える |
+
+## 視点を変える · View
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/fit-all.png" alt="Fit All" width="32">](navigation.md) | [Fit All](navigation.md) | 向きを保って全体を表示する |
+| [<img src="../assets/icons/normal-view.png" alt="Normal View" width="32">](navigation.md#sketcherで視点を変える) | [Normal View](navigation.md#sketcherで視点を変える) | Sketcher で作図面に正対する |
+| [<img src="../assets/icons/isometric.png" alt="Isometric" width="32">](navigation.md#標準視点に戻す) | [Isometric](navigation.md#標準視点に戻す) | 等角投影にする |
+| [<img src="../assets/icons/front.png" alt="Front" width="32">](navigation.md#標準視点に戻す) | [Front](navigation.md#標準視点に戻す) | 正面から見る |
+| [<img src="../assets/icons/back.png" alt="Back" width="32">](navigation.md#標準視点に戻す) | [Back](navigation.md#標準視点に戻す) | 背面から見る |
+| [<img src="../assets/icons/left.png" alt="Left" width="32">](navigation.md#標準視点に戻す) | [Left](navigation.md#標準視点に戻す) | 左側面を見る |
+| [<img src="../assets/icons/right.png" alt="Right" width="32">](navigation.md#標準視点に戻す) | [Right](navigation.md#標準視点に戻す) | 右側面を見る |
+| [<img src="../assets/icons/top.png" alt="Top" width="32">](navigation.md#標準視点に戻す) | [Top](navigation.md#標準視点に戻す) | 上面を見る |
+| [<img src="../assets/icons/bottom.png" alt="Bottom" width="32">](navigation.md#標準視点に戻す) | [Bottom](navigation.md#標準視点に戻す) | 下面を見る |
+
+## 表示スタイル · View Mode
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/shading-with-edges.png" alt="Shading with Edges" width="32">](appearance.md) | [Shading with Edges](appearance.md) | 面とエッジを表示する |
+| [<img src="../assets/icons/shading.png" alt="Shading" width="32">](appearance.md) | [Shading](appearance.md) | 面だけを塗る |
+| [<img src="../assets/icons/soft-edges.png" alt="Soft Edges" width="32">](appearance.md) | [Soft Edges](appearance.md) | 全体の線を細く淡くする |
+| [<img src="../assets/icons/half-visible-smooth-edges.png" alt="Half Visible Smooth Edges" width="32">](appearance.md) | [Half Visible Smooth Edges](appearance.md) | 滑らかなつなぎ目を淡くする |
+| [<img src="../assets/icons/shading-without-smooth-edges.png" alt="Shading without Smooth Edges" width="32">](appearance.md) | [Shading without Smooth Edges](appearance.md) | 滑らかなつなぎ目を隠す |
+| [<img src="../assets/icons/shading-with-hidden-edges.png" alt="Shading with Hidden Edges" width="32">](appearance.md) | [Shading with Hidden Edges](appearance.md) | 奥の線を破線で表示する |
+| [<img src="../assets/icons/wireframe.png" alt="Wireframe" width="32">](appearance.md) | [Wireframe](appearance.md) | 面を塗らず、背面まで線で表示する |
+
+## 子ウィンドウを並べる · Windowed Mode
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/tile.png" alt="Tile" width="32">](windows.md) | [Tile](windows.md) | 格子状に整列する |
+| [<img src="../assets/icons/horizontal.png" alt="Horizontal" width="32">](windows.md) | [Horizontal](windows.md) | 横一列に並べる |
+| [<img src="../assets/icons/vertical.png" alt="Vertical" width="32">](windows.md) | [Vertical](windows.md) | 縦一列に並べる |
+
+[← ショートカット](shortcuts.md) · [操作マニュアル](../README.md) · [4穴プレートを作る →](tutorial.md)

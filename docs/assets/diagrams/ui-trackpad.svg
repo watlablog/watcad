@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 200" width="960" height="200" role="img" aria-labelledby="title desc">
+  <title id="title">Macトラックパッドの操作</title>
+  <desc id="desc">2本指スクロールでパン、2本の指を広げると拡大、閉じると縮小。クリックしたままドラッグすると3Dビューで回転。</desc>
+  <defs>
+    <rect id="pad" x="-88" y="-54" width="176" height="108" rx="10" fill="#fff" stroke="#41627a" stroke-width="2.5"/>
+    <circle id="finger" r="10" fill="#ffad32" stroke="#915113" stroke-width="2"/>
+    <path id="motion" d="M0 0V-40M-7 -32l7 -8 7 8" fill="none" stroke="#06769f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </defs>
+  <rect width="960" height="200" fill="#f1f6fa" rx="16"/>
+  <g font-family="system-ui, 'Hiragino Sans', 'Noto Sans CJK JP', sans-serif" text-anchor="middle" font-size="18" fill="#17354f">
+    <g transform="translate(120 78)">
+      <use xlink:href="#pad"/>
+      <use xlink:href="#finger" x="-21" y="24"/><use xlink:href="#finger" x="21" y="24"/>
+      <use xlink:href="#motion" x="-21" y="6"/><use xlink:href="#motion" x="21" y="6"/>
+      <text y="95">パン · 2本指スクロール</text>
+    </g>
+    <g transform="translate(360 78)">
+      <use xlink:href="#pad"/>
+      <use xlink:href="#finger" x="-18" y="11"/><use xlink:href="#finger" x="18" y="-11"/>
+      <use xlink:href="#motion" transform="translate(-33 19) rotate(-118)"/>
+      <use xlink:href="#motion" transform="translate(33 -19) rotate(62)"/>
+      <text y="95">拡大 · 指を広げる</text>
+    </g>
+    <g transform="translate(600 78)">
+      <use xlink:href="#pad"/>
+      <use xlink:href="#finger" x="-58" y="32"/><use xlink:href="#finger" x="58" y="-32"/>
+      <use xlink:href="#motion" transform="translate(-43 24) rotate(62)"/>
+      <use xlink:href="#motion" transform="translate(43 -24) rotate(-118)"/>
+      <text y="95">縮小 · 指を閉じる</text>
+    </g>
+    <g transform="translate(840 78)">
+      <use xlink:href="#pad"/>
+      <use xlink:href="#finger" x="-27" y="20"/>
+      <circle cx="-27" cy="20" r="16" fill="none" stroke="#915113" stroke-width="2"/>
+      <path d="M-6 12Q26 4 44 -28 M32 -25L44 -28 48 -17" stroke="#06769f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <text y="95">回転 · 押してドラッグ</text>
+    </g>
+  </g>
+</svg>

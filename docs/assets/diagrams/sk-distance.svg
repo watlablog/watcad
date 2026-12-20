@@ -1,0 +1,35 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="900" height="280" viewBox="0 0 900 280" role="img" aria-labelledby="title desc">
+  <title id="title">同じ2点に対して寸法線を配置する位置を変えた例</title>
+  <desc id="desc">点Aの横3 mm、縦4 mm先に点Bがある。同じ2点の内側で斜距離5 mm、上側で水平距離3 mm、右側で垂直距離4 mmとなる。</desc>
+  <rect width="900" height="280" fill="#213d58" rx="12"/>
+  <path stroke="#597994" d="M300 24v232M600 24v232"/>
+  <g font-family="sans-serif" text-anchor="middle" font-size="19" font-weight="bold" fill="#fff">
+    <text x="150" y="36">内側 · 斜距離</text>
+    <text x="450" y="36">上・下 · 水平距離</text>
+    <text x="750" y="36">左・右 · 垂直距離</text>
+  </g>
+  <defs>
+    <g id="points">
+      <rect x="96" y="97" width="108" height="144" fill="#32536e" stroke="#90a9c3" stroke-dasharray="5 5" stroke-width="1.5"/>
+      <g font-size="18" fill="#fff" font-family="sans-serif">
+        <text x="71" y="247">A</text>
+        <text x="217" y="102">B</text>
+      </g>
+      <g fill="#ffa736">
+        <circle cx="96" cy="241" r="6"/>
+        <circle cx="204" cy="97" r="6"/>
+      </g>
+    </g>
+  </defs>
+  <use xlink:href="#points"/>
+  <use xlink:href="#points" x="300"/>
+  <use xlink:href="#points" x="575"/>
+  <g stroke="#a6f0b4" stroke-width="2" fill="none">
+    <path d="M101 234l36-48m-34 36-2 12 11-6m87-124-36 48m34-36 2-12-11 6"/>
+    <path d="M396 231V59m108 28V59m-108 8h39m-28-5-11 5 11 5m97-5h-39m28 5 11-5-11-5"/>
+    <path d="M815 97h27m-161 144h161m-8-144v53m-5-42 5-11 5 11m-5 133v-53m-5 42 5 11 5-11"/>
+  </g>
+  <g fill="#a6f0b4" font-size="22" font-weight="bold" text-anchor="middle" font-family="sans-serif">
+    <text x="150" y="177">5</text><text x="450" y="75">3</text><text x="834" y="177">4</text>
+  </g>
+</svg>

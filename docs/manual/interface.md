@@ -1,0 +1,54 @@
+[← WATCADの考え方](introduction.md) · [操作マニュアル](../README.md) · [視点操作 →](navigation.md)
+
+# 画面の見方とツールの使い方
+
+起動直後の白い画面は、部品をまだ開いていない状態です。**File > Open Four-Hole Sample** で操作を試せる部品を開きます。自分で形状を描くときは **File > New Part** を選びます。
+
+![Plate R1を開いたPart Designの画面。上部に色・透明度とタブ、左に履歴、右に加工ツール、下に表示と選択の操作が並ぶ](../assets/screenshots/plate.png)
+
+図は標準サンプルに丸みを付けた [Plate R1.watPart](../m24/Plate%20R1.watPart) です。標準サンプルの最後の加工は `Pocket.1` です。
+
+## 作業場所を見つける
+
+| 場所 | 表示と操作 |
+|---|---|
+| 上部 | **Graphic Properties** で対象・色・透明度を指定します。その下の[タブ](windows.md)で作業する部品を選びます。 |
+| 左上 | **Specification Tree** は部品の履歴です。三角で枝を開き、加工やスケッチをダブルクリックして[再編集](history.md)します。モデルと重なったら `F3` で隠せます。 |
+| 中央 | 3Dモデルや基準平面を[選択](selection.md)します。右上の X・Y・Z 軸が視点の回転に合わせて動きます。 |
+| 右端 | **Part Design** ではスケッチ・立体加工、**Sketcher** では作図・寸法・拘束のツールが並びます。アイコンにポインターを置くと英語名が出ます。 |
+| 下部のツールバー | 視点、表示スタイル、選択フィルターを切り替えます。現在の作業モードが `Part Design` または `Sketcher` と表示されます。 |
+| 最下部 | 左に次の操作、右に作図先の `Work object`、選択内容、単位と投影方法が出ます。`mm \| Parallel` はミリメートル・平行投影です。 |
+
+**左上と右下を見比べてください。** ツリーで下線の付いたBodyと、下部の `Work object` が新しい加工の作図先です。別のBodyに描くには、そのBodyを右クリックして [Define In Work Object](bodies.md) を選びます。
+
+## アイコンの本体と三角を使い分ける
+
+右端では、本体を押すと現在の機能がすぐ始まります。別の機能を選ぶときは**左下の三角**を押して、左側に一覧を開きます。下部の `Standard Views` と `View Mode` は**左上の三角**で上に開きます。
+
+| モードとグループ | 一覧の固定順 |
+|---|---|
+| Part Design · Sketch-Based Features | <img src="../assets/icons/pad.png" alt="Pad" width="26"> [Pad](pad-pocket.md)　<img src="../assets/icons/pocket.png" alt="Pocket" width="26"> [Pocket](pad-pocket.md)　<img src="../assets/icons/shaft.png" alt="Shaft" width="26"> [Shaft](shaft-groove.md)　<img src="../assets/icons/groove.png" alt="Groove" width="26"> [Groove](shaft-groove.md) |
+| Part Design · Dress-Up Features | <img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="26"> [Edge Fillet](fillet-chamfer.md)　<img src="../assets/icons/chamfer.png" alt="Chamfer" width="26"> [Chamfer](fillet-chamfer.md) |
+| Sketcher · Geometry | <img src="../assets/icons/line.png" alt="Line" width="26"> [Line、Profile、Rectangle、Circle、Arc、Point、Construction Axis](sketcher.md) |
+
+たとえば起動後、加工の一覧で `Pocket` を選び、`Cancel` で作業を取り消してからもう一度一覧を開いてみましょう。
+
+| 初めて開いたとき | Pocketの実行中 | 再び開いたとき |
+|---|---|---|
+| ![Padが左端とその右に並ぶ](../assets/screenshots/ui-feature-palette.png) | ![右端のPocketがオレンジになる](../assets/screenshots/ui-pocket-active.png) | ![先頭がPocketになり右の4個は従来どおり](../assets/screenshots/ui-pocket-palette.png) |
+| 左端は初期値のPad | オレンジが使用中の機能 | 左端がPocketに変わる |
+
+一覧の先頭は直近の選択です。残りの並びは固定なので、同じアイコンが2回現れます。選んだ機能はグループごとに記憶され、部品を切り替えても、アプリを終了するまで残ります。一覧を開いただけなら、`Esc` または一覧外のクリックで、選択を保ったまま閉じられます。
+
+## スケッチから3Dに戻る
+
+1. ツリーの `XY plane` または平らな面を選び、右端の <img src="../assets/icons/sketch.png" alt="Sketch" width="24"> **Sketch** を押します。先に `Sketch` を押すと、下部に `Select a plane or a planar face for the sketch.` と表示されます。そこで面を選んでも始められます。
+2. 右端の `Geometry` から図形を選びます。1回クリックで単発、ダブルクリックで連続作図です。`Esc` で連続作図を終了します。寸法や拘束は専用ボタンから直接使えます。
+3. 図形を残すときは <img src="../assets/icons/exit.png" alt="Exit Sketcher" width="24"> **Exit Sketcher**、今回のスケッチ編集を破棄するときは <img src="../assets/icons/cancel.png" alt="Cancel Sketch" width="24"> **Cancel Sketch** を押します。
+4. 閉じた輪郭を選び `Pad` などを開始します。`Preview` は仮表示、`OK` は確定、`Cancel` は取消です。
+
+![スケッチで4つの円を編集する画面。右には作図ツール、下にはグリッドや寸法表示の設定が並ぶ](../assets/screenshots/ui-sketch-normal.png)
+
+画面内で操作を確認するには `Help > Navigation` を使います。機能を絵から探すには[アイコン一覧](icons.md)、実際に形を作るには[4穴プレート入門](tutorial.md)へ進んでください。
+
+[← WATCADの考え方](introduction.md) · [操作マニュアル](../README.md) · [視点操作 →](navigation.md)

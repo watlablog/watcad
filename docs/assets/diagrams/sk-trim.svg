@@ -1,0 +1,26 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="900" height="290" viewBox="0 0 900 290" role="img" aria-labelledby="title desc">
+  <title id="title">線分の中央と円の上半分をトリムする例</title>
+  <desc id="desc">左の赤い部分を切り取ると、右のように線分は2本に分かれ、円は下側の円弧になる。水色の補助線はどちらも残る。</desc>
+  <rect width="900" height="290" fill="#213d58" rx="12"/>
+  <g font-size="19" font-family="sans-serif" fill="#fff" text-anchor="middle" font-weight="bold">
+    <text x="217" y="37">赤い区間をクリック</text>
+    <text x="683" y="37">トリム後の形状</text>
+  </g>
+  <defs>
+    <g id="remaining">
+      <g stroke="#f1f3f5" fill="none" stroke-width="3.5" stroke-linecap="round">
+        <path d="M58 102h97m124 0h97"/>
+        <path d="M155 207a62 62 0 0 0 124 0"/>
+      </g>
+      <path stroke="#63d7f7" stroke-width="2" stroke-dasharray="8 5" d="M155 60v84m124-84v84M58 207h318"/>
+      <g fill="#63d7f7">
+        <circle cx="155" cy="102" r="5"/><circle cx="279" cy="102" r="5"/>
+        <circle cx="155" cy="207" r="5"/><circle cx="279" cy="207" r="5"/>
+      </g>
+    </g>
+  </defs>
+  <path d="M155 102h124M155 207a62 62 0 0 1 124 0" fill="none" stroke="#ff5959" stroke-width="6"/>
+  <use xlink:href="#remaining"/>
+  <use xlink:href="#remaining" x="466"/>
+  <path stroke="#ffcf65" stroke-width="3" d="M422 102h56l-11-10m11 10-11 10M422 207h56l-11-10m11 10-11 10" fill="none"/>
+</svg>

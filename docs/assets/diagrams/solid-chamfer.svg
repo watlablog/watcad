@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="890" height="277" viewBox="0 0 890 277" role="img" aria-labelledby="title desc">
+  <title id="title">直角の角を切り取るときの基準側と反転</title>
+  <desc id="desc">左は上面側に2 mm、側面側に1 mmを取る。反転すると右のように上面側1 mm、側面側2 mmになる。</desc>
+  <rect width="890" height="277" rx="12" fill="#f1f7fa"/>
+  <g fill="#173650" font-size="18" font-family="Arial, sans-serif">
+    <path d="M46 87H190L330 157V245H46Z M480 87H694L764 227V245H480Z" fill="#c4e2ee"/>
+    <path d="M46 87H190M330 157V245 M480 87H694M764 227V245" stroke="#1a526e" stroke-width="3" fill="none"/>
+    <path d="M190 87L330 157M694 87L764 227" stroke="#bf520d" stroke-width="5" fill="none"/>
+    <path d="M190 87H330V157 M694 87H764V227" stroke="#657b8f" stroke-width="2" stroke-dasharray="5 5" fill="none"/>
+    <g stroke="#526a7f" stroke-width="1.4" fill="none">
+      <path d="M190 43V80M330 43V81M190 53H330M338 87H375M338 157H375M365 87V157"/>
+      <path d="M694 43V80M764 43V81M694 53H764M772 87H809M772 227H809M799 87V227"/>
+      <path d="M251 87A61 61 0 0 1 244.56 114.28M732 87A38 38 0 0 1 711 121"/>
+    </g>
+    <path d="M190 53l10 -4v8ZM330 53l-10 -4v8ZM365 87l-4 10h8ZM365 157l-4 -10h8ZM694 53l10 -4v8ZM764 53l-10 -4v8ZM799 87l-4 10h8ZM799 227l-4 -10h8Z" fill="#526a7f"/>
+    <text x="260" y="33" text-anchor="middle" font-weight="bold">Length 1 · 2 mm</text>
+    <text x="380" y="128">1 mm</text>
+    <text x="729" y="33" text-anchor="middle">1 mm</text>
+    <text transform="translate(832 157) rotate(-90)" text-anchor="middle" font-weight="bold">Length 1 · 2 mm</text>
+    <text x="266" y="113" fill="#984000" font-size="16">26.6°</text>
+    <path d="M315 78H205M776 99V213" stroke="#b15117" stroke-width="4"/>
+    <path d="M195 78l17 -7v14ZM776 222l7 -17h-14Z" fill="#b15117"/>
+    <text x="159" y="220" text-anchor="middle">2 × 1 mm</text>
+    <text x="599" y="220" text-anchor="middle">Reverse</text>
+    <path d="M410 200H452M442 192L452 200 442 208" stroke="#345c78" stroke-width="3" fill="none"/>
+  </g>
+</svg>

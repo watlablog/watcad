@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="328" viewBox="0 0 920 328" role="img" aria-labelledby="title desc">
+  <title id="title">XY平面で描く段付き軸と溝の断面</title>
+  <desc id="desc">青い輪郭は長さ60、半径8、中央16だけ半径12。オレンジの溝はXが28から32、Yが10から14。単位はmm。</desc>
+  <rect width="920" height="328" rx="14" fill="#f2f7fb"/>
+  <g font-family="Arial, sans-serif" font-size="18" fill="#18384f">
+    <rect x="32" y="23" width="22" height="17" rx="3" fill="#c7e6f5" stroke="#176b99" stroke-width="2"/>
+    <text x="65" y="38" font-weight="bold">Sketch.1   /   Shaft</text>
+    <rect x="307" y="23" width="22" height="17" rx="3" fill="#ffe1ad" stroke="#b0520c" stroke-width="2"/>
+    <text x="340" y="38" font-weight="bold" fill="#984000">Sketch.2   /   Groove</text>
+    <text x="885" y="38" text-anchor="end">XY plane    ·    mm</text>
+    <path d="M100 69V270M77 257H871" fill="none" stroke="#516e82" stroke-width="2" stroke-dasharray="17 5 4 5"/>
+    <path d="M100 64l-6 14h12ZM879 257l-14 -6v12Z" fill="#516e82"/>
+    <text x="72" y="81">Y</text>
+    <text x="876" y="239" text-anchor="end">X Axis</text>
+    <path d="M100 257H820V161H556V113H364V161H100Z" fill="#c7e6f5" stroke="#176b99" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M436 89H484V137H436Z" fill="#ffe1ad" stroke="#b0520c" stroke-width="3"/>
+    <g fill="#176b99">
+      <circle cx="100" cy="257" r="5"/><circle cx="820" cy="257" r="5"/>
+      <circle cx="820" cy="161" r="5"/><circle cx="556" cy="161" r="5"/>
+      <circle cx="556" cy="113" r="5"/><circle cx="364" cy="113" r="5"/>
+      <circle cx="364" cy="161" r="5"/><circle cx="100" cy="161" r="5"/>
+    </g>
+    <text x="100" y="291" text-anchor="middle">(0, 0)</text>
+    <text x="820" y="291" text-anchor="middle">(60, 0)</text>
+    <text x="820" y="145" text-anchor="middle">(60, 8)</text>
+    <text x="571" y="145">(38, 8)</text>
+    <text x="571" y="107">(38, 12)</text>
+    <text x="349" y="107" text-anchor="end">(22, 12)</text>
+    <text x="349" y="145" text-anchor="end">(22, 8)</text>
+    <text x="115" y="145">(0, 8)</text>
+    <g fill="#984000" text-anchor="middle">
+      <circle cx="484" cy="89" r="4"/><circle cx="436" cy="137" r="4"/>
+      <text x="484" y="76">(32, 14)</text>
+      <text x="436" y="164">(28, 10)</text>
+    </g>
+    <g stroke="#476c82" stroke-width="1.4">
+      <path d="M100 295V310M820 295V310M100 303H431M489 303H820"/>
+      <path d="M100 303l10 -4v8ZM820 303l-10 -4v8Z" fill="#476c82"/>
+    </g>
+    <text x="460" y="309" text-anchor="middle">60</text>
+  </g>
+</svg>

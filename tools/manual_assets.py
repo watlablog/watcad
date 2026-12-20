@@ -1,0 +1,227 @@
+"""Export the active Qt icons and replay the four-hole tutorial on a Mac desktop."""
+
+import argparse
+import math
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from PySide6.QtCore import QLocale, QPoint, QSize, Qt
+from PySide6.QtGui import QPainter
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
+
+from watcad.chrome import STANDARD_VIEWS, tool_icon
+from watcad.mdi import _layout_icon
+from watcad.sketch import materialize
+from watcad.sketchtools import GEOMETRY, SETTINGS
+from watcad.ui import ViewerWindow
+from watcad.viewdata import Selection, VIEW_MODES
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def icons(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    names = (
+        "Body", "Sketch", "Pad", "Pocket", "Shaft", "Groove", "EdgeFillet", "Chamfer",
+        "Select", *(key.title() for key in GEOMETRY), "Dimension", "Constraints", "Trim",
+        "Construction", "Numeric", "Exit", "Cancel", "Fit All", "Normal View",
+        *STANDARD_VIEWS.values(), *VIEW_MODES.values(), *(label for label, _ in SETTINGS),
+    )
+    output = {key.lower().replace(" ", "-"): tool_icon(key) for key in names}
+    for layout in ("tile", "horizontal", "vertical"):
+        output[layout] = _layout_icon(layout)
+    for key, icon in output.items():
+        size = max(icon.availableSizes(), key=QSize.width)
+        if not icon.pixmap(size, 1.0).save(str(folder / f"{key}.png")):
+            raise OSError(f"Unable to export {key}")
+    print(f"{len(output)} icons in {folder}")
+
+
+def capture(window, path, popup=None):
+    # QDialogs and palettes have their own native window. Capture the same
+    # widgets at their actual screen positions without including the desktop.
+    QTest.qWait(150)
+    image = window.grab()
+    if popup is not None:
+        assert popup.isVisible()
+        with QPainter(image) as painter:
+            painter.drawPixmap(window.mapFromGlobal(popup.mapToGlobal(QPoint())), popup.grab())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not image.save(str(path), quality=94 if path.suffix == ".jpg" else -1):
+        raise OSError(path)
+    print(path.name, flush=True)
+
+
+def check_plate(w, thickness):
+    model = w.history.document
+    assert [f["kind"] for f in model.features] == ["Pad", "Pocket"]
+    assert model.features[1]["through_all"]
+    holes = materialize(model.sketches[1])
+    expected = ((10, 10), (10, 50), (90, 10), (90, 50))
+    for hole, center in zip(holes, expected, strict=True):
+        assert hole["kind"] == "circle" and abs(hole["radius"] - 3) < 1e-5
+        assert math.dist(hole["center"], center) < 1e-5
+    snapshot = w.history.snapshot
+    metrics = snapshot["metrics"]
+    assert math.dist(metrics["bounds"][0], (0, 0, 0)) < 1e-5
+    assert math.dist(metrics["bounds"][1], (100, 60, thickness)) < 1e-5
+    assert math.isclose(metrics["volume"], (6000 - 36 * math.pi) * thickness, rel_tol=1e-6)
+    assert math.dist(metrics["centroid"], (50, 30, thickness / 2)) < 1e-5
+    assert math.dist(snapshot["frames"][model.sketches[1]["id"]]["o"], (0, 0, thickness)) < 1e-5
+    print(f'{thickness} mm: {metrics["volume"]:.6f} mm³, centroid {metrics["centroid"]}')
+
+
+def tutorial(w, folder, part):
+    # Use the GUI suite's waits for the sketch solver, SMLib and file workers.
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_workbench import expand_palette, wait_sketch
+    from test_file_gui import ready
+
+    def shot(name, popup=None):
+        capture(w, folder / "tutorials" / f"{name}.jpg", popup)
+
+    def enter(values, name=None):
+        QTest.keyClick(w.viewport, Qt.Key.Key_N)
+        editor = w.panel.input
+        assert set(editor.fields) == set(values)
+        for key, value in values.items():
+            editor.fields[key].setValue(value)
+        if name:
+            shot(name)
+        editor.accept()
+        wait_sketch(w)
+
+    def finish():
+        w.finish_sketch()
+        ready(w)
+        assert w.panel is None, w.statusBar().currentMessage()
+        w.viewport.fit()
+
+    def preview(name):
+        w.panel.preview.click()
+        ready(w)
+        assert w.preview_active, w.panel.error.text()
+        w.viewport.fit()
+        w.viewport.zoom(-.25)
+        w.viewport.pan(-145, 0)
+        shot(name, w.panel)
+        w.panel.ok.click()
+        ready(w)
+        assert w.panel is None, w.statusBar().currentMessage()
+        w.viewport.fit()
+
+    w.new_action.trigger()
+    ready(w)
+    shot("01-part")
+    w.tree.setCurrentItem(w.items["plane", "XY"])
+    shot("02-xy")
+    w.sketch_action.trigger()
+    shot("03-sketch")
+    palette = w.sketch_tools.palettes["Geometry"]
+    expand_palette(palette)
+    shot("04-geometry", palette)
+    palette.buttons["rectangle"].click()
+    enter({"X (mm)": 0, "Y (mm)": 0}, "05-origin")
+    w.panel.pointer("hover", 35, 22, False)
+    enter({"Width (mm)": 100, "Height (mm)": 60}, "05-size")
+    w.viewport.fit()
+    shot("05-rectangle")
+    finish()
+    shot("06-exit")
+    w.feature_palette.opener.click()
+    assert w.panel.sketch.currentText() == "Sketch.1"
+    w.panel.length.setValue(10)
+    preview("07-pad")
+    assert math.isclose(w.history.snapshot["metrics"]["volume"], 60000)
+    top = next(f for f in w.history.snapshot["faces"] if f["planar"] and f["role"] == 2)
+    w.viewport.select(Selection(w.viewport.generation, "face", top["index"]))
+    shot("08-face")
+    w.sketch_action.trigger()
+    w.viewport.fit()
+    expand_palette(palette)
+    palette.buttons["circle"].click()
+    for i, (x, y) in enumerate(((10, 10), (10, 50), (90, 10), (90, 50))):
+        if i:
+            palette.opener.click()
+        w.panel.pointer("hover", x, y, False)
+        enter({"X (mm)": x, "Y (mm)": y}, None if i else "09-center")
+        w.panel.pointer("hover", x + 3, y, False)
+        enter({"Diameter (mm)": 6}, None if i else "09-diameter")
+    shot("09-circles")
+    finish()
+    expand_palette(w.feature_palette)
+    shot("10-features", w.feature_palette)
+    w.feature_palette.buttons["Pocket"].click()
+    assert w.panel.sketch.currentText() == "Sketch.2"
+    w.panel.through_all.setChecked(True)
+    preview("10-pocket")
+    check_plate(w, 10)
+    for feature in w.history.document.features:
+        w.items["feature", feature["id"]].setExpanded(True)
+    shot("11-plate")
+    w.properties_action.trigger()
+    dialog = next(d for d in w.findChildren(QDialog) if d.windowTitle() == "Part Properties")
+    capture(dialog, folder / "tutorials" / "11-properties.jpg")
+    dialog.close()
+    with patch.object(QFileDialog, "getSaveFileName", return_value=(str(part), "")):
+        w.save_as_action.trigger()
+        ready(w)
+    assert part.is_file() and not w.history.dirty
+    shot("12-saved")
+    w.close_action.trigger()
+    ready(w)
+    assert not w.documents
+    shot("13-blank")
+    w.files.open_paths([part])
+    ready(w)
+    assert w.history.session.path == part and not w.history.undo_stack
+    check_plate(w, 10)
+    shot("13-reopened")
+    w._edit_item(w.items["feature", w.history.document.features[0]["id"]], 0)
+    w.panel.length.setValue(12)
+    preview("14-edit")
+    check_plate(w, 12)
+    shot("14-thicker")
+    w.undo_action.trigger()
+    check_plate(w, 10)
+    assert not w.history.dirty
+    w.close_action.trigger()
+    ready(w)
+    w.files.open_paths([ROOT / "docs/m24/Plate R1.watPart"])
+    ready(w)
+    assert len(w.history.document.features) == 6
+    w.rebuild_warning.dismiss.click()
+    w.viewport.set_view("iso")
+    capture(w, folder / "screenshots" / "plate.png")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ROOT / ".local/manual")
+    parser.add_argument("--icons-only", action="store_true")
+    args = parser.parse_args()
+    QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
+    app = QApplication(["WATCAD"])
+    app.setApplicationName("WATCAD")
+    icons(args.output / "icons")
+    if args.icons_only:
+        return
+    with TemporaryDirectory() as tmp:
+        window = ViewerWindow()
+        window.resize(1160, 750)
+        window.show()
+        try:
+            tutorial(window, args.output, Path(tmp) / "Plate.watPart")
+        finally:
+            window.confirm_discard = lambda: True
+            window.files.confirm_modified = lambda keys: []
+            window.files._discard_draft = lambda: True
+            window.close()
+            app.processEvents()
+
+
+if __name__ == "__main__":
+    main()

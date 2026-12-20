@@ -1,6 +1,6 @@
 # M11　スケッチ平面の回転と表示
 
-2026年12月19日、macOSのApple Silicon環境で検証した。操作の一覧は[README](../README.md#sketcherで視点を変える)に記載した。
+2026年12月19日、macOSのApple Silicon環境で検証した。操作の一覧は[操作マニュアル](manual/navigation.md#sketcherで視点を変える)に記載した。
 
 ## 作図中に視点を変える
 

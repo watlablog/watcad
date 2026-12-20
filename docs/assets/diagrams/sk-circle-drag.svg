@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="240" viewBox="0 0 900 240" role="img" aria-labelledby="title desc">
+  <title id="title">円の中心と円周のドラッグ</title>
+  <desc id="desc">左は中心点を移動した場合。右は元の中心を保って円周だけを広げた場合。破線が元の位置。</desc>
+  <rect width="900" height="240" fill="#213d58" rx="12"/>
+  <path stroke="#597994" d="M450 24v192"/>
+  <g font-family="sans-serif" text-anchor="middle" font-size="20" font-weight="bold" fill="#fff">
+    <text x="225" y="36">中心をドラッグ</text>
+    <text x="675" y="36">円周をドラッグ</text>
+  </g>
+  <g fill="none" stroke-width="2.5">
+    <g stroke="#a2bad2" stroke-dasharray="6 5">
+      <circle cx="126" cy="143" r="54"/>
+      <circle cx="675" cy="140" r="45"/>
+    </g>
+    <g stroke="#f7fbff">
+      <circle cx="318" cy="127" r="54"/>
+      <circle cx="675" cy="140" r="78"/>
+    </g>
+    <path stroke="#68ddec" d="M666 140h18m-9-9v18"/>
+    <path stroke="#ffa736" stroke-width="3" d="M126 143l192-16m-17-7 17 7-16 10M720 140h33l-10-7m10 7-10 7"/>
+  </g>
+  <circle cx="126" cy="143" r="5.5" fill="#ffa736"/>
+  <circle cx="720" cy="140" r="5.5" fill="#ffa736"/>
+  <circle cx="675" cy="140" r="3" fill="#68ddec"/>
+</svg>
