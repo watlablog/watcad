@@ -61,7 +61,7 @@ def _plain(value):
     return value
 
 
-def encode_document(document):
+def encode_document(document, *, include_sources=True):
     """Return model and style records, with integer-keyed maps in insertion order."""
     appearance = dict(document.appearance)
     sketches = []
@@ -79,6 +79,8 @@ def encode_document(document):
         model["order"] = document.order
     if document.measures:
         model["measures"] = document.measures
+    if include_sources and document.source_versions:
+        model["source_versions"] = document.source_versions
     return _plain(model), _plain([{"key": key, "properties": p} for key, p in appearance.items()])
 
 
@@ -619,7 +621,8 @@ def decode_document(name, model, appearance, solids=None):
 def _decode_definition(name, model, appearance, solids, *, pending):
     try:
         _name(name)
-        _fields(model, "bodies sketches features next_id name_counters", "order" if pending else "order measures")
+        _fields(model, "bodies sketches features next_id name_counters",
+                "order source_versions" if pending else "order measures source_versions")
         document = PartDocument(name=name, **_plain(model))
         counters = document.name_counters
         _require(isinstance(counters, dict))
@@ -654,6 +657,9 @@ def _decode_definition(name, model, appearance, solids, *, pending):
                         _feature(obj, feature_ranks)
         _require(len(ids) == len(set(ids)), "Duplicate document identifiers.")
         _require(max(ids) < _integer(document.next_id) <= MAX_COUNTER, "Invalid document counter.")
+        if "source_versions" in model:
+            from .codehistory import validate
+            validate(document)
         _styles(document, _plain(appearance))
         if pending:
             return document

@@ -71,6 +71,7 @@ class PartFiles:
     """
 
     def __init__(self, window):
+        self._script_done = None
         self.window = window
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="PartFile")
         self.pending = None
@@ -211,13 +212,16 @@ class PartFiles:
         w._set_busy(True)
         w.statusBar().showMessage(text)
 
-    def _finish(self, text=""):
+    def _finish(self, text="", *, success=False):
         self.action = None
         w = self.window
         w._set_busy(False)
         w._prompt()
         if text:
             w.statusBar().showMessage(text, 5000)
+        if self._script_done:
+            callback, self._script_done = self._script_done, None
+            callback(success)
 
     def _error(self, error):
         w = self.window
@@ -265,12 +269,15 @@ class PartFiles:
                                                 PART_FILTER + ";;All files (*)")
         self.open_paths(names)
 
-    def open_paths(self, paths):
+    def open_paths(self, paths, *, done=None):
         """The modeling worker replaces pending requests, so send only one at a time."""
         w = self.window
         paths = [Path(path).absolute() for path in paths]
         if not paths or not w.can_switch():
+            if done:
+                done(False)
             return
+        self._script_done = done
         pending = enumerate(paths, 1)
         errors, warnings = [], []
         self._begin("Open", "Opening parts…")
@@ -290,7 +297,7 @@ class PartFiles:
                     continue
                 w.kernel.open_part(path, partial(completed, path))
                 return
-            self._finish(f"Opened {len(paths) - len(errors)} of {len(paths)}.")
+            self._finish(f"Opened {len(paths) - len(errors)} of {len(paths)}.", success=not errors)
             if errors or warnings:
                 self._report_open(errors, warnings)
 
@@ -332,9 +339,11 @@ class PartFiles:
             lines.append(("Warning — " if errors else "") + details + " Use Save As to create an independent part.")
         self.window.rebuild_warning.display("\n".join(lines), error=bool(errors), reopen=True)
 
-    def save(self, *, save_as=False, after=None):
+    def save(self, *, save_as=False, after=None, suggested_name=None, done=None):
         w = self.window
         if w.active_key is None or not w.can_switch():
+            if done:
+                done(False)
             return
         key = w.active_key
         part = w.documents[key]
@@ -343,18 +352,29 @@ class PartFiles:
         path = current
         if save_as or not current:
             suggested = current or Path(history.document.name + ".watPart")
+            if suggested_name:
+                suggested = suggested.with_name(suggested_name)
             name, _ = QFileDialog.getSaveFileName(
                 w, "Save Part As", str(suggested), PART_FILTER,
                 options=QFileDialog.Option.DontConfirmOverwrite)
             if not name:
+                if done:
+                    done(False)
                 return
+            self._script_done = done
             try:
                 path = _save_path(Path(name).absolute(), current)
+                if done and path == current and QMessageBox.question(
+                        w, "Overwrite Part", f"Replace the current file “{escape(path.name)}”?",
+                        BUTTON.Save | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Save:
+                    self._finish()
+                    return
                 if self._existing(path, exclude=key) is not None:
                     raise ValueError(f"{path.name} is already open. Choose a different file name or location.")
             except (OSError, ValueError) as error:
                 self._error(error)
                 return
+        self._script_done = done
         self._begin("Save", f"Saving {path.name}…")
         view = _capture_view(part)
 
@@ -367,7 +387,7 @@ class PartFiles:
             if w.rebuild_warning.error or (path != current and isinstance(w.rebuild_warning.diagnostic, str)):
                 diagnostics = history.snapshot.get("rebuild_diagnostics", {})
                 w.rebuild_warning.display(diagnostics[max(diagnostics)] if diagnostics else None)
-            self._finish(f"Saved {path.name}")
+            self._finish(f"Saved {path.name}", success=True)
             if after:
                 after()
 

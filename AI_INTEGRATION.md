@@ -1,10 +1,10 @@
-# WATCAD AI Integration — Phase 0
+# WATCAD AI Integration — Phase 0 / Phase 1
 
-2026-12-20　ローカル実行型 OSS、Apple Silicon Mac、個人の ChatGPT Pro を最初の対象とする。目的は WATCAD の中で日本語のテキスト会話ができること。実際に使う手順は[操作マニュアル](docs/manual/ai.md)にまとめる。
+Apple Silicon 搭載 Mac でローカル実行する OSS と個人の ChatGPT Pro を最初の対象とする。Phase 0 の **Chat** で日本語のテキスト会話、Phase 1 の **Model** で自然言語による作図と編集を扱う。操作手順は [WATCAD AI](docs/manual/ai.md) と [WATCAD Python](docs/manual/python.md) を参照。実アカウントでの認証・推論・使用量は未検証。
 
 ## 1. 現在の WATCAD
 
-Python 3.12、PySide6、PyVistaQt と VTK、SMLib で構成する。ViewerWindow がメニュー、ツールバー、MdiWorkspace を所有し、Part ごとにビューポートとツリーがある。作図パネルを開くと文書の切替に制限がかかる。AI パネルはメインウィンドウに一つ置き、作図コマンドの状態や形状計算のプロセスから独立させる。白紙画面や Close All 後にも使える。
+Python 3.12、PySide6、PyVistaQt と VTK、SMLib で構成する。ViewerWindow がメニュー、ツールバー、MdiWorkspace を所有し、Part ごとにビューポートとツリーがある。AI パネルはメインウィンドウに一つ置き、白紙画面や Close All 後にも使える。Chat の受信中も CAD を操作できる。Model は送信前に作図先と選択を固定し、処理中の編集・文書切替を止める。
 
 ## 2. 公式資料と対象範囲
 
@@ -31,7 +31,7 @@ API キー、既存の Codex や ChatGPT の資格情報、別の支払い手段
 | Apple Silicon・移植 | Qt を再利用、他 OS は保管先を変更 | 対象 OS の Codex が必要 | Mac の例あり、各 OS の Node 配布を検討 |
 | 資格情報 | Keychain | 子プロセスにも渡す | 補助側で保管 |
 | ストリーム・会話・使用量 | SSE、送信履歴を厳選 | RPC、スレッド・ツール管理が増える | 補助側で受信・転送 |
-| 将来の CAD 連携 | 許可した操作だけをアプリで定義 | エージェント・ツール利用を再検討 | 追加の連携が必要 |
+| CAD 連携 | 許可した操作だけをアプリで定義 | エージェント・ツール利用を再検討 | 追加の連携が必要 |
 | 依存・配布 | Python と Qt、公開プロトコル | Codex とその配布条件 | Node.js、非商用ライセンス |
 
 [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) は独自の OAuth 更新処理も必要になる。[公式 DevKit](https://github.com/openai/sign-in-with-chatgpt-devkit) のコードには[非商用条件](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/main/LICENSE)がある。WATCAD ではいずれも同梱しない。
@@ -40,14 +40,40 @@ API キー、既存の Codex や ChatGPT の資格情報、別の支払い手段
 
 GUI には認証状態とモデル候補を渡す。資格情報、通信、会話、集計を別々に管理する。[モデル取得と推論](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) に従い同じ OAuth で GET /v1/models の models 配列から visibility=list をサーバー順に表示。display_name を見せ、選んだ slug を POST /v1/responses に渡す。固定モデルや試験送信は用いない。
 
-入力配列には本人の質問と直近の正常完了した最大 6 往復、過去分合計 12,000 文字までを入れる。古い往復から外し、省略を入力欄の近くに表示する。store=false、stream=true。推論レベルは対応情報を確認できる場合に限る。[プレビュー制限](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) に従い、HTTP の previous_response_id、max_output_tokens 等は送らない。形状、ファイル名、選択、画像、操作履歴を参照せず、ファイル送信、外部ツール、Python 実行、MCP、CAD 操作を提供しない。
+入力配列には本人の質問と直近の正常完了した最大 6 往復、過去分合計 12,000 文字までを入れる。古い往復から外し、省略を入力欄の近くに表示する。`store=false`、`stream=true`。推論レベルは対応情報を確認できる場合に限る。[プレビュー制限](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) に従い、HTTP の `previous_response_id`、`max_output_tokens` 等は送らない。
+
+### 送信の境界
+
+- **Chat** を初期状態とする。質問と履歴だけを送信し、部品の情報やツール定義は加えない。回答中のコードやツール呼び出しを実行しない。
+- **Model** は利用者がモードと対象を確認し、**Send** または **Fix with AI** で送信する。**Review** は手元で依頼・履歴・部品の要約を表示する。修正案がある場合は修正依頼も併記する。送信時に現在の情報から再構成する。Review の閲覧は任意で、追加の送信確認はない。
+- 新規作成では対象種別、作図先、単位、空の選択を使う。既存部品ではアクティブな文書に限り、Body の外形範囲、選択を優先した加工の要約（最大 32 件）、スケッチ（最大 24 件）、駆動寸法（合計 60 件まで）を加える。選択は最大 32 件で、面の向きや円の半径などを選択順に渡す。識別には `b0`、`f3`、`k2`、`s1` などを使う。
+- 標準の加工名や寸法は要約に含み得る。ファイル、画像、メッシュ、B-Rep、パス、内部の文書キー、保存済みコード一覧は自動で送らない。設計情報が含まれるため、送信してよい部品で使う。利用者が文章に含めた情報はそのまま送られる。
+- Model の履歴では成功した作図の結果を短く要約する。停止、失敗、ファイル操作を通常の履歴から除外する。**Fix with AI** は明示的な依頼に限り、失敗したコードと短い診断を元の依頼に添える。診断からパスやトレースを含む行を除いて 360 文字以内にする。別の下書きは送らない。
+
+### 作図要求の処理
+
+Model では共通の実行規則と依頼内容に対応した WATCAD Python の命令説明を `instructions` に付ける。手元の検索は命令説明の抜粋に使う。自然言語から作図案を作る処理は ChatGPT が担う。条件に合わない分野は関数名一覧に省略し、どの分野にも一致しないときは全命令の説明を使う。
+
+[Function calling](https://developers.openai.com/api/docs/guides/function-calling) を使い、`watcad` 名前空間に次の 3 関数だけを定義する。`tool_choice="required"`、`parallel_tool_calls=false`、`strict=true`。MCP、任意の Python 実行、外部ツール探索、プログラムからのツール連続呼び出しは使わない。
+
+| 関数 | 引数 | ローカル処理 |
+|---|---|---|
+| `propose_model` | `code`、要求条件の配列 `requirements`、仮定の配列 `defaults` | 許可した命令だけを解釈し、作業コピーで形状を再計算・検証する |
+| `request_clarification` | `question` | 編集ロックを解除して質問を表示する。利用者が同じ会話で次の回答を送るまで待つ |
+| `request_file_action` | `action`、`name` | `open`、`save`、`save_as` のみ。パスは利用者が指定し、既存ファイルの上書きは確認する。別名保存の提案には単純な名前だけを受け付ける |
+
+処理を開始するのは、SSE の `response.completed` で応答と関数呼び出しの両方が完了し、許可された呼び出しが 1 件で、引数のキー・型が一致した場合だけ。途中のテキスト、引数の断片、複数呼び出し、未知の関数を実行しない。実行後の要約は手元で作り、結果やエラーを自動で AI に送り返さない。
+
+WATCAD Python は構文木から登録済み命令とリテラル引数を取り出す。各命令は新しい行から書き始め、最大 96 命令、UTF-8 で 16,384 バイトまで。対象 Body、依存関係、ソリッドの妥当性に加え、対応する板寸法や穴径などを元の依頼および抽出済みの条件と照合する。認識できる条件には限りがある。未確認事項があれば **Review model changes** で承認を求める。Pad 終端面の移動は元の押し出し長さの変更として扱い、確認を必須とする。
+
+検証を通って追加確認のない結果は自動適用する。計算結果の受け取り時にも作図先と版を確認し、1 回の Undo で戻せるようまとめて確定する。失敗・停止・プレビュー取消時は確定せず、遅れて届いた結果も破棄する。
 
 ## 7. 変更範囲
 
 - src/watcad/ai/ の auth.py、credentials.py で認証と保管、client.py、stream.py でモデル取得と推論を扱う。
 - session.py、usage.py、controller.py が会話、実測値、操作の可否を管理し、panel.py と dock.py が表示を担う。
-- ui.py と chrome.py に表示メニューとアイコンを追加する。tests/test_ai_*.py、README.md、docs/manual/ai.md とドキュメント索引を整備する。
-- .watPart と SMLib の仕様変更は不要。将来の CAD 操作には別途、利用者の許可と取り消せる操作の境界を設計する。
+- `ai/modeling.py` が送信内容と応答の検査、`scriptmodel.py` が部品の要約と要求照合、`scriptui.py` が対象管理・計算・プレビュー・確定を担う。WATCAD Python コンソールも同じ作図処理を使う。
+- `codehistory.py` で確定したコードと加工の対応を管理し、部品の保存時に `.watPart` に記録する。会話、使用量、ログイン情報は保存しない。部品を開いただけで AI 推論や保存コードの実行は始まらない。
 
 ## 8. 依存関係
 
@@ -55,9 +81,9 @@ pyproject.toml の GUI 追加依存と uv.lock に PyJWT[crypto] と macOS 用 p
 
 ## 9. 画面
 
-View → WATCAD AI で右側に初期幅 360 px のパネルを開く。初回表示まで接続処理を開始しない。[公式 UI 指針](https://developers.openai.com/siwc/ui-ux-guidelines) に従い Continue with ChatGPT、アカウント、モデル、Manage usage を表示する。Pop Out と Dock で別モニターに移動可能なモードレス窓と本体を往復する。× は生成や下書きを維持して隠す。再表示は右側。Stop は受信停止、End Chat は停止して履歴を残し、次回は空の会話を開く。
+View → WATCAD AI で右側に初期幅 360 px のパネルを開く。初回表示まで接続処理を開始しない。[公式 UI 指針](https://developers.openai.com/siwc/ui-ux-guidelines) を参考に Continue with ChatGPT、モデル、Manage usage を配置する。認証欄は通常 Signed in または Signed out と表示する。登録済みのアカウント名やメールアドレスは ⋯ メニューを開いたときに表示し、切替・追加・Sign out も同じメニューで操作する。Pop Out と Dock で別モニターに移動可能なモードレス窓と本体を往復する。× は生成や下書きを維持して隠す。再表示は右側。Stop は受信停止、End Chat は停止して履歴を残し、次回は空の会話を開く。
 
-履歴はアカウントごとにメモリだけで管理する。New Chat は別会話、Clear History は現在の会話を確認後に消去。Enter で送信、Shift+Enter で改行、日本語変換中の Enter は確定に使う。回答のコピーに対応する。
+履歴と下書きはアカウントごとにメモリだけで管理する。Chat は全部品で共有し、Model は作図先ごとに分ける。新規作成が成功したら今回の依頼とそれに続く確認や修正だけを作成先の会話に移す。New Chat は別会話、Clear History は現在の会話を確認後に消去。Enter で送信、Shift+Enter で改行、日本語変換中の Enter は確定に使う。回答と生成コードのコピーに対応する。× で隠しても作図は進む。確定前に止めるには Stop を使う。
 
 ## 10. リスクと対策
 
@@ -71,7 +97,9 @@ View → WATCAD AI で右側に初期幅 360 px のパネルを開く。初回�
 4. 条件を確認した本人が短い日本語を送信し、回答、複数ターン、停止、生成中の CAD 操作を実アカウントで検証する。
 5. API キー不使用、既存 CAD の回帰、マニュアルを確認する。模擬検証と実機・実アカウント検証は区別し、実測前に完了と判定しない。
 
-## 検証記録　2026-12-20
+## Phase 0 の検証記録　2026-12-20
+
+[テキストチャットの画面](docs/assets/screenshots/ai-workbench.png)と[Model による作図画面](docs/assets/screenshots/ai-model.png)を比較できる。
 
 リポジトリ直下で依存関係を同期し、macOS のデスクトップで実行する。OAuth のテストではループバックの一時ポートを使う。認証先と推論先は模擬応答に置き換えている。実アカウントの認証情報や API キーは不要。
 
@@ -96,3 +124,56 @@ AI 関連の自動テスト 67 件が合格した。別途、macOS Keychain の�
 全体実行時点の 903 件中 899 件が合格し、既存のソリッド書き出しテスト 4 件が失敗した。変更前のコミット `01f8693` のコードを別フォルダに展開して同じ失敗を確認した。4 穴プレートでは選択用の 48 点のうち実頂点は 8 点であり、残り 40 点は円の中心や四等分点である。従来のテストはすべてを実頂点と比較していた。実頂点を漏れなく照合し、円の補助点は対応するエッジの隣接面で確認するようにテストを更新した。形状演算と書き出し処理は変更していない。
 
 修正後のソリッドと点選択の関連 14 件が合格した。追加したテストを含む AI 関連 67 件も別途合格した。全体実行と対象別の実行を合わせ、最終的な 910 件の各テストで合格を確認した。
+
+## Phase 1 の検証と使用量
+
+### ローカルでの作図と保存を確認する
+
+GUI と SMLib をビルド済みの macOS で、次のテストを実行する。認証・通信の模擬応答と実際の Qt 画面、形状計算、SQLite ファイルを組み合わせる。実アカウントの利用枠は使わない。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_ai_*.py tests/test_cadscript.py \
+  tests/test_codehistory.py tests/test_script_model.py tests/test_script_workbench.py
+```
+
+- 新規作成では 100 × 60 × 10 mm の板、直径 6 mm の貫通穴 4 個、各辺からの距離 10 mm と体積約 58,869.03 mm³ を照合する。穴の径や位置が違う場合、指定された止まり穴が貫通する場合、選択以外の辺を加工する場合は適用を拒否する。
+- 既存部品では板幅の変更、Pad 終端面の移動案と影響範囲の確認、計算中の停止、タブの切替制限を検証する。見落とした条件を含む可能性のある提案はプレビューで確認する。すべての自然文の意味が検証できる保証はない。
+- 保存形式 5 では `code_sources`、`code_versions`、`code_bindings` で作成元、版、複数要素との対応を管理する。手作業で板厚を 15 mm に変更した後、コードの穴径だけを 8 mm に変え、板厚が 15 mm のままであることを確認する。Undo、Redo、再読込、別名保存、Body コピーでの履歴も対象とする。
+
+### 送信本文のサイズをオフラインで比較する
+
+模擬通信で Model のパネルから Responses へ送る JSON 本文を UTF-8 に変換し、送信直前のバイト数を測る。依頼は「100×60×10 mm の板。四隅から 10 mm に直径 6 mm の貫通穴を 4 個。」で固定する。模擬の新規部品、会話、選択モデル、ツール定義、実行規則を共通にし、ローカルの命令説明だけを切り替える。
+
+```sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.py -k compact_reference
+```
+
+| 命令説明 | 送信本文の実測値 |
+|---|---:|
+| 該当分野の説明と他分野の関数名一覧 | 3,676 バイト |
+| 全分野の命令説明 | 4,946 バイト |
+
+この例での差は 1,270 バイト。送信先を模擬したテストで、アカウントへの接続や推論は行っていない。バイト数からトークン数、契約枠の消費、料金の差は算出できない。命令やツールの定義を更新した場合は同じ手順で再測定する。
+
+### 4 穴プレートで使用量を比較する
+
+以下は**実アカウントでの測定手順**で、結果は未取得。本人が [利用設定の 2 条件](docs/manual/ai.md#初めて接続するとき) を確認し、利用枠を使って比較するときに実施する。
+
+1. アカウント、AI モデル、**Low reasoning** の設定をそろえる。各試行で **Model** の **New Part** を選び、**New Chat** で空の会話にする。
+2. 以下の共通文に、A または B の指示を 1 つだけ加えて送信する。追加質問があれば同じ設計条件で答える。修正が必要なら、**Fix with AI** の実施回数も記録する。
+
+   > XY 平面の原点を左下に、100×60×10 mm の板を +Z 方向に作成。四隅に直径 6 mm の貫通穴を 4 個、穴中心は隣り合う各辺から 10 mm。幅と高さを駆動寸法にし、穴同士を等径拘束して、外形寸法を変更しても端からの距離を保つこと。
+
+   | 試行 | 追加指示 |
+   |---|---|
+   | A 基本命令 | スケッチ、寸法、拘束、Pad、Pocket の基本命令だけで作成し、複合命令を使わないでください。 |
+   | B 複合命令 | 複合命令 `plate()` と `corner_holes()` を使ってください。 |
+
+3. **Code** で実際に使われた命令を確認する。形状・体積に加え、スケッチの自由度、等径拘束、上面支持、端辺への参照、Pocket の Through All を照合する。例として板幅を 110 mm に変え、右の穴中心が X=100 mm に追従したら元に戻す。基本命令だけでは新しく作った辺を同一依頼で参照できない場合がある。固定座標の穴など、再編集時の挙動が異なる結果は条件未達として区別する。
+4. 送信ごとに実際のモデル、秒数、Input、うち cached、Output、うち reasoning、合計を転記する。**Task** の送信回数と合計には、同じ依頼の確認と明示的な修正が含まれる。さらに新しい依頼に分けた場合は、完成までの各 Task を 1 度ずつ集計する。**Session** はアカウント単位で Chat と Model を合算するため、個別の比較には加えない。
+5. 成否と作図条件を併記し、同等の結果が得られた試行だけで合計の差を比べる。`cached` と `reasoning` は内数。`—` や `(partial)` は欠測として記録する。秒数は AI の応答までの値なので、形状計算や人の確認も含めた所要時間は別に測る。
+
+| 試行 | 条件達成・不足項目 | 実モデル・推論設定 | 送信回数（修正回数） | Input（cached） | Output（reasoning） | 合計 tokens | 応答秒数 / 完了秒数 |
+|---|---|---|---:|---:|---:|---:|---:|
+| A | 未測定 | — | — | — | — | — | — |
+| B | 未測定 | — | — | — | — | — | — |

@@ -6,7 +6,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QObject, QEvent, QMimeData, QUrl, Qt, Signal
 from PySide6.QtGui import QInputMethodEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QMainWindow, QMessageBox, QWidget
 
 from watcad.ai.client import Model
 from watcad.ai.controller import ChatController
@@ -222,17 +222,58 @@ def test_stream_errors_pause_and_never_retry(dock, reason):
         assert len(c.client.calls) == 1
 
 
+def account_actions(p):
+    menu = p.account.menu()
+    menu.popup(p.account.mapToGlobal(p.account.rect().bottomLeft()))
+    QApplication.processEvents()
+    try:
+        return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+    finally:
+        menu.hide()
+
+
+def test_account_labels_only_visible_on_request(dock):
+    p = dock.panel
+    assert p.status.text() == "Signed out" and not p.account.isVisible()
+    enable(p)
+    auth = p.control.auth
+    auth.accounts = [("me", "private@example.invalid"), ("other", "Another registration")]
+    auth.changed.emit()
+
+    def check_panel(status):
+        assert p.status.text() == status and p.account.isVisible()
+        assert not p.account.menu().isVisible()
+        labels = [label.text() for label in p.findChildren(QLabel)]
+        labels += [combo.currentText() for combo in p.findChildren(QComboBox)]
+        labels += [p.account.text(), p.account.toolTip(), p.account.accessibleName()]
+        assert not any(name in text for _, name in auth.accounts for text in labels)
+
+    check_panel("Signed in")
+    assert not p.account.menu().actions()
+    actions = account_actions(p)
+    assert actions["private@example.invalid"].isChecked()
+    assert not actions["private@example.invalid"].isEnabled()
+    assert actions["Add ChatGPT account…"].isEnabled()
+    dock.pop.click()
+    check_panel("Signed in")
+    account_actions(p)["Sign out"].trigger()
+    check_panel("Signed out")
+    assert "Sign out" not in account_actions(p)
+    account_actions(p)["Another registration"].trigger()
+    assert auth.active == "other" and not p.control.confirmed
+
+
 def test_accounts_isolate_history_and_drafts(dock):
     p = dock.panel
     c = p.control
     enable(p)
     p.editor.setPlainText("personal draft")
-    p.account.activated.emit(1)
+    account_actions(p)["Another registration"].trigger()
     assert not c.confirmed and not p.editor.toPlainText()
     assert not p.credits.isChecked() and not p.limit.isChecked()
-    p.account.activated.emit(0)
+    account_actions(p)["Personal"].trigger()
     assert p.editor.toPlainText() == "personal draft" and not c.ready
-    p.logout.click()
+    account_actions(p)["Sign out"].trigger()
     assert not p.editor.toPlainText() and not c.confirmed
     c.sign_in("me")
     assert not p.editor.toPlainText()
@@ -381,7 +422,10 @@ def test_sign_out_while_streaming_drops_all_local_answers_for_registration(dock)
     p.editor.setPlainText("second")
     p.send.click()
     c.client.delta.emit("unfinished")
-    p.logout.click()
+    actions = account_actions(p)
+    assert not actions["Another registration"].isEnabled()
+    assert not actions["Add ChatGPT account…"].isEnabled()
+    actions["Sign out"].trigger()
     c.client.complete()
     assert not c.streaming and not c.confirmed
     assert not p.copy.menu().actions()

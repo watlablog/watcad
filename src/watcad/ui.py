@@ -12,7 +12,7 @@ from PySide6.QtCore import QEvent, QLocale, QPoint, QSignalBlocker, QSize, Qt, Q
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFormLayout, QLabel, QMainWindow,
-    QMessageBox, QSizePolicy, QToolBar, QToolButton,
+    QMessageBox, QSizePolicy, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .ai.dock import AIChatDock
@@ -40,6 +40,7 @@ from .references import default_axis, prepare_reference, resolve_geometry
 from .sketch import materialize
 from .sketchui import SketchEditor
 from .sketchtools import SketchTools
+from .scriptui import ModelBridge
 from .worker import ModelingProcess
 
 
@@ -125,6 +126,7 @@ class ViewerWindow(QMainWindow):
         self.units = QLabel("  mm | Parallel  ")
         self.statusBar().addPermanentWidget(self.units)
         self.files = PartFiles(self)
+        self.model_bridge = ModelBridge(self)
         self._make_chrome()
         self._command_selection = ()
         self.appearance = AppearanceController(self)
@@ -211,6 +213,7 @@ class ViewerWindow(QMainWindow):
         """Use the same actions for the upward palette and its View submenu."""
         submenu = menu.addMenu(title)
         palette = ToolPalette(self.view_toolbar, title.replace(" ", "") + "Palette", title, upward=True)
+        palette.menu_action = submenu.menuAction()
 
         def activate(key):
             # Reapplying the current camera may not emit a change signal.
@@ -328,7 +331,6 @@ class ViewerWindow(QMainWindow):
                                                    lambda key: self.viewport.set_view(key))
         self.style_palette = self._view_palette(menus["View"], "View Mode", VIEW_MODES,
                                                 self.set_render_style)
-        self._view_menus = [a for a in menus["View"].actions() if a.menu()]
         self.ai_dock = AIChatDock(self)
         menus["View"].addSeparator()
         menus["View"].addAction(self.ai_dock.toggleViewAction())
@@ -363,6 +365,8 @@ class ViewerWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, self.rebuild_warning)
         self.addAction(self._action("Cancel", self.escape, QKeySequence("Esc")))
         menus["Tools"].addAction(self.properties_action)
+        self.console_action = self._action("Python Console", self.model_bridge.show_console)
+        menus["Tools"].addAction(self.console_action)
         menus["Help"].addAction(self._action("Navigation", lambda: QMessageBox.information(
             self, "Navigation", "Select multiple objects with Ctrl or Command + click. Click again with the same key to remove one.\n"
             "Rotate: left drag, or middle + left/right drag.\n"
@@ -469,6 +473,8 @@ class ViewerWindow(QMainWindow):
 
     def _set_busy(self, busy):
         self.busy = busy
+        self.console_action.setEnabled(self.can_switch())
+        self.model_bridge.changed.emit()
         self.workspace.set_locked(not self.can_switch())
         has_document = self.history is not None
         if not has_document:
@@ -497,12 +503,16 @@ class ViewerWindow(QMainWindow):
             action.setEnabled(self.can_switch())
         for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
             action.setEnabled(has_document and self.can_switch())
-        for action in (self.tree_action, self.fit_action, self.properties_action, *self._view_menus):
+        camera_available = available or (has_document and self.model_bridge.task is not None)
+        self.fit_action.setEnabled(camera_available)
+        for action in (self.tree_action, self.properties_action):
             action.setEnabled(available)
         for palette in (self.standard_palette, self.style_palette):
-            palette.opener.setEnabled(available)
+            enabled = camera_available if palette is self.standard_palette else available
+            palette.menu_action.setEnabled(enabled)
+            palette.opener.setEnabled(enabled)
             for button in palette.buttons.values():
-                button.defaultAction().setEnabled(available)
+                button.defaultAction().setEnabled(enabled)
         self.sketch_action.setEnabled(available and idle)
         defining = isinstance(self.panel, (FeaturePanel, DressUpPanel))
         selected = self.panel.feature["kind"] if defining else getattr(self.boolean_command, "kind", None)
@@ -1370,6 +1380,9 @@ class ViewerWindow(QMainWindow):
                 self.part_selection.restore(original)
 
     def escape(self):
+        if self.model_bridge.task:
+            self.model_bridge.request_stop()
+            return
         if self.files.active or not self.history:
             return
         if self.body_commands.dialog:
@@ -1616,7 +1629,16 @@ class ViewerWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle("Part Properties")
-        form = QFormLayout(dialog)
+        if self.history.document.source_versions:
+            from .codeconsole import source_tabs
+            general = QWidget()
+            layout = QVBoxLayout(dialog)
+            key = ("part", None) if body_id is None else ("body", body_id)
+            layout.addWidget(source_tabs(self, dialog, key, general))
+            dialog.resize(600, 435)
+            form = QFormLayout(general)
+        else:
+            form = QFormLayout(dialog)
         session = self.history.session
         for label, text in (("Part", self.history.document.name), ("File", str(session.path or "Not saved")),
                             ("Document ID", session.document_id), ("Save revision", session.save_revision or "Not saved"),

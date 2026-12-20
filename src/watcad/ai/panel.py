@@ -3,12 +3,13 @@
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu,
+    QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMenu,
     QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QToolButton,
     QVBoxLayout, QWidget,
 )
 
 from .controller import ChatController
+from .usage import task_total
 
 
 class _Composer(QPlainTextEdit):
@@ -138,6 +139,7 @@ class _Transcript(QPlainTextEdit):
         follow = previous >= bar.maximum() - 1 or getattr(self, "_chat", None) is not chat
         self._chat = chat
         self.clear()
+        task = []
         for i, turn in enumerate(chat.turns):
             self._write(("\n\n" if i else "") + "You\n", "#265f95", bold=True)
             self._write(turn.question)
@@ -147,6 +149,16 @@ class _Transcript(QPlainTextEdit):
                 self._write("\n" + turn.status, "#943b16", bold=True)
             if turn.usage:
                 self._write("\n" + _metrics(turn.usage), "#52667a", small=True)
+            if turn.task:
+                if not i or turn.task != chat.turns[i-1].task:
+                    task = []
+                if turn.usage:
+                    task.append(turn.usage)
+                if task and (i + 1 == len(chat.turns) or chat.turns[i+1].task != turn.task):
+                    total, partial = task_total(task)
+                    calls = "request" if len(task) == 1 else "requests"
+                    self._write(f"\nTask · {len(task)} {calls} · {_count(total)} tokens"
+                                + (" (partial)" if partial else ""), "#14605c", small=True)
         bar.setValue(bar.maximum() if follow else previous)
 
 
@@ -155,7 +167,7 @@ class ChatPanel(QWidget):
 
     def __init__(self, parent=None, *, controller=None):
         super().__init__(parent)
-        self.control = controller or ChatController(self)
+        self.control = controller or ChatController(self, bridge=getattr(parent, "model_bridge", None))
         self.setObjectName("ChatPanel")
         self.setMinimumWidth(310)
         self.setStyleSheet("""
@@ -171,6 +183,8 @@ class ChatPanel(QWidget):
             #ChatPanel QPushButton, #ChatPanel QToolButton { padding: 5px 8px; color: #243448;
                 background: #fff; border-radius: 4px; border: 1px solid #b3c0ce; }
             #ChatPanel QPushButton:hover, #ChatPanel QToolButton:hover { background: #deebf4; }
+            #ChatPanel QToolButton#accounts { font-size: 18px; padding: 1px 6px; }
+            #ChatPanel QToolButton#accounts::menu-indicator { image: none; width: 0; height: 0; }
             #ChatPanel QPushButton#primary { color: white; background: #116e68; border-color: #116e68; }
             #ChatPanel QPushButton#primary:hover { background: #075b56; }
             #ChatPanel QPushButton#link { color: #12598b; background: transparent; border: none; }
@@ -183,16 +197,21 @@ class ChatPanel(QWidget):
         c = self.control
         self.status = _label(name="status")
         self.cancel_login = _button("Cancel", c.auth.cancel_sign_in)
-        _row(layout, self.status, self.cancel_login)
-        self.account = _combo("ChatGPT account", self._account_chosen)
-        self.logout = _button("Sign out", c.sign_out)
-        _row(layout, self.account, self.logout)
+        self.account = QToolButton()
+        self.account.setObjectName("accounts")
+        self.account.setText("⋯")
+        self.account.setAccessibleName("Manage ChatGPT accounts")
+        self.account.setToolTip("Manage ChatGPT accounts")
+        self.account.setPopupMode(QToolButton.InstantPopup)
+        self.account.setMenu(QMenu(self.account))
+        self.account.menu().aboutToShow.connect(self._account_menu)
+        _row(layout, self.status, self.cancel_login, self.account)
         self.error = _label(name="error")
         layout.addWidget(self.error)
         self.sign_in = _button("Continue with ChatGPT", self._connect, "primary")
         layout.addWidget(self.sign_in)
         self.about = _label("Use your personal ChatGPT plan. No API key is required. "
-                            "Your CAD files and selections are never attached.", "muted")
+                            "Chat sends text only. Model can send a summary and selection.", "muted")
         layout.addWidget(self.about)
         self.model = _combo("Model", c.select_model)
         self.low = QCheckBox("Low reasoning")
@@ -215,6 +234,15 @@ class ChatPanel(QWidget):
         checks.addWidget(self.confirm)
         layout.addWidget(self.check)
 
+        self.mode = _combo("Mode", self._mode_changed)
+        self.mode.addItems(["Chat", "Model"])
+        self.target = _combo("Target Part", self._target_changed)
+        self.review = _button("Review", self._review)
+        self.review.setToolTip("Review model context")
+        _row(layout, self.mode, self.target, self.review)
+        self.model_notice = _label("Model sends a Part summary and selections. "
+                                   "Review before sending. Changes are checked locally.", "muted")
+        layout.addWidget(self.model_notice)
         self.history = _combo("Chat history", c.select_chat)
         self.new = _button("New Chat", c.new_chat)
         _row(layout, self.history, self.new)
@@ -227,7 +255,11 @@ class ChatPanel(QWidget):
         self.copy.menu().aboutToShow.connect(self._copy_menu)
         self.copy.clicked.connect(self._copy_latest)
         self.clear = _button("Clear History", self._clear)
-        _row(layout, self.copy, self.clear)
+        self.code = _button("Code", self._code)
+        self.fix = _button("Fix with AI", lambda: c.send(fix=True))
+        _row(layout, self.copy, self.code, self.clear)
+        self.fix.setToolTip("Send the failed script and a short diagnostic to ChatGPT")
+        layout.addWidget(self.fix)
         self.omitted = _label(name="muted")
         layout.addWidget(self.omitted)
         self.editor = _Composer()
@@ -255,20 +287,76 @@ class ChatPanel(QWidget):
     def shutdown(self):
         self.control.shutdown()
 
-    def _account_chosen(self, index):
-        key = self.account.itemData(index)
-        if index >= 0 and (not key or key != self.control.auth.active):
-            self.control.sign_in(key)
+    def _account_menu(self):
+        # Keep account labels out of the panel, including after sign-out.
+        c = self.control
+        menu = self.account.menu()
+        menu.clear()
+        for key, name in c.auth.accounts:
+            action = menu.addAction(name.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(key == c.auth.active)
+            action.setEnabled(not c.streaming and key != c.auth.active)
+            action.triggered.connect(lambda checked=False, key=key: c.sign_in(key))
+        menu.addSeparator()
+        add = menu.addAction("Add ChatGPT account…", lambda: c.sign_in())
+        add.setEnabled(not c.streaming)
+        if c.auth.active:
+            menu.addAction("Sign out", c.sign_out)
 
     def _connect(self):
         c = self.control
         key = c.auth.active
-        if not key and self.account.currentIndex() >= 0:
-            key = self.account.currentData()
+        if not key and c.auth.accounts:
+            if len(c.auth.accounts) > 1:
+                self.account.showMenu()
+                return
+            key = c.auth.accounts[0][0]
         c.sign_in(key)
 
     def _set_low(self, checked):
         self.control.low = checked
+
+    def _mode_changed(self, index):
+        c = self.control
+        c.select_target(c.bridge.targets()[-1][0] if index else None)
+
+    def _target_changed(self, index):
+        self.control.select_target(self.target.itemData(index))
+
+    def _show_text(self, title, text):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        layout = QVBoxLayout(dialog)
+        content = QPlainTextEdit()
+        content.setReadOnly(True)
+        content.setPlainText(text)
+        layout.addWidget(content)
+        _row(layout, _button("Copy", lambda: QApplication.clipboard().setText(content.toPlainText())),
+             _button("Close", dialog.close))
+        dialog.resize(580, 400)
+        dialog.open()
+
+    def _review(self):
+        try:
+            text = self.control.review()
+        except ValueError as exc:
+            text = str(exc)
+        else:
+            if self.control.can_fix:
+                try:
+                    repair = self.control.review(fix=True)
+                except ValueError as exc:
+                    repair = str(exc)
+                text += "\n\nFix with AI\n" + repair
+        self._show_text("Review model context", text)
+
+    def _code(self):
+        for turn in reversed(self.control.session.current.turns):
+            if turn.code:
+                self._show_text("Generated WATCAD Python", turn.code)
+                break
 
     def _checks_changed(self):
         self.confirm.setEnabled(self.credits.isChecked() and self.limit.isChecked())
@@ -280,7 +368,7 @@ class ChatPanel(QWidget):
         c = self.control
         c.session.current.draft = self.editor.toPlainText()
         self.send.setEnabled(c.ready and bool(c.session.current.draft.strip()))
-        self.clear.setEnabled(bool(c.session.current.turns or c.session.current.draft))
+        self.clear.setEnabled(not c.file_pending and bool(c.session.current.turns or c.session.current.draft))
 
     def _clear(self):
         chat = self.control.session.current
@@ -336,32 +424,25 @@ class ChatPanel(QWidget):
         session, chat = c.session, c.session.current
         logged_in = bool(auth.active)
         if auth.busy:
-            status = "Continue in your browser…" if auth.signing_in else "Checking account…"
+            status = "Continue in your browser…" if auth.signing_in else "Checking sign-in…"
         elif not logged_in:
-            status = "Sign in to start a chat"
+            status = "Signed out"
+        elif c.blocked == "auth":
+            status = "Sign-in required"
         elif not auth.granted:
             status = "Signed in · Plan access required"
         elif c.loading:
-            status = "Loading ChatGPT models…"
+            status = "Signed in · Loading models…"
         elif c.blocked:
-            status = "ChatGPT plan · Sending paused"
-        elif not c.confirmed:
-            status = "Signed in · ChatGPT plan enabled"
+            status = "Signed in · Sending paused"
         else:
-            status = "Using ChatGPT plan" + (" · Generating…" if c.streaming else "")
+            status = "Signed in" + (" · Generating…" if c.streaming else "")
         self.status.setText(status)
         self.error.setText(c.error)
         self.error.setVisible(bool(c.error))
         self.cancel_login.setVisible(auth.signing_in)
-        self.account.clear()
-        for key, name in auth.accounts:
-            self.account.addItem(name, key)
-        self.account.addItem("Add ChatGPT account…", None)
-        self.account.setCurrentIndex(self.account.findData(auth.active) if logged_in else 0)
-        self.account.setVisible(bool(auth.accounts))
-        self.account.setEnabled(not (auth.busy or c.streaming))
-        self.logout.setVisible(logged_in)
-        self.logout.setEnabled(not auth.busy)
+        self.account.setVisible(not auth.busy and (logged_in or bool(auth.accounts)))
+        self.account.setEnabled(not c.file_pending)
         self.sign_in.setVisible(not auth.busy and (not auth.granted or c.blocked in ("denied", "auth")))
         self.sign_in.setText("Continue with ChatGPT" if not logged_in else
                              "Enable plan usage" if not auth.granted else "Sign in again")
@@ -390,6 +471,23 @@ class ChatPanel(QWidget):
             self.limit.setChecked(False)
         self._checks_changed()
         self.check.setVisible(bool(check_key))
+        self.mode.setVisible(c.bridge is not None)
+        self.mode.setEnabled(not c.streaming and not auth.busy)
+        self.mode.setCurrentIndex(int(bool(c.target)))
+        self.target.clear()
+        for key, name in c.targets:
+            self.target.addItem(name, key)
+        self.target.setCurrentIndex(self.target.findData(c.target))
+        for widget in (self.target, self.review):
+            widget.setVisible(bool(c.target))
+            widget.setEnabled(not c.streaming and not auth.busy)
+        self.model_notice.setVisible(bool(c.target))
+        self.editor.setPlaceholderText("Describe a model change…" if c.target else "Message…")
+        self.transcript.setPlaceholderText("Describe a part or edit." if c.target else
+                                           "Ask a question. Only your text and recent chat history are sent.")
+        self.code.setVisible(any(turn.code for turn in chat.turns))
+        self.fix.setVisible(c.can_fix)
+        self.fix.setEnabled(c.ready)
         self.history.clear()
         for i, item in enumerate(session.chats, 1):
             self.history.addItem(f"{i}   {item.title}")
@@ -405,9 +503,10 @@ class ChatPanel(QWidget):
         self.editor.setEnabled(logged_in)
         self.transcript.display(chat)
         self.send.setEnabled(c.ready and bool(chat.draft.strip()))
-        self.stop.setEnabled(c.streaming)
+        self.stop.setEnabled(c.streaming and not c.file_pending)
         self.copy.setEnabled(any(turn.answer for turn in chat.turns))
-        self.clear.setEnabled(bool(chat.turns or chat.draft))
+        self.clear.setEnabled(not c.file_pending and bool(chat.turns or chat.draft))
+        self.end.setEnabled(not c.file_pending)
         count = len(chat.context()) // 2
         omitted = len(chat.turns) - int(c.streaming) - count
         self.omitted.setText(f"Next message · {count} recent exchanges included, {omitted} omitted.")

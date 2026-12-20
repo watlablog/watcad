@@ -49,6 +49,7 @@ class AIChatDock(QDockWidget):
             # No authentication, network operations or credential lookup on CAD startup.
             from .panel import ChatPanel
 
+            self.model_bridge = getattr(self.parentWidget(), "model_bridge", None)
             self.panel = ChatPanel(self)
             self.setWidget(self.panel)
             self.panel.hide_requested.connect(self.close)

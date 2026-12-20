@@ -1,11 +1,13 @@
 """Connect an explicitly chosen ChatGPT registration to an in-memory conversation."""
 
+from copy import deepcopy
 from time import monotonic
 
 from PySide6.QtCore import QObject, Signal
 
 from .auth import AuthManager
 from .client import ResponsesClient
+from . import modeling
 from .session import ChatSession, Turn
 
 
@@ -13,7 +15,7 @@ class ChatController(QObject):
     changed = Signal()
     delta = Signal(str)
 
-    def __init__(self, parent=None, *, auth=None, client=None):
+    def __init__(self, parent=None, *, auth=None, client=None, bridge=None):
         super().__init__(parent)
         self.auth = auth or AuthManager(self)
         self.client = client or ResponsesClient(self)
@@ -28,6 +30,9 @@ class ChatController(QObject):
         self.blocked = ""
         self.loading = False
         self._started = None
+        self._running = False
+        self.bridge = bridge
+        self.targets = []
         self._closed = False
         self.auth.changed.connect(self._auth_changed)
         self.auth.error.connect(self._auth_error)
@@ -35,10 +40,65 @@ class ChatController(QObject):
         self.client.delta.connect(self._append)
         self.client.finished.connect(self._completed)
         self.client.failed.connect(self._failed)
+        if bridge:
+            bridge.changed.connect(self._targets_changed)
+            bridge.finished.connect(self._job_finished)
+            bridge.stop_requested.connect(self.stop)
 
     @property
     def streaming(self):
-        return self._started is not None
+        return self._started is not None or self._running
+
+    @property
+    def target(self):
+        return self.session.scope
+
+    @property
+    def can_fix(self):
+        turns = self.session.current.turns
+        return bool(self.target and turns and turns[-1].diagnostic and turns[-1].code)
+
+    @property
+    def file_pending(self):
+        return self._running and self.session.current.turns[-1].file_action
+
+    def _targets_changed(self):
+        if self._closed or self.streaming or not self.target:
+            return
+        targets = self.bridge.targets()
+        if targets != self.targets or self.target not in dict(targets):
+            self.targets = targets
+            if self.target not in dict(targets):
+                self.session.switch(targets[-1][0])
+            self.changed.emit()
+
+    def select_target(self, key):
+        if self.streaming or not self.bridge:
+            return
+        if key is not None:
+            self.targets = self.bridge.targets()
+            if key not in dict(self.targets):
+                key = self.targets[-1][0]
+        self.session.switch(key)
+        self.changed.emit()
+
+    def _model_request(self, chat, fix):
+        # Selection aliases (s1, s2, …) may mean something else after a click.
+        # Compare exact local identities as well as the visible, rounded summary.
+        # The revision and document key must never enter a request or Review.
+        context = self.bridge.context(self.target)
+        revision = getattr(self.bridge, "revision", None)
+        stamp = (self.target, revision() if revision and self.target != "new" else None,
+                 deepcopy(context))
+        if fix and stamp != chat.repair_target:
+            raise ValueError("The Part or selection has changed. Review the target and send a new instruction.")
+        return modeling.prepare(chat, context, fix=fix), stamp
+
+    def review(self, *, fix=False):
+        if not self.target or self.streaming or (fix and not self.can_fix):
+            return ""
+        request, _ = self._model_request(self.session.current, fix)
+        return request.review()
 
     @property
     def eligible(self):
@@ -84,6 +144,7 @@ class ChatController(QObject):
                 self._reset_access()
                 self._key = key
                 self.session = self._sessions.setdefault(key, ChatSession()) if key else ChatSession()
+                self._targets_changed()
             if not self.auth.granted:
                 self._reset_access()
             elif self.eligible and self.auth.token and not (
@@ -130,25 +191,50 @@ class ChatController(QObject):
             self.low = self.model.low
             self.changed.emit()
 
-    def send(self):
+    def send(self, *, fix=False):
         chat = self.session.current
-        if not self.ready or not chat.draft.strip():
+        if not self.ready or (fix and not self.can_fix) or (not fix and not chat.draft.strip()):
             return
         # A refresh can rotate or revoke the grant. Require another explicit
         # Send after an asynchronous refresh. Never replay an old request.
         if not self.auth.ensure_valid() or not self.ready or not self.auth.token:
             return
-        messages = chat.context()
-        messages.append({"role": "user", "content": chat.draft})
-        chat.turns.append(Turn(chat.draft))
-        chat.draft = ""
+        options = {}
+        if self.target:
+            try:
+                request, stamp = self._model_request(chat, fix)
+                self.bridge.begin(self.target)
+            except ValueError as exc:
+                self.error = str(exc)
+                self.changed.emit()
+                return
+            chat.repair_target = stamp
+            previous = chat.turns[-1] if chat.turns else None
+            task = previous.task if previous else 0
+            if not fix and not (previous and previous.clarification):
+                task += 1
+            turn = Turn("Fix with AI" if fix else chat.draft, task=task, prompt=request.prompt)
+            messages = request.messages
+            options["model_instructions"] = request.instructions
+        else:
+            turn = Turn(chat.draft)
+            messages = chat.context()
+            messages.append({"role": "user", "content": chat.draft})
+        chat.turns.append(turn)
+        if not fix:
+            chat.draft = ""
         self._started = monotonic()
         self.error = ""
         self.changed.emit()
-        self.client.send(self.auth.token, self.model, messages, self.low)
+        if self._started is None:
+            return  # A synchronous Stop or sign-out vetoed this request.
+        try:
+            self.client.send(self.auth.token, self.model, messages, self.low, **options)
+        except (RuntimeError, ValueError):
+            self._failed("other", "Could not start the ChatGPT request.", None)
 
     def _append(self, text):
-        if self.streaming:
+        if self._started is not None and not self.target:
             self.session.current.turns[-1].answer += text
             self.delta.emit(text)
 
@@ -160,7 +246,10 @@ class ChatController(QObject):
         turn.usage = self.session.usage.record(response, elapsed)
 
     def _completed(self, response):
-        if not self.streaming:
+        if self._started is None:
+            return
+        if self.target:
+            self._dispatch(response)
             return
         if self.session.current.turns[-1].answer:
             self._finish("Completed", response)
@@ -169,11 +258,71 @@ class ChatController(QObject):
             self.error = "ChatGPT returned no text."
         self.changed.emit()
 
+    def _dispatch(self, response):
+        turn = self.session.current.turns[-1]
+        try:
+            operation = modeling.operation(response)
+        except ValueError as exc:
+            self._failed("other", str(exc), response)
+            return
+        args = operation.arguments
+        if operation.name == "request_clarification":
+            turn.answer = args["question"]
+            turn.clarification = True
+            self._finish("Completed", response)
+            self.bridge.release()
+            self.changed.emit()
+            return
+        # The inference attempt has ended; the local job is cancellable and
+        # can finish synchronously (e.g. a cancelled native file dialog).
+        self._finish("Checking", response)
+        self._running = True
+        turn.file_action = operation.name == "request_file_action"
+        turn.code = args.get("code", "")
+        self.changed.emit()
+        if not self._running:
+            return
+        try:
+            if turn.file_action:
+                self.bridge.release()
+                self.bridge.file_action(args["action"], name=args["name"])
+            else:
+                self.bridge.run(turn.code, args["requirements"], args["defaults"], prompt=turn.prompt)
+        except ValueError as exc:
+            self.bridge.release()
+            self._job_finished(False, str(exc))
+
+    def _job_finished(self, success, summary):
+        if not self._running or self._closed:
+            return
+        self._running = False
+        turn = self.session.current.turns[-1]
+        turn.answer = summary
+        # Local reports may mention user-defined tree labels. A fresh, sanitized
+        # context describes the resulting geometry in the next request.
+        turn.summary = "Model updated."
+        turn.status = "Completed" if success else "Failed"
+        if not success and summary.startswith("Preview canceled"):
+            turn.status = "Stopped"
+        elif not success and turn.code:
+            turn.diagnostic = modeling.diagnostic(summary)
+        if success and (self.target == "new" or turn.file_action):
+            self.targets = self.bridge.targets()
+            key = self.targets[-1][0]
+            if self.target == "new" and turn.code and key != "new":
+                self.session.created(key)
+            else:
+                self.session.switch(key)
+        self._targets_changed()
+        self.changed.emit()
+
     def _failed(self, category, message, response):
-        if not (self.loading or self.streaming):
+        if not self.loading and self._started is None:
             return
         if self.streaming:
             self._finish("Failed", response)
+            if self.target:
+                self.bridge.release()
         self.loading = False
         if category in ("limit", "unavailable", "auth", "denied"):
             self.blocked = category
@@ -183,8 +332,14 @@ class ChatController(QObject):
 
     def stop(self):
         if self.streaming:
-            self._finish("Stopped")
+            if self._running:
+                self._running = False
+                self.session.current.turns[-1].status = "Stopped"
+            else:
+                self._finish("Stopped")
             self.client.cancel()
+            if self.target:
+                self.bridge.stop()
             self.changed.emit()
 
     def clear(self):
@@ -204,6 +359,7 @@ class ChatController(QObject):
 
     def shutdown(self):
         self._closed = True
+        self.stop()
         self._started = None
         self.loading = self.confirmed = False
         self.client.cancel()

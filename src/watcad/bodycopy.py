@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 
+from . import codehistory
 from .dependencies import DependencyGraph
 from .document import PartDocument, evaluate
 from .external import CIRCLE_POINTS
@@ -71,6 +72,7 @@ def _members(document, ids):
                           order=document.order.copy(),
                           solids={f["solid_id"]: document.solids[f["solid_id"]] for f in features if "solid_id" in f})
     result.retain_order()
+    result.source_versions = codehistory.transfer(document, result)
     return result
 
 
@@ -283,6 +285,7 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
     for key, props in source.appearance.items():
         key = topology(key) if key[0] in TOPOLOGY else (key[0], ids[key[1]])
         draft.appearance[key] = props.copy()
+    draft.source_versions.extend(codehistory.transfer(source, draft, ids))
     return by_id
 
 
@@ -350,6 +353,8 @@ def _quarantine(draft, owner, members, clipboard, original, issues, failure):
     draft.bodies = [b for b in draft.bodies if b["id"] not in members or b["id"] == owner]
     draft.sketches = [s for s in draft.sketches if s.get("body_id", 0) not in members]
     draft.features = [f for f in draft.features if f["body_id"] not in members]
+    # Pending members keep their own source until repair or conversion to Solid.
+    draft.source_versions = codehistory.transfer(draft, draft, exclude_bodies=members)
     draft.retain_order()
     for key in source.appearance:
         draft.appearance.pop(key)

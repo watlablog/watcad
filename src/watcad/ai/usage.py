@@ -19,6 +19,12 @@ class Usage:
     total: int | None
 
 
+def task_total(usages):
+    """Missing measurements remain visible even when some attempts succeeded."""
+    values = [u.total for u in usages if u is not None and u.total is not None]
+    return (sum(values) if values else None), len(values) < len(usages)
+
+
 class UsageTracker:
     """One tracker per account. Each request has exactly one terminal transition."""
 

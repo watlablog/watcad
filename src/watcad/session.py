@@ -24,11 +24,15 @@ def _now():
 def _objects(document):
     """Use the same JSON types for change records as for the live definition."""
     from .partcodec import encode_document
-    model, appearance = encode_document(document)
+    model, appearance = encode_document(document, include_sources=False)
     objects = {}
     for kind, collection in (("body", "bodies"), ("sketch", "sketches"),
                              ("feature", "features"), ("measure", "measures")):
         for item in model.get(collection, ()):
+            if kind == "body" and "pending" in item:
+                # Pending payloads also contain their own model. Keep Python
+                # text out of the change log and of later As Result repairs.
+                item["pending"]["model"].pop("source_versions", None)
             objects[kind, item["id"]] = item
     for item in appearance:
         objects["appearance", json.dumps(item["key"])] = item["properties"]
@@ -121,10 +125,19 @@ class DocumentSession:
                     if added and min(added) < self.sketch_next.get(ident, 1):
                         raise ValueError("This change would reuse a sketch ID.")
             revision = _id() if changed else self.model_revision
-        self.operations.append({
+        operation = {
             "operation_id": _id(), "at": _now(), "actor": "user", "action": action,
             "before": self.model_revision, "after": revision, "targets": targets,
-        })
+        }
+        if action == "commit" and current.source_versions:
+            known = {(s["source_id"], s["version"]) for s in previous.source_versions}
+            added = [[s["source_id"], s["version"]] for s in current.source_versions
+                     if (s["source_id"], s["version"]) not in known]
+            if added:
+                # Link all shared outputs to one operation. A code-only edit
+                # does not invalidate the design revision used by assemblies.
+                operation["source_versions"] = added
+        self.operations.append(operation)
         self.model_revision = revision
 
 
@@ -145,6 +158,9 @@ def _schema_version(model, operations, validation):
     """Old readers may only rebuild single connected, positive bodies in ID order."""
     from .document import BOOLEAN_KINDS, MEASURE_NAMES
 
+    if ("source_versions" in model or any("source_versions" in op for op in operations)
+            or any("source_versions" in b["pending"]["model"] for b in model["bodies"] if "pending" in b)):
+        return 5
     if ("measures" in model or set(MEASURE_NAMES.values()).intersection(model["name_counters"])
             or any(t["kind"] == "measure" for op in operations for t in op["targets"])):
         return 4
@@ -284,6 +300,7 @@ def _validate_record(record):
         raise ValueError("Invalid change log.")
     previous = None
     ids = set()
+    source_numbers = {}
     for op in operations:
         if (not _valid_id(op["operation_id"]) or op["operation_id"] in ids
                 or not _timestamp(op["at"]) or op["actor"] != "user"
@@ -294,6 +311,15 @@ def _validate_record(record):
             raise ValueError("Invalid change history.")
         ids.add(op["operation_id"])
         previous = op["after"]
+        if "source_versions" in op:
+            links = op["source_versions"]
+            if op["action"] != "commit" or not isinstance(links, list) or not links:
+                raise ValueError("Invalid Python source operation.")
+            for link in links:
+                if (not isinstance(link, list) or len(link) != 2 or not _valid_id(link[0])
+                        or type(link[1]) is not int or not source_numbers.get(link[0], 0) < link[1] < 2**63):
+                    raise ValueError("Invalid Python source link.")
+                source_numbers[link[0]] = link[1]
         for target in op["targets"]:
             kind = target["kind"]
             if kind == "appearance":

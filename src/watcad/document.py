@@ -129,6 +129,8 @@ class PartDocument:
     order: list[int] = field(default_factory=list)
     # Annotations share the Part's IDs, but are never steps in a body's history.
     measures: list[dict] = field(default_factory=list)
+    # Inert approved scripts travel with the same revision as their outputs.
+    source_versions: list[dict] = field(default_factory=list)
 
     def clone(self):
         return deepcopy(self)
@@ -659,11 +661,17 @@ class History:
         return (self.document, self.snapshot, self.active_body_id,
                 self.hidden_bodies.copy(), self.session.model_revision)
 
-    def commit(self, document, snapshot, *, activate=None):
+    def commit(self, document, snapshot, *, activate=None, source=None):
         bodies = {b["id"] for b in document.bodies if "pending" not in b}
         if activate is not None and activate not in bodies:
             raise ValueError("The requested work body does not exist.")
         resolved = _resolved_document(document, snapshot)
+        prior = self.document.source_versions
+        if prior and resolved.source_versions[:len(prior)] != prior:
+            raise ValueError("A saved Python source cannot be overwritten. Add a new version.")
+        if source is not None:
+            from .codehistory import add_version
+            add_version(self, resolved, source)
         entry = self._entry()
         self.session.record("commit", self.document, resolved)
         self.session.remember_ids(resolved)

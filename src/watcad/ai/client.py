@@ -1,4 +1,4 @@
-"""Asynchronous, text-only ChatGPT plan traffic. No ambient credentials."""
+"""Asynchronous ChatGPT plan traffic. Only explicit Model turns expose CAD tools."""
 
 from dataclasses import dataclass
 import json
@@ -77,7 +77,8 @@ class ResponsesClient(QObject):
     def list_models(self, token: str):
         self._request(token, "models")
 
-    def send(self, token: str, model: Model, messages: list[dict[str, str]], low: bool = False):
+    def send(self, token: str, model: Model, messages: list[dict[str, str]], low: bool = False,
+             *, model_instructions: str | None = None):
         if not messages or not all(
             isinstance(item, dict) and item.keys() == {"role", "content"}
             and item["role"] in ("user", "assistant") and isinstance(item["content"], str)
@@ -85,6 +86,10 @@ class ResponsesClient(QObject):
         ):
             raise ValueError("Only user and assistant text can be sent.")
         body = {"model": model.slug, "input": messages, "store": False, "stream": True}
+        if model_instructions:
+            from .modeling import TOOLS
+            body.update(instructions=model_instructions, tools=TOOLS, tool_choice="required",
+                        parallel_tool_calls=False)
         if low and model.low:
             body["reasoning"] = {"effort": "low"}
         self._request(token, "responses", body)

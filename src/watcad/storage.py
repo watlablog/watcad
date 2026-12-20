@@ -1,6 +1,7 @@
 """Single-file WATCAD part storage. Only closed, verified images reach the destination."""
 
 from contextlib import closing, contextmanager, suppress
+from copy import deepcopy
 from dataclasses import dataclass
 import fcntl
 import hashlib
@@ -14,7 +15,7 @@ import tempfile
 from uuid import UUID
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -32,8 +33,26 @@ _SCHEMA_V1 = (
     'relative_path TEXT NOT NULL, model_revision TEXT NOT NULL, occurrence_path TEXT, element_key TEXT) STRICT',
 )
 _SCHEMA_V2 = (*_SCHEMA_V1, "CREATE TABLE solids (solid_id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT")
-# Versions 3 and 4 extend the typed model payload with Booleans and measures.
-_SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, SCHEMA_VERSION: _SCHEMA_V2}
+# A pending repair has its own local element namespace. Scope zero is the live
+# model. Every other scope is the ID of a pending Body in that model.
+_SCHEMA_V5 = (*_SCHEMA_V2,
+    "CREATE TABLE code_sources (scope INTEGER NOT NULL, source_id TEXT NOT NULL, "
+    "current_version INTEGER NOT NULL, version_count INTEGER NOT NULL CHECK(version_count>0), "
+    "PRIMARY KEY(scope,source_id), FOREIGN KEY(scope,source_id,current_version) "
+    "REFERENCES code_versions(scope,source_id,version) DEFERRABLE INITIALLY DEFERRED) STRICT",
+    "CREATE TABLE code_versions (scope INTEGER NOT NULL, source_id TEXT NOT NULL, "
+    "version INTEGER NOT NULL CHECK(version>0), position INTEGER NOT NULL, api_version INTEGER NOT NULL, "
+    "origin TEXT NOT NULL CHECK(origin IN ('python','ai')), code TEXT NOT NULL, "
+    "partial INTEGER NOT NULL CHECK(partial IN (0,1)), outputs TEXT NOT NULL, "
+    "binding_count INTEGER NOT NULL CHECK(binding_count>0), PRIMARY KEY(scope,source_id,version), "
+    "UNIQUE(scope,position), FOREIGN KEY(scope,source_id) REFERENCES code_sources(scope,source_id)) STRICT",
+    "CREATE TABLE code_bindings (scope INTEGER NOT NULL, source_id TEXT NOT NULL, "
+    "version INTEGER NOT NULL, position INTEGER NOT NULL, kind TEXT NOT NULL, "
+    "element_id INTEGER NOT NULL, line INTEGER NOT NULL, role TEXT NOT NULL, "
+    "PRIMARY KEY(scope,source_id,version,position), FOREIGN KEY(scope,source_id,version) "
+    "REFERENCES code_versions(scope,source_id,version)) STRICT",
+)
+_SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, 4: _SCHEMA_V2, 5: _SCHEMA_V5}
 
 
 class StorageError(ValueError):
@@ -149,6 +168,98 @@ def _decode(text):
     return json.loads(text, parse_float=_number, parse_constant=_number, object_pairs_hook=_unique_object)
 
 
+def _code_scopes(model):
+    if not isinstance(model, dict):
+        raise StorageError("Invalid Python source model.")
+    scopes = {0: model}
+    for body in model.get("bodies", ()):
+        if "pending" in body:
+            owner = body["id"]
+            if (type(owner) is not int or owner <= 0 or owner in scopes
+                    or not isinstance(body["pending"]["model"], dict)):
+                raise StorageError("Invalid pending Python source scope.")
+            scopes[owner] = body["pending"]["model"]
+    return scopes
+
+
+def _write_code(db, model):
+    """Keep only the ordered revision keys in the model. No source text in JSON."""
+    payload = deepcopy(model)
+    for scope, part in _code_scopes(payload).items():
+        if "code_index" in part:
+            raise StorageError("Unexpected Python source index.")
+        revisions = part.pop("source_versions", ())
+        if not revisions:
+            continue
+        index, groups = [], {}
+        for row in revisions:
+            ident, number = row["source_id"], row["version"]
+            index.append([ident, number])
+            groups.setdefault(ident, []).append(number)
+        part["code_index"] = index
+        db.executemany("INSERT INTO code_sources VALUES (?,?,?,?)", (
+            (scope, ident, numbers[-1], len(numbers)) for ident, numbers in groups.items()))
+        for i, row in enumerate(revisions):
+            key = scope, row["source_id"], row["version"]
+            bindings = row["bindings"]
+            if any(type(b["id"]) is not int or type(b["line"]) is not int for b in bindings):
+                raise StorageError("Invalid Python source binding.")
+            db.execute("INSERT INTO code_versions VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (*key, i, row["api_version"], row["origin"], row["code"],
+                        row["partial"], _encode(row["outputs"]), len(bindings)))
+            db.executemany("INSERT INTO code_bindings VALUES (?,?,?,?,?,?,?,?)", (
+                (*key, j, b["kind"], b["id"], b["line"], b["role"]) for j, b in enumerate(bindings)))
+    return payload
+
+
+def _read_code(db, model):
+    """Rejoin inert rows and reject missing tails, gaps, reordering and orphans."""
+    scopes = _code_scopes(model)
+    indices = {}
+    for scope, part in scopes.items():
+        if "source_versions" in part:
+            raise StorageError("Inline Python source is not supported.")
+        keys = part.pop("code_index", [])
+        if not isinstance(keys, list) or any(
+                not isinstance(k, list) or len(k) != 2 or type(k[1]) is not int for k in keys):
+            raise StorageError("Invalid Python source index.")
+        indices[scope] = keys
+    groups = {}
+    records = {}
+    for scope, ident, version, pos, api, origin, code, partial, outputs, count in db.execute(
+            "SELECT * FROM code_versions ORDER BY scope,position"):
+        _check_id(ident)
+        part = scopes[scope]
+        rows = part.setdefault("source_versions", [])
+        if (pos != len(rows) or pos >= len(indices[scope])
+                or indices[scope][pos] != [ident, version]):
+            raise StorageError("Invalid Python source version order.")
+        last, n = groups.get((scope, ident), (0, 0))
+        if version <= last:
+            raise StorageError("Non-increasing Python source version.")
+        groups[scope, ident] = version, n + 1
+        bindings = []
+        records[scope, ident, version] = bindings, count
+        rows.append(dict(source_id=ident, version=version, api_version=api, origin=origin, code=code,
+                         partial=bool(partial), outputs=_decode(outputs), bindings=bindings))
+    if (len(records) != sum(map(len, indices.values())) or groups != {
+            (s, i): (v, n) for s, i, v, n in db.execute("SELECT * FROM code_sources")}):
+        raise StorageError("Incomplete Python source history.")
+    for scope, ident, version, pos, kind, item, line, role in db.execute(
+            "SELECT * FROM code_bindings ORDER BY scope,source_id,version,position"):
+        bindings, count = records[scope, ident, version]
+        if pos != len(bindings) or pos >= count:
+            raise StorageError("Invalid Python source binding order.")
+        bindings.append(dict(kind=kind, id=item, line=line, role=role))
+    if any(len(items) != count for items, count in records.values()):
+        raise StorageError("Incomplete Python source bindings.")
+    for part in scopes.values():
+        for source in part.get("source_versions", ()):
+            outputs = {(o["kind"], o["id"]) for o in source["outputs"]}
+            if outputs != {(b["kind"], b["id"]) for b in source["bindings"]}:
+                raise StorageError("A Python binding does not match its source outputs.")
+
+
 def _serialize(record):
     _check_record(record)
     version = record["metadata"]["schema_version"]
@@ -167,7 +278,10 @@ def _serialize(record):
             db.execute("INSERT INTO document VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
                        [*(doc[k] for k in _FIELDS), _encode(extra)])
             for key in _SECTIONS:
-                db.execute(f"INSERT INTO {key} VALUES (1, ?)", (_encode(record[key]),))
+                section = record[key]
+                if key == "model" and version >= 5:
+                    section = _write_code(db, section)
+                db.execute(f"INSERT INTO {key} VALUES (1, ?)", (_encode(section),))
             for i, operation in enumerate(record["operations"]):
                 oid = operation["operation_id"]
                 fields = {k: v for k, v in operation.items() if k not in ("operation_id", "targets")}
@@ -201,6 +315,8 @@ def _deserialize(image):
             raise StorageError("Unsupported or damaged WATCAD file structure.")
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise StorageError("The part failed the database integrity check.")
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise StorageError("The part contains an orphaned record.")
         if db.execute('SELECT 1 FROM "references" LIMIT 1').fetchone():
             raise StorageError("External documents are not supported by this version.")
 
@@ -227,6 +343,8 @@ def _deserialize(image):
             record[key] = _decode(data)
         if version >= 2:
             record["solids"] = dict(db.execute("SELECT solid_id, payload FROM solids"))
+        if version >= 5:
+            _read_code(db, record["model"])
         _check_record(record, file_version=version)
         return record
 

@@ -1,4 +1,4 @@
-"""In-memory text only. No reference to any WATCAD document or selection."""
+"""In-memory conversations, isolated by account, mode and opaque runtime document key."""
 
 from dataclasses import dataclass, field
 
@@ -14,12 +14,20 @@ class Turn:
     answer: str = ""
     status: str = "Generating"
     usage: Usage | None = None
+    task: int = 0
+    prompt: str = ""
+    code: str = ""
+    diagnostic: str = ""
+    summary: str = ""
+    clarification: bool = False
+    file_action: bool = False
 
 
 @dataclass
 class Chat:
     turns: list[Turn] = field(default_factory=list)
     draft: str = ""
+    repair_target: tuple | None = field(default=None, repr=False)
 
     @property
     def title(self):
@@ -32,13 +40,15 @@ class Chat:
         messages = []
         remaining = MAX_HISTORY_CHARS
         for turn in reversed(self.turns):
-            if turn.status != "Completed":
+            if turn.status != "Completed" or turn.file_action:
                 continue
-            remaining -= len(turn.question) + len(turn.answer)
+            answer = turn.summary or turn.answer
+            question = turn.prompt if turn.code else turn.question
+            remaining -= len(question) + len(answer)
             if remaining < 0 or len(messages) == 2 * MAX_PAIRS:
                 break
-            messages.extend(({"role": "assistant", "content": turn.answer},
-                             {"role": "user", "content": turn.question}))
+            messages.extend(({"role": "assistant", "content": answer},
+                             {"role": "user", "content": question}))
         messages.reverse()
         return messages
 
@@ -48,6 +58,26 @@ class ChatSession:
         self.chats = [Chat()]
         self.index = 0
         self.usage = UsageTracker()
+        self.scope = None  # Chat mode; Model mode uses "new" or the target's runtime key.
+        self._inactive = {}
+
+    def switch(self, scope):
+        if self.scope == scope:
+            return
+        self._inactive[self.scope] = self.chats, self.index
+        self.chats, self.index = self._inactive.pop(scope, ([Chat()], 0))
+        self.scope = scope
+
+    def created(self, key):
+        """Only the current New Part task follows its newly created document."""
+        chat = self.current
+        task = chat.turns[-1].task
+        turns = [turn for turn in chat.turns if turn.task == task]
+        chat.turns = [turn for turn in chat.turns if turn.task != task]
+        new_chat = Chat(turns, chat.draft)
+        chat.draft = ""
+        self.switch(key)
+        self.chats[self.index] = new_chat
 
     @property
     def current(self):

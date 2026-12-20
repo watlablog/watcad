@@ -32,6 +32,26 @@ class _MeasureJob:
 
 
 @dataclass
+class _ScriptJob:
+    document: object
+    code: str
+    options: dict
+
+    def run(self, evaluator):
+        from .cadscript import execute
+        from .scriptmodel import verify
+
+        new = self.options.pop("new")
+        intent = self.options.pop("intent")
+        initial = evaluator(self.document) if new else None
+        before = self.document.clone()
+        draft, snapshot, bindings, report = execute(
+            self.document, self.code, evaluator=evaluator, **self.options)
+        verify(before, draft, snapshot, bindings, report, self.options, intent)
+        return draft, snapshot, bindings, report, initial
+
+
+@dataclass
 class _BodyJob:
     action: str
     draft: object
@@ -75,7 +95,7 @@ def _modeling_loop(connection):
                 continue
             if isinstance(document, _MeasureJob):
                 result = cache.measure(document.token, document.query, document.restore)
-            elif isinstance(document, _BodyJob):
+            elif isinstance(document, (_BodyJob, _ScriptJob)):
                 result = document.run(cache.evaluate)
             elif isinstance(document, Path):
                 from .partfile import load_history
@@ -119,6 +139,9 @@ class ModelingProcess:
 
     def body_job(self, action, draft, callback, **options):
         return self._submit(_BodyJob(action, draft, options), callback, None)
+
+    def script(self, document, code, callback, **options):
+        return self._submit(_ScriptJob(document, code, options), callback, None)
 
     def retain_measures(self, snapshots):
         """Drop obsolete solids without competing with edits for the pending job."""

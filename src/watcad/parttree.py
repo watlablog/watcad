@@ -124,6 +124,18 @@ class PartTree(QObject):
     def rebuild(self):
         w = self.window
         doc = w.history.document
+        origins = {}
+        for source in doc.source_versions:
+            for binding in source["bindings"]:
+                # A later parameter edit should not replace the creation marker.
+                origins.setdefault((binding["kind"], binding["id"]), source["origin"])
+
+        def mark_source(row, key):
+            if key in origins:
+                origin = "AI" if origins[key] == "ai" else "Py"
+                row.setText(0, row.text(0) + "   </> " + origin)
+                row.setToolTip(0, (row.toolTip(0) + "\nProperties → Source Code").strip())
+
         self._body_order.clear()
         expanded = {key: item.isExpanded() for key, item in w.items.items()
                     if key[0] in ("feature", "body", "measures")}
@@ -158,6 +170,7 @@ class PartTree(QObject):
             def profile(parent, sketch):
                 key = ("sketch", sketch["id"])
                 row = _row(parent, key, sketch["name"], "Sketch", isolated=any(isolated_inputs(sketch)))
+                mark_source(row, key)
                 w.items.setdefault(key, row)
                 references(row, sketch)
 
@@ -172,6 +185,7 @@ class PartTree(QObject):
                 warning = w.history.snapshot.get("boolean_warnings", {}).get(f["id"])
                 if warning:
                     item.setToolTip(0, warning)
+                mark_source(item, key)
                 if owner in w.manager.active.display_hidden:
                     item.setForeground(0, QColor(HIDDEN))
                 if "sketch_id" in f:
@@ -461,6 +475,9 @@ class PartTree(QObject):
                 solid = kind == "feature" and any(f["id"] == ident and f["kind"] == "Solid"
                                                    for f in w.history.document.features)
                 menu.addAction("Properties" if solid else "Edit", lambda: w._edit_item(item))
+                if not solid and kind in ("feature", "sketch"):
+                    from .codeconsole import element_properties
+                    menu.addAction("Properties", lambda: element_properties(w, key))
             if not pending and kind in ("body", "sketch", "feature", "plane", "measure"):
                 menu.addAction("Parents/Children...", lambda: w.show_parents(key))
             if kind == "feature":
