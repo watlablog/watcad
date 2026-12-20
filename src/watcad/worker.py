@@ -4,6 +4,7 @@ import multiprocessing as mp
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 
 def _sketch_loop(connection):
@@ -24,12 +25,19 @@ def _sketch_loop(connection):
 
 
 @dataclass
+class _MeasureJob:
+    token: str
+    query: dict
+    restore: object = None
+
+
+@dataclass
 class _BodyJob:
     action: str
     draft: object
     options: dict
 
-    def run(self):
+    def run(self, evaluator):
         from . import bodycopy
         from .document import evaluate
         if self.action == "copy":
@@ -46,39 +54,49 @@ class _BodyJob:
                 error = str(exc)
             return bodycopy.capture(self.draft, source, ids), error
         if self.action == "paste":
-            return bodycopy.paste(self.draft, **self.options)
+            return bodycopy.paste(self.draft, evaluator=evaluator, **self.options)
         if self.action == "repair":
-            return bodycopy.repair(self.draft, **self.options)
+            return bodycopy.repair(self.draft, evaluator=evaluator, **self.options)
         raise ValueError("Unknown body command.")
 
 
 def _modeling_loop(connection):
-    from .document import evaluate
+    from .measurecache import MeasureCache
     from .rebuild import RebuildFailure
+    cache = MeasureCache()
     while True:
         try:
             request, (document, recovery_for) = connection.recv()
         except EOFError:
             return
         try:
-            if isinstance(document, _BodyJob):
-                result = document.run()
+            if request is None:
+                cache.retain(document)
+                continue
+            if isinstance(document, _MeasureJob):
+                result = cache.measure(document.token, document.query, document.restore)
+            elif isinstance(document, _BodyJob):
+                result = document.run(cache.evaluate)
             elif isinstance(document, Path):
                 from .partfile import load_history
-                result = load_history(document)
+                result = load_history(document, evaluator=cache.evaluate)
             else:
-                result = evaluate(document, recovery_for=recovery_for)
+                result = cache.evaluate(document, recovery_for=recovery_for)
             connection.send((request, result, None))
         except RebuildFailure as error:
             connection.send((request, None, error.notification()))
         except Exception as error:
             connection.send((request, None, str(error)))
+        finally:
+            # Do not pin the last result or closed Part between requests.
+            document = result = None
 
 
 class ModelingProcess:
     """Polled by Qt; at most one running job and one replaceable queued job."""
     def __init__(self, target=_modeling_loop):
         self._target = target
+        self._retained = frozenset()
         self._start()
         self.counter = 0
         self.running = None
@@ -91,6 +109,7 @@ class ModelingProcess:
         self.process = context.Process(target=self._target, args=(child,), daemon=True)
         self.process.start()
         child.close()
+        self._prune = bool(self._retained)
 
     def submit(self, document, callback, *, recovery_for=None):
         return self._submit(document.clone(), callback, recovery_for)
@@ -101,6 +120,33 @@ class ModelingProcess:
     def body_job(self, action, draft, callback, **options):
         return self._submit(_BodyJob(action, draft, options), callback, None)
 
+    def retain_measures(self, snapshots):
+        """Drop obsolete solids without competing with edits for the pending job."""
+        self._retained = frozenset(s["_measure_token"] for s in snapshots if "_measure_token" in s)
+        self._prune = True
+        self._send()
+
+    def measure(self, snapshot, query, callback, *, document):
+        """Send just the selection. Request its source Part lazily after eviction."""
+        token = snapshot.get("_measure_token")
+        if token is None:
+            token = snapshot["_measure_token"] = uuid4().hex
+        job = _MeasureJob(token, deepcopy(query))
+
+        def received(value, error):
+            if value is not None or error:
+                callback(value, error)
+                return
+            from .measurecache import RestoreGeometry
+            try:
+                job.restore = RestoreGeometry.capture(document(), snapshot)
+            except (KeyError, ValueError, StopIteration) as exc:
+                callback(None, str(exc) or "The measured geometry has changed.")
+                return
+            self._submit(job, callback, None)
+
+        return self._submit(job, received, None)
+
     def _submit(self, candidate, callback, recovery_for):
         self.counter += 1
         self.pending = (self.counter, (candidate, recovery_for))
@@ -109,22 +155,28 @@ class ModelingProcess:
         return self.counter
 
     def _send(self):
-        if self.running is None and self.pending is not None:
-            if self.connection.closed:
-                self._start()
-            self.running, document = self.pending
-            self.pending = None
-            try:
+        if self.running is not None:
+            return
+        if self.connection.closed:
+            if self.pending is None:
+                return
+            self._start()
+        try:
+            if self._prune:
+                self.connection.send((None, (self._retained, None)))
+                self._prune = False
+            if self.pending is not None:
+                self.running, document = self.pending
+                self.pending = None
                 self.connection.send((self.running, document))
-            except (EOFError, OSError):
-                self._failed()
+        except (EOFError, OSError):
+            self._failed()
 
     def _failed(self):
         # A native crash during Open must leave the old document editable.
         # Restart on the next request, never replay the failing input.
         callback = self.callback
         self.close()
-        self.running = None
         if callback:
             callback(None, "The modeling process stopped. The last confirmed part was kept.")
 
@@ -152,6 +204,7 @@ class ModelingProcess:
 
     def close(self):
         self.cancel()
+        self.running = None
         self.connection.close()
         if self.process.is_alive():
             self.process.terminate()

@@ -230,6 +230,11 @@ def test_wireframe_uses_contrasting_defaults_and_preserves_overrides(window):
 
 def test_pick_through_in_wireframe_and_hidden_filters(window):
     v = window.viewport
+    # Isometric projects a hole center onto the rear corner. Confirm that
+    # the front center wins, then separate them to test real occlusion.
+    front = v.pick(*v.qt_position((0, 0, 0)), "point")
+    assert np.allclose(v.data.corner_points[front.index], (10, 10, 10))
+    v.rotate(35, 0)
     interior = v.qt_position((50, 30, 10))
     far_edge = v.qt_position((50, 0, 0))
     far_point = v.qt_position((0, 0, 0))

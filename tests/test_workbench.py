@@ -674,6 +674,9 @@ def test_live_repeat_flyout_and_shift_bypass(window):
     QTest.mouseClick(palette.buttons["point"], Qt.MouseButton.LeftButton)
     QTest.mouseDClick(palette.buttons["point"], Qt.MouseButton.LeftButton)
     assert editor.tool == "point" and editor.repeat and palette.opener.property("repeat")
+    # macOS queues Enter/Leave when the native popup disappears. Deliver
+    # those events before simulating the next move over the sketch origin.
+    QApplication.processEvents()
     move_sketch(editor, [.4, .3])
     assert editor.pick.kind == "origin" and editor.hover == [0, 0]
     QTest.keyPress(editor.view, Qt.Key.Key_Shift)

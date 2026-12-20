@@ -46,7 +46,7 @@ WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準�
 
 ### 以前のバージョンから更新する場合
 
-ブーリアン演算と複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
+計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
 WATCAD を閉じ、ソースの更新後に次のコマンドで一度再ビルドしてください。
 
 ```sh
@@ -62,6 +62,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 | 試したいこと | 操作 |
 |---|---|
 | サンプルを回してみる | `File > Open Four-Hole Sample` を選び、3D 画面を左ドラッグ。ホイールで拡大・縮小 |
+| 穴の間隔を測る | 下部の [Measure Between](docs/manual/measure.md) で短辺側の2穴の縁を選択。中心間は40 mm、両方を `Edge only` にすると隙間は34 mm |
 | 板の厚さを変える | ツリーの `Pad.1` をダブルクリックし、`Length` を `12` mm に変更。`Preview` で確認して `OK` |
 | 部品を一から作る | `File > New Part` で `XY plane` を選んで `Sketch` を開始。[図解付きの作例](docs/manual/tutorial.md)へ |
 | 加工履歴ごと別の部品にコピーする | サンプルのツリーで `PartBody` を選んで ⌘C。`File > New Part` で新しい部品を開き、⌘V |
@@ -85,6 +86,7 @@ uv run --locked --extra gui watcad view --holes 4
 - [マウスとトラックパッド](docs/manual/navigation.md) · [アイコン一覧](docs/manual/icons.md) · [ショートカット](docs/manual/shortcuts.md)
 - [スケッチの作図](docs/manual/sketcher.md) · [押し出しと切削](docs/manual/pad-pocket.md) · [フィレットと面取り](docs/manual/fillet-chamfer.md)
 - [Body の作成](docs/manual/bodies.md) · [ブーリアン演算と領域の選択](docs/manual/boolean.md)
+- [距離・角度・半径・質量の計測と結果の保存](docs/manual/measure.md)
 - [複数部品の表示](docs/manual/windows.md) · [Body のコピーと参照の修復](docs/manual/body-copy.md) · [保存とファイルの互換性](docs/manual/files.md)
 - [操作で困ったとき](docs/manual/troubleshooting.md) · [開発・検証記録](docs/development/verification.md)
 

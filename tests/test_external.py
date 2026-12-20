@@ -25,15 +25,21 @@ def vertex(snapshot, position, owner=0, plane="XY"):
     return external.external_candidate(snapshot, PLANES[plane], "point", index)
 
 
-def test_four_holes_identify_eight_rims_separately_and_skip_seams():
+def test_four_holes_identify_eight_rims_and_their_points_separately():
     snapshot = evaluate(sample_document())
     keys = snapshot["topology_keys"]
-    assert len(set(keys["point"])) == 8 and None not in keys["point"]
+    # Eight plate corners and five distinct picks per rim. Here each
+    # cylindrical seam coincides with one of the four quadrants.
+    assert len(set(keys["point"])) == len(keys["point"]) == 8 + 8 * 5
+    assert None not in keys["point"]
+    assert sum(k[2] == "point" for k in keys["point"]) == 8
     assert len(set(keys["face"])) == 10 and None not in keys["face"]
     rims = [i for i, edge in enumerate(keys["edge"]) if edge and edge[2] == "circle"]
     assert len({keys["edge"][i] for i in rims}) == 8 and keys["edge"].count(None) == 4
     assert sum(e is not None for e in snapshot["edge_refs"]) == 12
     for i in rims:
+        points = [key for key in keys["point"] if key[3] == keys["edge"][i][3]]
+        assert {k[2] for k in points} == set(external.CIRCLE_POINTS) - {"circle-seam"}
         ref = external.external_candidate(snapshot, PLANES["XY"], "edge", i)
         assert ref["geometry"]["radius"] == pytest.approx(3)
         center = external.external_candidate(snapshot, PLANES["XY"], "edge", i, center=True)
@@ -48,6 +54,22 @@ def test_four_holes_identify_eight_rims_separately_and_skip_seams():
     i = keys["edge"].index(None)
     with pytest.raises(ValueError, match="unique"):
         external.external_candidate(snapshot, PLANES["XY"], "edge", i)
+
+
+def test_projected_quadrant_tracks_the_radius_on_a_perpendicular_plane():
+    doc = PartDocument()
+    base = doc.add_sketch({"plane": "XY"}, [circle(10, 12, 10)])
+    pad = doc.add_feature("Pad", base["id"])
+    source = vertex(evaluate(doc), [10, 17, 10], plane="YZ")
+    s = sketch(doc, {"plane": "YZ"})
+    ref = external.attach(s, source)
+    line = sk.add_line(s, [17, 10], [30, 18], auto=False)
+    start, _ = sk.endpoints(s, line)
+    sk.add_constraint(s, "coincident", [start, ref])
+    base["entities"][0]["radius"] = 7.
+    pad["length"] = 15.
+    solved = evaluate(doc)["resolved_sketches"][s["id"]]
+    assert sk.position(solved, start) == pytest.approx([19., 15.])
 
 
 def test_cross_body_circle_follows_parent_and_history_uses_solved_geometry():

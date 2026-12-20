@@ -360,6 +360,13 @@ class Viewport(QtInteractor):
         width, height = self.render_window.GetSize()
         return x * self.interactor.width() / width, (height - y) * self.interactor.height() / height
 
+    def qt_positions(self, points):
+        # Parallel projection is affine. Four VTK calls suffice for every
+        # solid vertex or sketch endpoint in the same view.
+        origin = np.asarray(self.qt_position((0, 0, 0)))
+        basis = np.array([self.qt_position(axis) for axis in np.eye(3)]) - origin
+        return points @ basis + origin
+
     def _display_xy(self, x, y):
         width, height = self.render_window.GetSize()
         return x * width / max(1, self.interactor.width()), height - y * height / max(1, self.interactor.height())
@@ -400,7 +407,7 @@ class Viewport(QtInteractor):
         through = self.render_style == "wireframe" or (self.render_style == "hidden" and not automatic)
         surfaces_only = automatic and self.render_style == "shading"
         if mode in ("all", "point") and not surfaces_only:
-            point = self._pick_point(x, y, through=through)
+            point = self._pick_point(x, y, through=through, automatic=automatic)
             if point is not None or mode == "point":
                 return point
         if mode in ("all", "edge") and not surfaces_only:
@@ -415,18 +422,18 @@ class Viewport(QtInteractor):
             return Selection(self.generation, "face", int(self.data.face_ids[hit[0]])) if hit else None
         return None
 
-    def _pick_point(self, x, y, *, through=False):
+    def _pick_point(self, x, y, *, through=False, automatic=False):
         points = self.data.corner_points
         if not len(points):
             return None
-        # Parallel projection is affine. Project all corners with four VTK
-        # calls, then check occlusion only within the cursor's hit radius.
-        origin = np.asarray(self.qt_position((0, 0, 0)))
-        basis = np.array([self.qt_position(axis) for axis in np.eye(3)]) - origin
-        projected = points @ basis + origin
+        projected = self.qt_positions(points)
         delta = projected - (x, y)
         distances = np.einsum("ij,ij->i", delta, delta)
-        nearby = np.flatnonzero(distances <= POINT_RADIUS ** 2)
+        candidates = distances <= POINT_RADIUS ** 2
+        if automatic:
+            # Keep ordinary rim clicks available for edge and center/axis picks.
+            candidates &= ~self.data.circle_points
+        nearby = np.flatnonzero(candidates)
         if not len(nearby):
             return None
         # Coincident projections (e.g. the top and bottom of a plate) must

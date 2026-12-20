@@ -14,7 +14,7 @@ import tempfile
 from uuid import UUID
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -32,8 +32,8 @@ _SCHEMA_V1 = (
     'relative_path TEXT NOT NULL, model_revision TEXT NOT NULL, occurrence_path TEXT, element_key TEXT) STRICT',
 )
 _SCHEMA_V2 = (*_SCHEMA_V1, "CREATE TABLE solids (solid_id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT")
-# Version 3 extends the typed model payload; the SQLite tables stay unchanged.
-_SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, SCHEMA_VERSION: _SCHEMA_V2}
+# Versions 3 and 4 extend the typed model payload with Booleans and measures.
+_SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, SCHEMA_VERSION: _SCHEMA_V2}
 
 
 class StorageError(ValueError):

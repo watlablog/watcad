@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from .appearance import AppearanceController
 from .booleanui import BooleanPanel, LABELS as BOOLEAN_LABELS
 from .cadview import PLANES, to_world
-from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, tool_icon
+from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, highlight_tool, tool_icon
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
 from .dressupui import DressUpCommand
 from .dressuppanel import DressUpPanel
@@ -26,6 +26,8 @@ from .panels import FeaturePanel
 from .pasteui import BodyCommands
 from .repairui import highlight_isolated
 from .mdi import MdiWorkspace
+from .measurepanel import TITLES, measure_icon
+from .measureui import MeasureCommand, commit_measures
 from .workspace import DocumentManager, WorkspaceSettings
 from .dependencies import Deletion
 from .dependencyui import DeleteDialog, ParentsDialog
@@ -105,6 +107,7 @@ class ViewerWindow(QMainWindow):
         self.feature_view = None
         self.dressup_command = None
         self.boolean_command = None
+        self.measure_command = None
         self.reference_snapshot = None
         self.state = "Idle"
         self.busy = False
@@ -322,6 +325,17 @@ class ViewerWindow(QMainWindow):
         self.style_palette = self._view_palette(menus["View"], "View Mode", VIEW_MODES,
                                                 self.set_render_style)
         self._view_menus = [a for a in menus["View"].actions() if a.menu()]
+        self.measure_actions = {}
+        view.addSeparator()
+        for kind, title in TITLES.items():
+            action = QAction(measure_icon(kind), title, self)
+            action.setData(kind)
+            action.setToolTip(title)
+            action.triggered.connect(lambda checked=False, k=kind: self.start_measure(k))
+            view.addAction(action)
+            menus["Tools"].addAction(action)
+            self.measure_actions[kind] = action
+        menus["Tools"].addSeparator()
         self.sketch_tools.add_settings(view)
         for action in view.actions():
             if action.text():
@@ -376,7 +390,8 @@ class ViewerWindow(QMainWindow):
             self.viewport.cancel_navigation()
             return True
         if (obj is self.viewport and event.type() == QEvent.Type.KeyPress
-                and (self.dressup_command or self.boolean_command) and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+                and (self.dressup_command or self.boolean_command or self.measure_command)
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not self.busy and not event.isAutoRepeat():
                 self.panel.ok.click()
             return True
@@ -462,6 +477,12 @@ class ViewerWindow(QMainWindow):
                 self.feature_view.clear_hover()
         available = has_document and not busy
         idle = self.panel is None and self.state == "Idle"
+        for kind, action in self.measure_actions.items():
+            active = self.measure_command is not None and self.measure_command.kind == kind
+            action.setEnabled(available and (idle or active))
+            highlight_tool(self.view_toolbar.widgetForAction(action), active)
+        if has_document:
+            self.manager.active.measure_layer.refresh()
         self.body_action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and idle and self.part_tree.deletable())
         self.body_commands.refresh()
@@ -735,6 +756,7 @@ class ViewerWindow(QMainWindow):
                         self.part_selection.restore(picks)
                 self._evaluate(self.history.document.work_prefix(owner), refreshed,
                                "Updating the target before the operation…")
+        self.manager.retain_geometry()
 
     def update_title(self):
         self.manager.update_titles()
@@ -745,6 +767,8 @@ class ViewerWindow(QMainWindow):
             return
         if not self.history:
             text = "Ready"
+        elif self.measure_command:
+            text = self.measure_command.prompt()
         elif self.state == "Deleting":
             text = "Review the affected elements before deleting."
         elif self.state == "Dependencies":
@@ -860,6 +884,9 @@ class ViewerWindow(QMainWindow):
 
     def _update_point_markers(self):
         if self.viewport is not None:
+            if self.measure_command:
+                self.viewport.set_point_markers(self.measure_command.mode == "point")
+                return
             # A batch Open can switch documents while the combo is disabled.
             # Leave the Point markers visible on every background part.
             selecting = self.mode_combo.isEnabled() or self.files.active
@@ -872,7 +899,8 @@ class ViewerWindow(QMainWindow):
         return f"Point {index + 1} / {name}    X {x:z.3f}    Y {y:z.3f}    Z {z:z.3f} mm"
 
     def _tree_selected(self, item, previous):
-        if self._syncing or not self.history or not item or isinstance(self.panel, (SketchEditor, BooleanPanel)):
+        if (self._syncing or not self.history or not item or self.measure_command
+                or isinstance(self.panel, (SketchEditor, BooleanPanel))):
             return
         # Right-clicking a different member of the selection moves Qt's
         # current row without changing the selected rows.
@@ -906,6 +934,7 @@ class ViewerWindow(QMainWindow):
         finally:
             self._syncing = False
         self.selected_key = key
+        self.manager.active.measure_layer.update()
         self.selected_support = None
         if key[0] == "plane":
             self._plane_selected(key[1])
@@ -951,7 +980,7 @@ class ViewerWindow(QMainWindow):
         self.viewport.redraw()
 
     def _selection_changed(self, selection):
-        if self._syncing or self.boolean_command or not self.history:
+        if self._syncing or self.boolean_command or self.measure_command or not self.history:
             return
         self.part_selection.from_view()
 
@@ -959,7 +988,9 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
-        if kind == "pending":
+        if kind == "measure":
+            self.start_measure(self.history.document.measure(identifier)["kind"], identifier)
+        elif kind == "pending":
             self.body_commands.repair(identifier[0])
         elif kind == "isolated":
             self.body_commands.repair(identifier[0], identifier)
@@ -987,6 +1018,12 @@ class ViewerWindow(QMainWindow):
         panel.move(point)
         panel.show()
         panel.raise_()
+
+    def start_measure(self, kind, identifier=None):
+        if self.measure_command and kind == self.measure_command.kind:
+            self.measure_command.close()
+        elif self.history and self.can_switch():
+            MeasureCommand(self, kind, identifier).start()
 
     def start_sketch(self):
         if self.state != "Idle" or self.busy or self.panel or not self.history:
@@ -1313,6 +1350,9 @@ class ViewerWindow(QMainWindow):
         self.workbench.setText("  Part Design  ")
 
     def cancel_command(self):
+        if self.measure_command:
+            self.measure_command.close()
+            return
         original = self._command_selection
         self.kernel.cancel()
         self._end_panel()
@@ -1337,6 +1377,9 @@ class ViewerWindow(QMainWindow):
         was_navigating = self.viewport.navigation.mode
         self.viewport.cancel_navigation()
         if was_navigating:
+            return
+        if self.measure_command:
+            self.measure_command.close()
             return
         if self.busy:
             self.cancel_command()
@@ -1455,6 +1498,10 @@ class ViewerWindow(QMainWindow):
         self.preselection.clear()
         self.viewport.cancel_navigation()
         plan = Deletion(self.history.document, self.history.snapshot, self.part_tree.keys())
+        if all(kind == "measure" for kind, _ in plan.selected):
+            commit_measures(self, plan.draft())
+            self.part_selection.pick(None)
+            return
         if plan.issues:
             self._show_delete_dialog(plan)
         else:

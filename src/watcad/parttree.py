@@ -6,6 +6,8 @@ from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidgetItem
 
 from .booleanui import MULTIPLE
 from .chrome import tool_icon
+from .measurepanel import measure_icon
+from .measureview import summary, rows
 from .references import PLANES, feature_reference
 from .repairui import isolated_inputs, describe
 from .sketchdisplay import HIDDEN
@@ -124,7 +126,7 @@ class PartTree(QObject):
         doc = w.history.document
         self._body_order.clear()
         expanded = {key: item.isExpanded() for key, item in w.items.items()
-                    if key[0] in ("feature", "body")}
+                    if key[0] in ("feature", "body", "measures")}
         with QSignalBlocker(self.tree):
             self.tree.set_linked(())
             self.tree.clear()
@@ -188,6 +190,19 @@ class PartTree(QObject):
                 operation = w.items["feature", feature["id"]]
                 operation.addChild(row)
                 operation.setExpanded(expanded.get(("feature", feature["id"]), True))
+            if doc.measures:
+                folder = ("measures", None)
+                group = w.items[folder] = _row(root, folder, "Measures")
+                for m in doc.measures:
+                    key = ("measure", m["id"])
+                    row = w.items[key] = _row(group, key, m["name"]+"  ·  "+summary(m))
+                    row.setIcon(0, measure_icon(m["kind"], error=bool(m["error"])))
+                    if m["hidden"]:
+                        row.setForeground(0, QColor(HIDDEN))
+                    status = m["error"] or ("Fixed" if m["fixed"] else "Associative")
+                    detail = "\n".join(f"{k}   {v}" for k, v in rows(m["result"]))
+                    row.setToolTip(0, f"{status}\n{detail}\nDouble-click to edit.")
+                group.setExpanded(expanded.get(folder, True))
             root.setExpanded(True)
             for b in doc.bodies:
                 key = ("body", b["id"])
@@ -254,6 +269,9 @@ class PartTree(QObject):
                 states.add(ident not in w.history.hidden_planes)
             elif kind == "sketch" and ident in w.sketch_display.visible:
                 states.add(w.sketch_display.visible[ident])
+            elif kind in ("measure", "measures"):
+                states.update(not m["hidden"] for m in w.history.document.measures
+                              if kind == "measures" or m["id"] == ident)
             else:
                 return set()
         return states
@@ -270,6 +288,7 @@ class PartTree(QObject):
         bodies = {i for kind, i in keys if kind == "body"}
         planes = {i for kind, i in keys if kind == "plane"}
         sketches = {i for kind, i in keys if kind == "sketch"}
+        measurements = {i for kind, i in keys if kind in ("measure", "measures")}
         part, owner = w.manager.active, w.active_body_id
         consumer = w.history.document.consumer(owner)
         includes_parent = consumer is not None and consumer["body_id"] in bodies
@@ -281,6 +300,14 @@ class PartTree(QObject):
 
         def apply(snapshot=None):
             w.preselection.clear(render=False)
+            if measurements:
+                from .measureui import commit_measures
+                draft = w.history.draft()
+                for m in draft.measures:
+                    if None in measurements or m["id"] in measurements:
+                        m["hidden"] = not visible
+                if draft.measures != w.history.document.measures:
+                    commit_measures(w, draft)
             if includes_parent:
                 part.work_parent = (w.history.snapshot, owner, snapshot) if visible else None
             for hidden, ids in ((w.hidden_bodies, bodies), (w.history.hidden_planes, planes)):
@@ -302,6 +329,8 @@ class PartTree(QObject):
                     for plane in planes:
                         w.highlight_plane(plane)
                 w.sketch_display.set_visibility(sketches, visible)
+                if measurements:
+                    self.select_keys(keys, current_key)
                 w.viewport.redraw()
 
         # A tool's parent is shown at its pre-operation step. Defer the
@@ -314,7 +343,7 @@ class PartTree(QObject):
     def deletable(self):
         keys = self.keys()
         return (not self.linked and bool(keys) and self.window.state == "Idle" and not self.window.busy
-                and all(k[0] in ("body", "feature", "sketch") and k != ("body", 0) for k in keys))
+                and all(k[0] in ("body", "feature", "sketch", "measure") and k != ("body", 0) for k in keys))
 
     def ordered_bodies(self):
         selected = [owner for kind, owner in self.keys() if kind == "body"]
@@ -323,7 +352,7 @@ class PartTree(QObject):
         return self._body_order.copy()
 
     def explicit_selection(self, *_):
-        if self.tree is not self.window.tree:
+        if self.tree is not self.window.tree or self.window.measure_command:
             return
         if self.linked:
             self.tree.set_linked(())
@@ -428,11 +457,11 @@ class PartTree(QObject):
             elif kind == "body":
                 work = menu.addAction("Define In Work Object", lambda: w.define_in_work_object(ident))
                 work.setEnabled(ident != w.active_body_id or ident in w.hidden_bodies)
-            elif kind in ("feature", "sketch"):
+            elif kind in ("feature", "sketch", "measure"):
                 solid = kind == "feature" and any(f["id"] == ident and f["kind"] == "Solid"
                                                    for f in w.history.document.features)
                 menu.addAction("Properties" if solid else "Edit", lambda: w._edit_item(item))
-            if not pending and kind in ("body", "sketch", "feature", "plane"):
+            if not pending and kind in ("body", "sketch", "feature", "plane", "measure"):
                 menu.addAction("Parents/Children...", lambda: w.show_parents(key))
             if kind == "feature":
                 warning = w.history.snapshot.get("boolean_warnings", {}).get(ident)

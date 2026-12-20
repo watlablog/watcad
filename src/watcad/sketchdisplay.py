@@ -412,7 +412,7 @@ class SketchDisplay(QObject):
 
     def pick(self, x, y):
         window = self.window
-        if not self.actors or window.busy or window.state not in ("Idle", "FeatureDefinition"):
+        if not self.actors or window.busy or window.state not in ("Idle", "FeatureDefinition", "Measuring"):
             return None
         view = self.view
         if window.state == "Idle" and view.mode != "all":

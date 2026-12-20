@@ -26,8 +26,9 @@ def _objects(document):
     from .partcodec import encode_document
     model, appearance = encode_document(document)
     objects = {}
-    for kind, collection in (("body", "bodies"), ("sketch", "sketches"), ("feature", "features")):
-        for item in model[collection]:
+    for kind, collection in (("body", "bodies"), ("sketch", "sketches"),
+                             ("feature", "features"), ("measure", "measures")):
+        for item in model.get(collection, ()):
             objects[kind, item["id"]] = item
     for item in appearance:
         objects["appearance", json.dumps(item["key"])] = item["properties"]
@@ -69,7 +70,9 @@ def _changes(previous, current):
             target["key"] = json.loads(key)
         else:
             target["id"] = key
-            changed |= _design(before) != _design(after)
+            # Kept measurements never drive a feature or change external model links.
+            if kind != "measure":
+                changed |= _design(before) != _design(after)
         targets.append(target)
     return targets, changed
 
@@ -140,7 +143,11 @@ def _requires_v2(model, operations):
 
 def _schema_version(model, operations, validation):
     """Old readers may only rebuild single connected, positive bodies in ID order."""
-    from .document import BOOLEAN_KINDS
+    from .document import BOOLEAN_KINDS, MEASURE_NAMES
+
+    if ("measures" in model or set(MEASURE_NAMES.values()).intersection(model["name_counters"])
+            or any(t["kind"] == "measure" for op in operations for t in op["targets"])):
+        return 4
 
     def extended(definition):
         if "order" in definition or set(BOOLEAN_KINDS).intersection(definition["name_counters"]):
@@ -170,7 +177,7 @@ def _schema_version(model, operations, validation):
 
 def prepare_save(history, path: Path, view_state: dict):
     """Capture a proposed save. Cancellation or I/O failure leaves the session intact."""
-    from .partcodec import encode_document, replay_signature, verification
+    from .partcodec import encode_document, replay_signature, uses_extended_points, verification
     session = history.session
     now = _now()
     fork = session.path is not None and path != session.path
@@ -185,7 +192,7 @@ def prepare_save(history, path: Path, view_state: dict):
         "created_at": now if fork else session.created_at, **source,
     }
     model, appearance = encode_document(history.document)
-    validation = verification(history.snapshot)
+    validation = verification(history.snapshot, sharp_only=not uses_extended_points(history.document))
     version = _schema_version(model, session.operations, validation)
     if version >= 3:
         validation["replay"] = replay_signature(history.document)
@@ -245,6 +252,7 @@ def _valid_id(value):
 
 def _validate_record(record):
     from .partcodec import MAX_COUNTER
+    from .storage import SCHEMA_VERSION
     header, info = record["document"], record["metadata"]
     if (header["kind"] != "Part" or not isinstance(header["name"], str) or not header["name"].strip()
             or not all(_valid_id(header[k]) for k in ("document_id", "save_revision", "model_revision"))
@@ -254,7 +262,7 @@ def _validate_record(record):
         if (not _valid_id(header["source_document_id"]) or not _valid_id(header["source_save_revision"])
                 or header["source_document_id"] == header["document_id"]):
             raise ValueError("Invalid source document identity.")
-    if (type(info["schema_version"]) is not int or info["schema_version"] not in (1, 2, 3)
+    if (type(info["schema_version"]) is not int or not 1 <= info["schema_version"] <= SCHEMA_VERSION
             or info["api_version"] != 1 or info["units"] != "mm"
             or info["angles"] != "degrees" or info["coordinates"] != "right-handed"
             or not all(isinstance(info[k], str) and info[k] for k in ("kernel_commit", "app_version"))):
@@ -294,8 +302,8 @@ def _validate_record(record):
             elif kind == "history":
                 if type(target["id"]) is not int or target["id"] != 0:
                     raise ValueError("Invalid history order change.")
-            elif (kind not in ("body", "feature", "sketch") or type(target["id"]) is not int
-                  or not 0 <= target["id"] < limit):
+            elif (kind not in ("body", "feature", "sketch", "measure") or type(target["id"]) is not int
+                  or not (0 if kind == "body" else 1) <= target["id"] < limit):
                 raise ValueError("Invalid object in change history.")
             change = target["change"]
             if change not in ("create", "update", "delete"):

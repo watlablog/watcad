@@ -9,6 +9,7 @@ import numpy as np
 
 from .dependencies import DependencyGraph
 from .document import PartDocument, evaluate
+from .external import CIRCLE_POINTS
 from .graphics import TOPOLOGY
 from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids, region_key
 from .references import LINEAR
@@ -126,6 +127,15 @@ def _result(snapshot, owner, styles):
         if kind == "face":
             owners = (f["body_id"] for f in snapshot["faces"])
             roles = ((r,) for r in export["roles"])
+        elif kind == "point":
+            # A circle point belongs to the rim's two faces. A real
+            # vertex uses its own exported incidences, including tangencies.
+            owners = snapshot["point_body_ids"]
+            if "point_roles" not in export or "edge_roles" not in export:
+                return None
+            roles = (export["edge_roles" if shape in CIRCLE_POINTS else "point_roles"][i]
+                     for body, (shape, i) in zip(owners, snapshot["point_sources"], strict=True)
+                     if body == owner)
         else:
             owners = snapshot[kind + "_body_ids"]
             roles = export.get(kind + "_roles")
@@ -360,7 +370,7 @@ def _failed_item(draft, items, error):
     raise error
 
 
-def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots):
+def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots, evaluator):
     # A whole Boolean subtree is either usable, or a pending repair. Only quarantine
     # dependencies among the pasted group. Never detach a destination child.
     origins = {value: roots[key] for key, value in bodies.items()}
@@ -385,7 +395,7 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots):
                     issues.append(dict(issue, target=target["id"]))
             _quarantine(trial, owner, members, clipboard, original, issues, failure)
         try:
-            snapshot = evaluate(trial)
+            snapshot = evaluator(trial)
         except (ValueError, RuntimeError) as error:
             active = (item for item in items.values() if origins[item["body_id"]] not in failures)
             item = _failed_item(trial, list(active), error)
@@ -402,7 +412,7 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots):
             return trial, snapshot, [bodies[root] for root in clipboard.groups]
 
 
-def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_part=False):
+def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_part=False, evaluator=evaluate):
     """Create a single candidate revision, never mutate the source or clipboard."""
     if mode not in ("history", "result"):
         raise ValueError("Choose With History or As Result.")
@@ -424,7 +434,7 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
         for original, owner in bodies.items():
             data, styles = clipboard.results[original]
             _solid(draft, owner, _store_result(draft, data), styles)
-        snapshot = evaluate(draft)
+        snapshot = evaluator(draft)
         for original, owner in bodies.items():
             _verify(draft, snapshot, owner, clipboard.metrics[original])
         return draft, snapshot, list(bodies.values())
@@ -453,10 +463,10 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
                             for s, i in clipboard.links if roots.get(s) in tracking)
             if len(tracking) == count:
                 break
-    return _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots)
+    return _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots, evaluator)
 
 
-def repair(draft, body_id, *, replacements=None, auto=False, as_result=False):
+def repair(draft, body_id, *, replacements=None, auto=False, as_result=False, evaluator=evaluate):
     """Repair one pending Body. A failed trial leaves every original input intact."""
     draft = draft.clone()
     pending = draft.body(body_id).pop("pending", None)
@@ -504,6 +514,6 @@ def repair(draft, body_id, *, replacements=None, auto=False, as_result=False):
                         raise ValueError("Choose a compatible projection.")
             _assign(items[issue["target"]], issue, ref)
     prune_solids(draft)
-    snapshot = evaluate(draft)
+    snapshot = evaluator(draft)
     _verify(draft, snapshot, body_id, pending["metrics"] if verify_shape else None)
     return draft, snapshot, [body_id]

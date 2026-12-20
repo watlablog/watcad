@@ -260,7 +260,7 @@ def _diagnose(feature, edges, failure, earlier=None):
     return RebuildDiagnostic(feature["id"], message, (feature["id"],), keys, (attempt,))
 
 
-def rebuild(features, sketches, *, export_bodies=()):
+def rebuild(features, sketches, *, export_bodies=(), measure_pairs=None, measure_context=None):
     """Try normal evaluation first. Each failed step can extend a plan once."""
     from . import _watcad_native
 
@@ -291,6 +291,10 @@ def rebuild(features, sketches, *, export_bodies=()):
         # Start a new evaluation, never continue from partially modified solids.
         schedule = [{**f, "defer_to": deferred[f["id"]]} if f["id"] in deferred else f for f in features]
         options = {"export_bodies": tuple(export_bodies)} if export_bodies else {}
+        if measure_pairs is not None:
+            options["measure_pairs"] = measure_pairs
+        if measure_context is not None:
+            options["measure_context"] = measure_context
         result = _watcad_native.evaluate_document(schedule, sketches, prepare, **options)
         if "failure" not in result:
             result["role_maps"] = role_maps

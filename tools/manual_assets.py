@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 from watcad.chrome import STANDARD_VIEWS, tool_icon
 from watcad.document import BOOLEAN_KINDS
 from watcad.mdi import _layout_icon
+from watcad.measurepanel import TITLES as MEASURE_TITLES, measure_icon
 from watcad.sketch import materialize
 from watcad.sketchtools import GEOMETRY, SETTINGS
 from watcad.ui import ViewerWindow
@@ -32,6 +33,8 @@ def icons(folder):
         *STANDARD_VIEWS.values(), *VIEW_MODES.values(), *(label for label, _ in SETTINGS),
     )
     output = {key.lower().replace(" ", "-"): tool_icon(key) for key in names}
+    for kind in MEASURE_TITLES:
+        output[f"measure-{kind}"] = measure_icon(kind)
     for layout in ("tile", "horizontal", "vertical"):
         output[layout] = _layout_icon(layout)
     for key, icon in output.items():
@@ -199,10 +202,89 @@ def tutorial(w, folder, part):
     capture(w, folder / "screenshots" / "plate.png")
 
 
+def measures(w, folder, part):
+    """Capture the same Part, picks and measurements described in the manual."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_file_gui import ready
+
+    ready(w)
+    w.open_sample()
+    ready(w)
+    w.viewport.set_view("top")
+    w.viewport.fit()
+    output = folder / "screenshots"
+
+    def panel(name):
+        QTest.qWait(120)
+        assert w.panel.ok.isEnabled(), w.panel.message.text()
+        assert not w.panel.results.horizontalScrollBar().isVisible(), name
+        assert w.panel.grab().save(str(output / f"measure-{name}.png"))
+
+    def pick(x, y):
+        w.viewport.select_at(*w.viewport.qt_position([x, y, 10.]))
+
+    def start(command):
+        # Let macOS complete the previous panel's window transaction before
+        # opening the next native tool window.
+        QTest.qWait(80)
+        w.start_measure(command)
+        assert QTest.qWaitForWindowExposed(w.panel)
+
+    output.mkdir(parents=True, exist_ok=True)
+    start("between")
+    pick(13, 10)
+    pick(13, 50)
+    assert math.isclose(w.measure_command.result["distance"], 40)
+    w.panel.results.expandAll()
+    panel("centers")
+    for combo in w.panel.mode_boxes:
+        combo.setCurrentIndex(combo.findData("edge"))
+    assert math.isclose(w.measure_command.result["distance"], 34)
+    panel("edges")
+    w.panel.keep_box.setChecked(True)
+    w.panel.ok.click()
+    start("item")
+    pick(93, 10)
+    assert math.isclose(w.measure_command.result["radius"], 3)
+    panel("radius")
+    w.panel.keep_box.setChecked(True)
+    w.panel.apply.click()
+    w.panel.keep_box.setChecked(False)
+    combo = w.panel.mode_boxes[0]
+    combo.setCurrentIndex(combo.findData("surface"))
+    pick(50, 30)
+    assert math.isclose(w.measure_command.result["area"], 6000 - 36*math.pi, rel_tol=1e-6)
+    panel("area")
+    w.panel.cancel.click()
+    start("inertia")
+    assert math.isclose(w.measure_command.result["mass"], .058869026645, rel_tol=1e-6)
+    w.panel.results.expandAll()
+    panel("inertia")
+    w.panel.keep_box.setChecked(True)
+    w.panel.ok.click()
+    saved = w.history.document.measures
+    assert len(saved) == 3 and all(not m["fixed"] and not m["error"] for m in saved)
+    with patch.object(QFileDialog, "getSaveFileName", return_value=(str(part), "")):
+        w.save_as_action.trigger()
+        ready(w)
+    assert part.is_file() and not w.history.dirty
+    w.close_action.trigger()
+    ready(w)
+    w.files.open_paths([part])
+    ready(w)
+    assert w.history.document.measures == saved and not w.history.undo_stack
+    capture(w, output / "measure-kept.png")
+    # Preserve any existing Part in the output directory.
+    if not (folder / part.name).exists():
+        (folder / part.name).write_bytes(part.read_bytes())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".local/manual")
-    parser.add_argument("--icons-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--icons-only", action="store_true")
+    mode.add_argument("--measures-only", action="store_true")
     args = parser.parse_args()
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(["WATCAD"])
@@ -215,7 +297,10 @@ def main():
         window.resize(1160, 750)
         window.show()
         try:
-            tutorial(window, args.output, Path(tmp) / "Plate.watPart")
+            if not args.measures_only:
+                tutorial(window, args.output, Path(tmp) / "Plate.watPart")
+                window.close_action.trigger()
+            measures(window, args.output, Path(tmp) / "Measures.watPart")
         finally:
             window.confirm_discard = lambda: True
             window.files.confirm_modified = lambda keys: []

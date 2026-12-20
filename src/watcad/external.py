@@ -9,11 +9,15 @@ import numpy as np
 from .references import ANGLE_TOL, DIST_TOL, fixed_frame
 
 
+CIRCLE_POINTS = ("circle-center", "circle-u", "circle-v", "circle-minus-u", "circle-minus-v", "circle-seam")
+
+
 def topology_keys(snapshot):
     """Index a display generation once. Ambiguous identities stay unavailable."""
     def key(kind, owner, shape, roles):
         faces = tuple(sorted(map(tuple, roles)))
-        if (len(faces) < {"face": 1, "edge": 2, "point": 3}[kind]
+        minimum = 2 if shape in CIRCLE_POINTS else {"face": 1, "edge": 2, "point": 3}[kind]
+        if (len(faces) < minimum
                 or len(set(faces)) != len(faces)
                 or any(fid <= 0 or role <= 0 for fid, role in faces)):
             return None
@@ -24,8 +28,9 @@ def topology_keys(snapshot):
                  for f in snapshot["faces"]],
         "edge": [key("edge", owner, e["kind"], e["faces"]) if e else None
                  for e, owner in zip(snapshot["boundary_refs"], snapshot["edge_body_ids"])],
-        "point": [key("point", owner, "point", faces) if faces else None
-                  for faces, owner in zip(snapshot["corner_refs"], snapshot["point_body_ids"])],
+        "point": [key("point", owner, shape, faces) if faces else None
+                  for faces, owner, (shape, _) in zip(snapshot["corner_refs"], snapshot["point_body_ids"],
+                                                      snapshot["point_sources"], strict=True)],
     }
     for kind, entries in keys.items():
         counts = Counter(entries)

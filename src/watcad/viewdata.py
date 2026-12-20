@@ -5,6 +5,30 @@ from typing import Literal
 
 import numpy as np
 
+from .external import CIRCLE_POINTS, topology_keys
+from .references import DIST_TOL
+
+
+def _circle_points(edge):
+    """End-face center and exact positions on a full circular boundary."""
+    center = np.asarray(edge["center"])
+    normal = np.asarray(edge["normal"])
+    # Canonicalize the plane normal so opposite cap orientations give the
+    # same four extrema. Project global X (Y for a near-X axis) into it.
+    dominant = np.argmax(abs(normal))
+    if normal[dominant] < 0:
+        normal = -normal
+    seed = np.eye(3)[int(abs(normal[0]) > .9)]
+    u = seed - (seed @ normal) * normal
+    u *= edge["radius"] / np.linalg.norm(u)
+    v = np.cross(normal, u)
+    points = [center, center + u, center + v, center - u, center - v]
+    # The start of a closed BRep circle may coincide with a quadrant.
+    seam = edge["points"][0]
+    if all(np.linalg.norm(p - seam) > DIST_TOL for p in points[1:]):
+        points.append(np.asarray(seam))
+    return zip(CIRCLE_POINTS, points)
+
 
 # Persist the keys independently of the labels used by the View menu.
 VIEW_MODES = {
@@ -31,7 +55,7 @@ def assemble_snapshot(snapshot, hidden=()):
     always uses feature/role IDs or the original body data, even when hidden.
     """
     faces, edges, edge_owners, point_owners = [], [], [], []
-    boundaries, dressup, corners = [], [], []
+    boundaries, dressup, corners, point_sources = [], [], [], []
     mesh = {key: [] for key in ("points", "triangles", "triangle_face_ids", "face_normals",
                                 "edges", "edge_tangent", "edge_seam", "corner_points")}
     for body_id, result in snapshot["bodies"].items():
@@ -46,21 +70,32 @@ def assemble_snapshot(snapshot, hidden=()):
         edges.extend(result["edge_refs"])
         boundaries.extend(result.get("boundary_refs", [None] * len(part["edges"])))
         dressup.extend(result.get("dressup_refs", [None] * len(part["edges"])))
-        corners.extend(result.get("corner_refs", [None] * len(part["corner_points"])))
+        count = len(part["corner_points"])
+        corners.extend(result.get("corner_refs", [None] * count))
+        sharp = part.get("sharp_corner_count", count)
+        point_sources.extend(("point" if i < sharp else "junction", i) for i in range(count))
         edge_owners.extend([body_id] * len(part["edges"]))
         # Coincident corners in distinct bodies remain independently selectable.
-        point_owners.extend([body_id] * len(part["corner_points"]))
+        point_owners.extend([body_id] * count)
         for key in ("points", "face_normals", "edges", "corner_points"):
             mesh[key].extend(part[key])
+        for index, edge in enumerate(result.get("measure_items", {}).get("edge", ())):
+            if edge.get("kind") != "circle":
+                continue
+            boundary = result["boundary_refs"][index]
+            for kind, point in _circle_points(edge):
+                mesh["corner_points"].append(point.tolist())
+                corners.append(boundary["faces"] if boundary else None)
+                point_sources.append((kind, index))
+                point_owners.append(body_id)
         for key in ("edge_tangent", "edge_seam"):
             mesh[key].extend(_edge_flags(part, key))
         mesh["triangles"].extend((np.asarray(part["triangles"]) + vertex_offset).tolist()
                                  if vertex_offset else part["triangles"])
         mesh["triangle_face_ids"].extend(i + face_offset for i in part["triangle_face_ids"])
-    from .external import topology_keys
     result = {**snapshot, "mesh": mesh if faces else None, "faces": faces, "edge_refs": edges,
               "boundary_refs": boundaries, "dressup_refs": dressup, "corner_refs": corners,
-              "edge_body_ids": edge_owners, "point_body_ids": point_owners}
+              "edge_body_ids": edge_owners, "point_body_ids": point_owners, "point_sources": point_sources}
     result["topology_keys"] = topology_keys(result)
     return result
 
@@ -81,6 +116,7 @@ class DisplayData:
     edges: tuple[np.ndarray, ...]
     corner_points: np.ndarray
     point_body_ids: np.ndarray
+    circle_points: np.ndarray
     edge_tangent: np.ndarray
     edge_seam: np.ndarray
 
@@ -97,12 +133,16 @@ class DisplayData:
             corners = corners.reshape(0, 3)
         # The standalone single-solid viewer has no document or body table.
         owners = snapshot.get("point_body_ids", [0] * len(corners))
+        sources = snapshot.get("point_sources")
+        circular = ([kind in CIRCLE_POINTS for kind, _ in sources] if sources is not None
+                    else [False] * len(corners))
         if (corners.shape != (len(corners), 3) or not np.isfinite(corners).all()
-                or np.shape(owners) != (len(corners),)):
+                or np.shape(owners) != (len(corners),) or len(circular) != len(corners)):
             raise ValueError("Invalid display corner mapping.")
         data = cls(array(mesh["points"], float), array(mesh["triangles"], np.int64),
                    array(mesh["triangle_face_ids"], np.int64), array(mesh["face_normals"], float),
                    tuple(array(edge, float) for edge in mesh["edges"]), corners, array(owners, np.int64),
+                   array(circular, bool),
                    array(_edge_flags(mesh, "edge_tangent"), bool), array(_edge_flags(mesh, "edge_seam"), bool))
         if (data.triangles.ndim != 2 or data.triangles.shape[1] != 3
                 or data.face_ids.shape != (len(data.triangles),)

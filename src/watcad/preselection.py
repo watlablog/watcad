@@ -145,6 +145,9 @@ class Preselection(QObject):
             view.hover_faces(ids, QColor(color).getRgb()[:3])
 
     def clear(self, *, render=True):
+        measure = self.window.measure_command
+        if measure and self.view is measure.view:
+            measure.clear_hover()
         command = self.window.dressup_command
         if command:
             command.overlay.clear_hover()
@@ -194,6 +197,9 @@ class Preselection(QObject):
         self.view.render()
 
     def click(self, x, y, *, toggle=False):
+        if self.window.measure_command:
+            self.window.measure_command.pick(x, y, toggle)
+            return True
         if self.window.boolean_command:
             self.window.boolean_command.pick(x, y)
             return True
@@ -211,7 +217,16 @@ class Preselection(QObject):
             if key:
                 command.toggle(key, self._side(key, x, y))
         elif self.window.state == "Idle":
-            self.window.part_selection.pick(key, toggle=toggle, side=self._side(key, x, y) if key else None)
+            # Part features use the whole profile. Measurements can also
+            # inherit the individual element that was actually clicked.
+            ref = None
+            if key and key[0] == "sketch":
+                cell = self.sketches.picker.GetCellId()
+                refs = self.sketches.cell_refs.get(key[1], ())
+                if 0 <= cell < len(refs):
+                    ref = refs[cell]
+            self.window.part_selection.pick(key, toggle=toggle, side=self._side(key, x, y) if key else None,
+                                            sketch_ref=ref)
         elif not key:
             self.view.select(None)
         elif key[0] == "plane":
@@ -241,6 +256,13 @@ class Preselection(QObject):
                     self.window._open_sketch(None, key[1])
                     return True
         elif kind == QEvent.Type.MouseMove:
+            measure = self.window.measure_command
+            if measure:
+                if event.buttons() or self.view.pointer.buttons or self.view.navigating or obj is self.tree.viewport():
+                    measure.clear_hover()
+                else:
+                    measure.hover(event.position().x(), event.position().y())
+                return False
             command = self.window.dressup_command
             if (event.buttons() or self.view.pointer.buttons or not self._active()
                     or command and obj is self.tree.viewport()):

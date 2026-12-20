@@ -1,4 +1,4 @@
-[← 色と表示スタイル](appearance.md) · [操作マニュアル](../README.md) · [ファイルの操作 →](files.md)
+[← 色と表示スタイル](appearance.md) · [操作マニュアル](../README.md) · [計測と結果の保存 →](measure.md)
 
 # ツリーから再編集して Undo / Redo で戻す
 
@@ -52,4 +52,4 @@
 
 **ファイルを閉じて再び開くと、Undo / Redo は空から始まります。** 加工履歴と変更記録は [.watPart](files.md) に保存されているため、以前作ったスケッチや加工はツリーから再編集できます。
 
-[← 色と表示スタイル](appearance.md) · [操作マニュアル](../README.md) · [ファイルの操作 →](files.md)
+[← 色と表示スタイル](appearance.md) · [操作マニュアル](../README.md) · [計測と結果の保存 →](measure.md)

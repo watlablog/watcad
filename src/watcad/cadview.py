@@ -163,6 +163,8 @@ class CADViewport(Viewport):
 
     def redraw(self):
         super().redraw()
+        if hasattr(self, "measure_layer") and self.measure_layer.isVisible():
+            self.measure_layer.update()
         editor = self.sketch_editor
         if editor is not None and editor.update_transform():
             editor.annotations.update()
@@ -216,7 +218,7 @@ class CADViewport(Viewport):
         return next((name for name, actor in self.datums.items() if actor == picker.GetActor()), None)
 
     def _toggle_click(self, event, control):
-        if self.preselection is None or self.preselection.window.state != "Idle":
+        if self.preselection is None or self.preselection.window.state not in ("Idle", "Measuring"):
             return False
         if event.button() == Qt.MouseButton.LeftButton:
             return bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier))

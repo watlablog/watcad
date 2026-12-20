@@ -10,7 +10,7 @@ from .external import feature_ids
 from .references import LINEAR, PLANES, feature_reference
 
 
-Key = tuple[str, int | str]
+Key = tuple[str, int | str | None]
 ORDER = "Body order"
 TOOL_RESULT = "Tool result"
 
@@ -29,6 +29,7 @@ class DependencyGraph:
 
     def __init__(self, document):
         self.nodes = {("body", b["id"]): b for b in document.bodies}
+        self.nodes["part", None] = {"name": document.name}
         ranks = document.ranks()
         self.elements = sorted(
             [("sketch", s["id"]) for s in document.sketches]
@@ -78,6 +79,36 @@ class DependencyGraph:
             if owner in previous:
                 self._link(previous[owner], key, ORDER)
             previous[owner] = key
+        self.measures = [("measure", m["id"]) for m in document.measures]
+        for key, measure in zip(self.measures, document.measures):
+            self.nodes[key] = measure
+            if not measure["fixed"]:
+                self._measure_links(measure, key)
+
+    def _measure_links(self, measure, key):
+        """Annotations depend on their sources, never the other way around."""
+        for slot, target in enumerate(measure["targets"], 1):
+            kind = target["kind"]
+            role = f"Selection {slot} · " if measure["kind"] == "between" else ""
+            if kind in ("edge", "face", "point"):
+                sources = [("feature", fid) for fid, _ in target["key"][1]]
+                role += kind.title()
+            elif kind == "plane":
+                sources = [("plane", target["name"])]
+                role += "Plane"
+            elif kind == "sketch":
+                sources = [("sketch", target["id"])]
+                ref, identifier = target["ref"]
+                role += {"e": "Entity", "p": "Point", "start": "Arc start", "end": "Arc end"}[ref]
+                role += f".{identifier}"
+            else:
+                # Whole-part inertia follows the changing set of independent
+                # bodies. Only an explicitly selected body can lose its link.
+                sources = [(kind, target.get("id"))]
+                role = "Mass properties"
+            for source in dict.fromkeys(sources):
+                if source in self.nodes:  # A broken measure may be awaiting repair.
+                    self._link(source, key, role)
 
     def _profile_links(self, document, obj, key):
         self._link(("sketch", obj["sketch_id"]), key, "Profile")
@@ -124,12 +155,14 @@ class DependencyGraph:
                 [link for obj in self.members[key] for link in self._children[obj]
                  if link.target not in members and link.role != TOOL_RESULT])
 
-    def downstream(self, keys):
+    def downstream(self, keys, *, include_measures=False):
         """Include later material operations, even with no explicit link."""
         found = set(keys)
         pending = list(found)
         while pending:
             for link in self._children[pending.pop()]:
+                if link.target[0] == "measure" and not include_measures:
+                    continue
                 if link.target not in found:
                     pending.append(link.target)
                     found.add(link.target)
@@ -152,9 +185,9 @@ class Deletion:
         self.snapshot = snapshot
         self.graph = DependencyGraph(document)
         self.selected = set(keys)
-        if not self.selected or any(k not in self.graph.nodes or k[0] not in ("body", "sketch", "feature")
+        if not self.selected or any(k not in self.graph.nodes or k[0] not in ("body", "sketch", "feature", "measure")
                                     or k == ("body", 0) for k in self.selected):
-            raise ValueError("Select sketches, features or additional bodies to delete.")
+            raise ValueError("Select measures, sketches, features or additional bodies to delete.")
         self.reset()
 
     def reset(self):
@@ -178,6 +211,8 @@ class Deletion:
         if self._frozen.get(key, set()).intersection(projections):
             return False
         obj = self.graph.nodes[key]
+        if key[0] == "measure":
+            return bool(obj["result"])
         if key[0] == "sketch":
             if None in projections and ("feature" not in obj["support"] or key[1] not in self.snapshot.get("frames", {})):
                 return False
@@ -193,7 +228,7 @@ class Deletion:
         self.issues = []
         self.rebuild_error = ""
         polarity = {}
-        for key in self.graph.elements:
+        for key in (*self.graph.elements, *self.graph.measures):
             if key in self.removed:
                 continue
             obj = self.graph.nodes[key]
@@ -261,7 +296,7 @@ class Deletion:
                     if k[0] == "feature" and "sketch_id" in self.graph.nodes[k]}
         tools = {("body", self.graph.nodes[k]["tool_body_id"]) for k in self.removed
                  if self.graph.nodes[k].get("tool_body_id") is not None}
-        affected = self.graph.downstream(self.removed)
+        affected = self.graph.downstream(self.removed, include_measures=True)
         for key in sorted(self.removed | self.isolated | profiles | tools | affected,
                           key=lambda k: (k not in self.selected, k not in self.removed, k[1])):
             if key in self.removed:
@@ -270,7 +305,9 @@ class Deletion:
                     reason = "Body member"
                 yield key, "Delete", reason
             elif key in self.isolated:
-                if self._frozen[key] - {None}:
+                if key[0] == "measure":
+                    yield key, "Isolate", "Keep the last verified measurement as Fixed"
+                elif self._frozen[key] - {None}:
                     yield key, "Isolate", "Keep the last valid geometry of the missing references"
                 else:
                     yield key, "Isolate", "Keep the current position and orientation"
@@ -278,6 +315,8 @@ class Deletion:
                 yield key, "Keep", "Input sketch"
             elif key in tools:
                 yield key, "Keep", "Restore tool body"
+            elif key[0] == "measure":
+                yield key, "Update", "Check measured references and values"
             elif key in affected:
                 yield key, "Rebuild", "Check remaining references and geometry"
 
@@ -288,6 +327,10 @@ class Deletion:
         draft.bodies = [b for b in draft.bodies if ("body", b["id"]) not in self.removed]
         draft.sketches = [s for s in draft.sketches if ("sketch", s["id"]) not in self.removed]
         draft.features = [f for f in draft.features if ("feature", f["id"]) not in self.removed]
+        draft.measures = [m for m in draft.measures if ("measure", m["id"]) not in self.removed]
+        for measure in draft.measures:
+            if ("measure", measure["id"]) in self.isolated:
+                measure.update(fixed=True, error="")
         draft.retain_order()
         for sketch in draft.sketches:
             frozen = self._frozen.get(("sketch", sketch["id"]), set())

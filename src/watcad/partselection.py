@@ -14,6 +14,7 @@ class PartPick:
     index: int | str
     key: tuple | None
     side: tuple | None = None
+    sketch_ref: tuple | None = None
 
 
 class PartSelection:
@@ -35,23 +36,23 @@ class PartSelection:
     def forget(self):
         self._picks.clear()
 
-    def _item(self, kind, index, side=None):
+    def _item(self, kind, index, side=None, sketch_ref=None):
         key = ((kind, index) if kind in ("sketch", "plane")
                else topology_key(self.view.snapshot, kind, index))
-        return PartPick(kind, index, key, side)
+        return PartPick(kind, index, key, side, sketch_ref)
 
-    def pick(self, key, *, toggle=False, side=None):
+    def pick(self, key, *, toggle=False, side=None, sketch_ref=None):
         if key is None and toggle:
             return
         picks = self._picks.copy() if toggle and self._generation == self.view.generation else {}
         if key in picks:
             del picks[key]
         elif key is not None:
-            picks[key] = self._item(*key, side)
+            picks[key] = self._item(*key, side, sketch_ref)
         self._apply(picks)
 
     def capture(self):
-        return tuple((p.key, p.side) for p in self.items if p.key is not None)
+        return tuple((p.key, p.side, p.sketch_ref) for p in self.items if p.key is not None)
 
     def restore(self, saved):
         """Rebind after Cancel/Undo, independent of the next-pick filter."""
@@ -59,7 +60,9 @@ class PartSelection:
         indices = {key: i for keys in self.view.snapshot["topology_keys"].values()
                    for i, key in enumerate(keys) if key is not None}
         picks = {}
-        for key, side in saved:
+        # Feature definitions supply only the topology key and side. A
+        # captured click also identifies the individual sketch element.
+        for key, side, *sketch_ref in saved:
             kind = key[0]
             if kind == "plane" and key[1] in self.view.datums:
                 index = key[1]
@@ -70,7 +73,7 @@ class PartSelection:
                 index = indices[key]
             else:
                 continue
-            picks[kind, index] = PartPick(kind, index, key, side)
+            picks[kind, index] = PartPick(kind, index, key, side, *sketch_ref)
         if picks:
             self._apply(picks)
 

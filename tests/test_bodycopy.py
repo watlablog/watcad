@@ -234,6 +234,22 @@ def test_result_preserves_geometry_and_subshape_overrides_without_history():
     assert restored(another) == another
 
 
+def test_result_preserves_rim_point_appearance_on_its_original_circle():
+    doc = sample_document()
+    snapshot = evaluate(doc, export_bodies=(0,))
+    keys = snapshot["topology_keys"]["point"]
+    for shape, color in (("circle-center", "#25aaff"), ("circle-u", "#ff7700")):
+        doc.appearance[next(key for key in keys if key[2] == shape)] = {"color": color}
+    trial, rebuilt, _ = paste(PartDocument(), capture(doc, snapshot, [0]), mode="result")
+    assert len(trial.appearance) == 2
+    for key, style in trial.appearance.items():
+        index = rebuilt["topology_keys"]["point"].index(key)
+        original = next(k for k, value in doc.appearance.items() if value == style)
+        assert rebuilt["mesh"]["corner_points"][index] == pytest.approx(
+            snapshot["mesh"]["corner_points"][keys.index(original)])
+    assert restored(trial) == trial
+
+
 def test_style_on_split_face_incidence_uses_actual_exported_neighbor():
     doc = PartDocument()
     owner = doc.add_body()["id"]

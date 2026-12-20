@@ -1,6 +1,6 @@
 [← テストと計測](testing.md) · [開発者向けガイド](README.md) · [操作マニュアル](../README.md)
 
-# 開発・検証記録 M0〜M27
+# 開発・検証記録 M0〜M29
 
 各記録は検証時点の仕様、測定値、操作手順を残したものです。リンク先は従来どおり `docs/m番号-verification.md` です。
 画面や操作は段階ごとに変わっています。現行版で操作を試す場合は [マニュアル](../README.md) を使ってください。
@@ -9,7 +9,7 @@
 
 | 調べたいこと | 関連する記録 |
 |---|---|
-| SMLib の準備、形状の検査 | [M0](../m0-verification.md) · [M1](../m1-verification.md) |
+| SMLib の準備、形状の検査、計測 | [M0](../m0-verification.md) · [M1](../m1-verification.md) · [M28](../m28-verification.md) · [M29](../m29-verification.md) |
 | 3D 操作、選択、パレット、外観 | [M2](../m2-verification.md) · [M7](../m7-verification.md) · [M9](../m9-verification.md) · [M10](../m10-verification.md) · [M17](../m17-verification.md) · [M18](../m18-verification.md) · [M20](../m20-verification.md) |
 | スケッチ、拘束、トリム、ドラッグ | [M4](../m4-verification.md) · [M5](../m5-verification.md) · [M11](../m11-verification.md) · [M12](../m12-verification.md) · [M13](../m13-verification.md) · [M14](../m14-verification.md) · [M15](../m15-verification.md) · [M16](../m16-verification.md) |
 | 押し出し、回転、Body、依存関係 | [M3](../m3-verification.md) · [M6](../m6-verification.md) · [M8](../m8-verification.md) · [M26](../m26-verification.md) · [M27](../m27-verification.md) |
@@ -48,5 +48,7 @@
 | [M25](../m25-verification.md) | 複数ファイルの読込・保存、タブと子ウィンドウ、共通設定 |
 | [M26](../m26-verification.md) | Bodyのコピー、独立ソリッド、参照の固定と修復、修復待ちの履歴の保存 |
 | [M27](../m27-verification.md) | 6種類のブーリアン演算、工具の再編集、複数ソリッドと空洞、形式3 |
+| [M28](../m28-verification.md) | 距離・角度、単一要素の寸法、質量・慣性、計測結果の保存と追従、形式4。[作例ファイル](../m28/Measures.watPart) |
+| [M29](../m29-verification.md) | Measure Between の応答時間、実形状の再利用、タブ切替・Undo・復元時の照合 |
 
 [← テストと計測](testing.md) · [開発者向けガイド](README.md) · [操作マニュアル](../README.md)

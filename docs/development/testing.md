@@ -43,6 +43,16 @@ uv run --locked --extra gui pytest -q tests/test_mdi.py tests/test_documents_gui
 画面での確認には [4穴プレートの作例](../manual/tutorial.md) を使います。
 10 mm の板を保存し、閉じて開き直してから板厚を 12 mm に変更します。貫通穴が残り、体積が約 70,642.832 mm³、重心が (50, 30, 6) mm になれば期待どおりです。
 
+## Measure Between の応答時間を測る
+
+Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R1.watPart) の上下面を各10回選びます。次のスクリプトは板厚が正確に 10 mm になることを確認し、2面目を選んでから結果欄を描画するまでの中央値と範囲を出力します。
+
+```sh
+uv run --locked --extra gui python tools/benchmark_measure.py
+```
+
+計測範囲と実測値は [M29 の検証記録](../m29-verification.md) にあります。
+
 ## C++ だけでカーネルを検証する
 
 `usd-brep` とビルドツールを準備した状態から、Python 拡張を含まない構成を作れます。
@@ -66,7 +76,8 @@ ctest --test-dir .local/m0-cmake/release -V --output-on-failure
 uv run --locked --extra gui python tools/manual_assets.py --output .local/manual
 ```
 
-- `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon` とウィンドウ整列用の `mdi._layout_icon` を使い、現在表示する46種類に絞っています。
+- `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
+- `--measures-only` を付けるとアイコンと[計測の画面](../manual/measure.md)を出力します。4穴プレートで距離、半径、面積、質量を検算し、保存して開き直した後も3件の計測が残ることを確認します。出力先に `Measures.watPart` がなければ、この作例も出力します。
 - 通常実行では新規 Part を作り、実際のスケッチ、加工、保存、再読込、板厚変更、Undo を実行します。保存ダイアログの返り値を一時ファイル名に置き換え、再読込にはそのパスを渡します。穴の中心と半径、外形、体積、重心、支持面の高さを照合します。最後に [Plate R1.watPart](../m24/Plate%20R1.watPart) を開き、黄色い通知を閉じて撮影します。
 - 出力した `icons/`、`tutorials/`、`screenshots/plate.png` を見比べ、変更が必要なファイルを [docs/assets](../assets/) の同じ相対位置に反映します。数値欄・ポップアップが欠けていないか、個人のパスが映り込んでいないか確認してください。
 

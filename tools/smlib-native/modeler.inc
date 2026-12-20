@@ -156,6 +156,7 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
 #include "dressup.inc"
 #include "solid.inc"
 #include "boolean.inc"
+#include "measure.inc"
 
 // A tool always retains its own exact BRep for editing, later references and export.
 class BodyState
@@ -301,7 +302,7 @@ public:
             throw std::runtime_error(subtract ? "The profile removes no material.":"The profile adds no material.");
     }
 
-    py::dict snapshot(py::dict* exported = nullptr) const
+    py::dict snapshot(py::dict* exported = nullptr, metrology::Topology* topology = nullptr) const
     {
         py::dict result;
         if (body)
@@ -318,6 +319,8 @@ public:
             for (const auto* vertex : vertices)
                 corners.append(py::cast(incident_roles(vertex)));
             result["corner_refs"] = corners;
+            if (topology)
+                result["measure_items"] = topology->describe(body.get(), edges, result);
             if (exported) *exported = export_solid(body.get(), edges, vertices);
         }
         else
@@ -332,9 +335,41 @@ public:
     }
 };
 
-py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup,
-                           const std::vector<long>& export_bodies)
+// Keep an immutable generation in the modeling process. Topology borrows
+// faces and edges from these exact bodies and must be destroyed first.
+class MeasureContext
 {
+    std::map<long, BodyState> bodies;
+    std::map<long, metrology::Topology> topology;
+    bool populated = false;
+
+public:
+    MeasureContext() = default;
+    MeasureContext(const MeasureContext&) = delete;
+    MeasureContext& operator=(const MeasureContext&) = delete;
+    bool ready() const { return populated; }
+
+    void capture(std::map<long, BodyState>& owners, std::map<long, metrology::Topology>& indices)
+    {
+        if (populated) throw std::runtime_error("Measurement context already in use.");
+        bodies.swap(owners);
+        topology.swap(indices);
+        populated = true;
+    }
+
+    py::list solve_pairs(const py::object& requests) const
+    {
+        if (!populated) throw std::runtime_error("No geometry in the measurement context.");
+        return metrology::solve_pairs(topology, requests);
+    }
+};
+
+py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup,
+                           const std::vector<long>& export_bodies, const py::object& measure_pairs,
+                           MeasureContext* measure_context)
+{
+    if (measure_context && measure_context->ready())
+        throw std::runtime_error("Measurement context already in use.");
     // Rank can differ from ID when editing inside a Boolean's operand subtree.
     // IDs remain unchanged so all external references retain their identity.
     struct Step { py::dict item; bool sketch; };
@@ -500,12 +535,13 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
         }
     }
     py::dict result, snapshots, exports;
+    std::map<long, metrology::Topology> topology;
     std::set<long> requested(export_bodies.begin(), export_bodies.end());
     for (const auto& [owner, body] : bodies)
     {
         const bool requested_solid = body.solid() && requested.erase(owner);
         py::dict payload;
-        snapshots[py::int_(owner)] = body.snapshot(requested_solid ? &payload : nullptr);
+        snapshots[py::int_(owner)] = body.snapshot(requested_solid ? &payload : nullptr, &topology[owner]);
         if (requested_solid) exports[py::int_(owner)] = payload;
     }
     if (!requested.empty()) throw std::runtime_error("The selected body has no solid to copy.");
@@ -518,5 +554,14 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     result["boolean_sources"] = sources;
     result["boolean_role_maps"] = role_maps;
     if (!export_bodies.empty()) result["exports"] = exports;
+    if (PyCallable_Check(measure_pairs.ptr()) || py::len(measure_pairs))
+    {
+        // Resolve associative references against this exact generation.
+        const auto requests = PyCallable_Check(measure_pairs.ptr()) ? measure_pairs(result) : measure_pairs;
+        result["measure_pairs"] = metrology::solve_pairs(topology, requests);
+    }
+    // A failed attempt, including a retryable fillet failure, must never
+    // publish partial geometry. Transfer ownership only at the successful exit.
+    if (measure_context) measure_context->capture(bodies, topology);
     return result;
 }

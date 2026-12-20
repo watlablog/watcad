@@ -150,11 +150,13 @@
 体積が違うときは円の個数・直径と **Through All**、重心がずれるときは中心座標を見直します。
 [スケッチをダブルクリックして修正](history.md)できます。
 
+プロパティを閉じたら、下部の <img src="../assets/icons/measure-between.png" alt="Measure Between" width="24"> [Measure Between](measure.md) でも確認できます。上面で短辺側に並ぶ2穴の縁を選ぶと中心間が **40 mm**、両方を `Edge only` に切り替えると縁の間が **34 mm** です。`Esc` で計測を終えます。
+
 ## 保存して再編集する
 
 ### 12. 名前を付けて保存する
 
-プロパティを閉じ、`File > Save As…`（⇧⌘S）で新しい保存先を選び、`Plate.watPart` として保存します。
+パネルを閉じ、`File > Save As…`（⇧⌘S）で新しい保存先を選び、`Plate.watPart` として保存します。
 タブがファイル名に変わり、ツリーの先頭は `Plate` になります。未保存を表す `*` が消えます。
 
 ![保存後のPlate.watPartタブとツリーのPlate](../assets/tutorials/12-saved.jpg)

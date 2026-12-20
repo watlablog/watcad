@@ -224,11 +224,16 @@ _SHAPES = {
 
 
 def tool_icon(name, *, error=False):
+    return render_icon(_SHAPES[name], error=error)
+
+
+def render_icon(shape, *, error=False):
+    """Render a 32-unit tool drawing with the shared outline and optional error badge."""
     badge = ('<circle cx="22" cy="21" r="10" fill="#dc1927" stroke="white" stroke-width="1.6"/>'
              '<path d="M22 15v7m0 4v.1" stroke="white" stroke-width="3.5"/>') if error else ""
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">'
            f'<g stroke="{_INK}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'
-           f'{_SHAPES[name]}{badge}</g></svg>')
+           f'{shape}{badge}</g></svg>')
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     with QPainter(pixmap) as painter:

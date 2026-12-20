@@ -71,11 +71,11 @@ def save_candidate(history, path: Path, view_state, expected):
     return record, stamp
 
 
-def load_history(path: Path):
+def load_history(path: Path, *, evaluator=None):
     """Rebuild inside the modeling worker. Never execute saved operations."""
     record, stamp = read_part(path)
     doc = _decode(record)
-    snapshot = evaluate(doc)
+    snapshot = (evaluator or evaluate)(doc)
     check_rebuild(doc, snapshot, record["validation"])
     history = restore_history(doc, snapshot, path, record, stamp)
     view = record["view_state"]

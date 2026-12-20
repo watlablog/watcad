@@ -52,7 +52,6 @@ class DeleteDialog(QDialog):
         group.addWidget(self.issues)
         row = QHBoxLayout()
         self.isolate = QPushButton("Isolate reference")
-        self.isolate.setToolTip("Keep the current position and orientation and break the link.")
         self.delete_dependent = QPushButton("Delete dependent element")
         self.delete_dependent.setToolTip("Add the affected element to the deletion.")
         self.isolate.clicked.connect(lambda: self._resolve(self.plan.isolate))
@@ -119,6 +118,9 @@ class DeleteDialog(QDialog):
 
     def _buttons(self):
         issue = self._current()
+        measure = issue is not None and issue.key[0] == "measure"
+        self.isolate.setToolTip("Keep the last verified measurement as Fixed and break all its links."
+                                if measure else "Keep the current position and orientation and break the link.")
         self.isolate.setEnabled(not self.busy and issue is not None and issue.can_isolate)
         self.delete_dependent.setEnabled(not self.busy and issue is not None)
         self.reset.setEnabled(not self.busy)
@@ -127,6 +129,8 @@ class DeleteDialog(QDialog):
             text = "Checking the remaining geometry…"
         elif self.plan.rebuild_error:
             text = self.plan.rebuild_error
+        elif measure and issue.can_isolate:
+            text = "Isolate keeps the last verified measurement as Fixed. Cancel keeps the entire part unchanged."
         elif issue and issue.can_isolate:
             text = "Isolate keeps the current position and orientation. Cancel keeps the entire part unchanged."
         elif self.plan.issues:
@@ -219,7 +223,7 @@ class ParentsDialog(QDialog):
             for link in links:
                 related = link.source if items is self.parents else link.target
                 role = link.role
-                if key[0] == "body" and role != "Member":
+                if key[0] == "body" and role != "Member" and link.source != key:
                     member = link.target if items is self.parents else link.source
                     role += " · " + self.graph.nodes[member]["name"]
                 text = self.graph.label(related) + "\n" + role

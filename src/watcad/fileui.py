@@ -82,6 +82,8 @@ class PartFiles:
 
     def _discard_draft(self):
         w = self.window
+        if w.measure_command:
+            w.measure_command.close()
         if w.state == "AwaitSupport":
             w.cancel_command()
         if w.panel is not None:

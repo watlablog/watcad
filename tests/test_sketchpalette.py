@@ -212,9 +212,11 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     assert window.toolBarArea(bar) == Qt.ToolBarArea.BottomToolBarArea
     actions = {a.text(): a for a in bar.actions() if a.text()}
     views = ("Fit All", "Normal View")
+    measures = ("Measure Between", "Measure Item", "Measure Inertia")
     settings = {"Grid": "grid", "Auto Constraints": "auto", "Show Constraints": "show_constraints",
                 "Show Dimensions": "show_dimensions"}
-    assert tuple(actions) == (*views, *settings)
+    assert tuple(actions) == (*views, *measures, *settings)
+    assert all(not actions[k].isEnabled() for k in measures)
     assert not any(a.text() in settings or a.text() == "Sketch Settings"
                    for a in window.sketch_toolbar.actions())
     buttons = {name: bar.widgetForAction(action) for name, action in actions.items()}
@@ -251,6 +253,7 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     window.cancel_command()
     QApplication.processEvents()
     assert not actions["Normal View"].isVisible() and not any(actions[k].isVisible() for k in settings)
+    assert all(actions[k].isEnabled() for k in measures)
     assert buttons["Fit All"].isVisible()
     assert window.standard_palette.opener.isVisible() and window.style_palette.opener.isVisible()
     capture(window, "bottom-part")

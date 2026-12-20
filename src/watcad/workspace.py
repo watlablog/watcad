@@ -10,6 +10,7 @@ from .cadview import CADViewport
 from .chrome import SpecificationTree
 from .partselection import PartSelection
 from .parttree import PartTree
+from .measureview import MeasureLayer
 from .preselection import Preselection
 from .sketchdisplay import SketchDisplay
 
@@ -54,6 +55,8 @@ class PartWorkspace(QObject):
         self.part_tree = PartTree(w)
         self.part_selection = PartSelection(w)
         self.preselection = view.preselection = Preselection(w)
+        self.measure_layer = view.measure_layer = MeasureLayer(self)
+        self.tree.itemClicked.connect(self._active(self._measure_tree_pick))
         self.tree.currentItemChanged.connect(self._active(w._tree_selected))
         self.tree.itemDoubleClicked.connect(self._active(w._edit_item))
         view.selection_changed.connect(self._active(w._selection_changed))
@@ -65,6 +68,10 @@ class PartWorkspace(QObject):
         view.render_style_changed.connect(self._active(w.set_render_style))
         view.context_clicked.connect(self._active(w.appearance.context_menu))
         view.installEventFilter(self)
+
+    def _measure_tree_pick(self, item, column):
+        if self.window.measure_command:
+            self.window.measure_command.tree_pick(item)
 
     def _active(self, callback):
         def deliver(*args):
@@ -135,6 +142,19 @@ class DocumentManager:
         names = {part.history.document.name for part in self.documents.values()}
         return next(f"Part{i}" for i in count(1) if f"Part{i}" not in names)
 
+    def retain_geometry(self):
+        """Pin each open Part, its Boolean work view and adjacent history steps."""
+        snapshots = []
+        for part in self.documents.values():
+            history = part.history
+            snapshots.append(history.snapshot)
+            if part.work_parent:
+                snapshots.append(part.work_parent[2])
+            for stack in (history.undo_stack, history.redo_stack):
+                if stack:
+                    snapshots.append(stack[-1][1])
+        self.window.kernel.retain_measures(snapshots)
+
     def add(self, history):
         w = self.window
         key = next(self._ids)
@@ -169,6 +189,7 @@ class DocumentManager:
             self._recent.remove(key)
             self.window.workspace.remove_document(key)
             part.dispose()
+        self.retain_geometry()
         return self._recent[-1] if self._recent else None
 
     def update_titles(self):

@@ -57,6 +57,14 @@
 | [<img src="../assets/icons/show-constraints.png" alt="Show Constraints" width="32">](constraints.md) | [Show Constraints](constraints.md) | 拘束記号を表示・非表示にする |
 | [<img src="../assets/icons/show-dimensions.png" alt="Show Dimensions" width="32">](dimensions.md) | [Show Dimensions](dimensions.md) | 寸法表示を切り替える |
 
+## 計測する · 下部ツールバー
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/measure-between.png" alt="Measure Between" width="32">](measure.md) | [Measure Between](measure.md) | 定規で2要素間の距離と角度を測る |
+| [<img src="../assets/icons/measure-item.png" alt="Measure Item" width="32">](measure.md#measure-item) | [Measure Item](measure.md#measure-item) | ノギスで半径、長さ、面積、座標を調べる |
+| [<img src="../assets/icons/measure-inertia.png" alt="Measure Inertia" width="32">](measure.md#measure-inertia) | [Measure Inertia](measure.md#measure-inertia) | 分銅で体積、質量、重心、慣性を調べる |
+
 ## 視点を変える · View
 
 | アイコン | 画面上の名前 | 操作 |

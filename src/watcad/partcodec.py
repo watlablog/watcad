@@ -10,7 +10,8 @@ import re
 import numpy as np
 
 from . import sketch as sk
-from .document import BOOLEAN_KINDS, DRESS_UP_KINDS, KINDS, PartDocument, _track_material
+from .document import BOOLEAN_KINDS, DRESS_UP_KINDS, KINDS, MEASURE_NAMES, PartDocument, _track_material
+from .external import CIRCLE_POINTS
 from .graphics import prune_appearance
 from .references import DIST_TOL, LINEAR, PLANES, fixed_frame
 from .storage import check_solids
@@ -76,6 +77,8 @@ def encode_document(document):
                  next_id=document.next_id, name_counters=document.name_counters)
     if document.order:
         model["order"] = document.order
+    if document.measures:
+        model["measures"] = document.measures
     return _plain(model), _plain([{"key": key, "properties": p} for key, p in appearance.items()])
 
 
@@ -140,9 +143,106 @@ def _key(value, kinds):
     _require(faces == tuple(sorted(set(faces))), "Invalid adjacent faces.")
     if kind == "edge":
         _require(len(faces) == 2 and shape in ("line", "arc", "circle", "curve"))
+    elif kind == "point":
+        _require((shape in ("point", "junction") and len(faces) >= 3)
+                 or (shape in CIRCLE_POINTS and len(faces) == 2))
     else:
-        _require(shape == kind and (len(faces) == 1 if kind == "face" else len(faces) >= 3))
+        _require(shape == "face" and len(faces) == 1)
     return kind, _integer(owner, 0), shape, faces
+
+
+def _measure_target(target, fixed, limit):
+    kind = target["kind"]
+    if "hit" in target:
+        _vector(target["hit"], 3)
+    if kind == "sketch":
+        _fields(target, "kind id ref", "hit")
+        _require(_integer(target["id"]) < limit)
+        role, ident = _array(target["ref"], 2)
+        _require(role in ("p", "e", "start", "end") and _integer(ident) < MAX_COUNTER)
+    elif kind == "plane":
+        _fields(target, "kind name", "hit")
+        _require(target["name"] in PLANES)
+    else:
+        _fields(target, "kind body", "key hit")
+        owner = _integer(target["body"], 0)
+        _require(kind in ("edge", "face", "point") and owner < limit)
+        if "key" in target:
+            shape, pairs = _array(target["key"], 2)
+            _, _, _, faces = _key([kind, owner, shape, pairs], (kind,))
+            _require(all(fid < limit for fid, _ in faces))
+        else:
+            _require(fixed, "A linked measure needs a stable topology reference.")
+
+
+def _measure_result(kind, result, limit):
+    """Fixed and broken measures can reach the overlay without recalculation."""
+    _require(isinstance(result, dict), "Missing measure result.")
+    if kind == "between":
+        angle = " angle first second" if "angle" in result else ""
+        _fields(result, "anchor distance delta points" + angle, "approx notes")
+        _array(result["points"], 2)
+    elif kind == "inertia":
+        _fields(result, "anchor centroid volume area density mass inertia principal bodies", "notes")
+        _require(result["density"] == 1000, "Only the default density can be kept.")
+        _require(all(_integer(i, 0) < limit for i in _array(result["bodies"])))
+        for row in _array(result["inertia"], 3):
+            _require(all(type(x) in (float, int) for x in _array(row, 3)))
+        _require(all(type(x) in (float, int) for x in _array(result["principal"], 3)))
+    else:
+        fields = {"point": "point", "line": "points length direction", "curve": "points length",
+                  "circle": "points center radius length", "arc": "points center radius length angle",
+                  "plane": "normal origin", "surface": "area centroid", "sphere": "center radius",
+                  "torus": "center radius major_radius axis", "cylinder": "center radius axis"}
+        _fields(result, "anchor kind " + fields[result["kind"]],
+                "area centroid perimeter normal direction approx notes")
+        if "points" in result:
+            _require(len(_array(result["points"])) >= 2)
+    _require(type(result.get("approx", False)) is bool)
+    for key in ("volume", "area", "mass", "angle", "length", "perimeter", "radius", "major_radius", "distance"):
+        if key in result:
+            _require(type(result[key]) in (float, int) and result[key] >= 0, "Invalid measure value.")
+    for key in ("anchor", "point", "center", "axis", "normal", "centroid", "direction", "delta",
+                "origin", "first", "second"):
+        if key in result:
+            _vector(result[key], 3)
+    for point in result.get("points", []):
+        _vector(point, 3)
+    _require(all(isinstance(s, str) for s in _array(result.get("notes", []))))
+
+
+def _measure(item, limit):
+    # Missing sources are repairable. Validate the definition, not whether a
+    # particular target can still be resolved in the current model.
+    _fields(item, "id name kind targets modes exact supplement fixed result offset hidden error")
+    identifier = _integer(item["id"])
+    kind = item["kind"]
+    _require(kind in MEASURE_NAMES, "Unknown measure type.")
+    _require(re.fullmatch(rf"{MEASURE_NAMES[kind]}\.[1-9][0-9]*", item["name"]), "Invalid measure name.")
+    for key in ("exact", "supplement", "fixed", "hidden"):
+        _require(type(item[key]) is bool, "Invalid measure setting.")
+    _require(isinstance(item["error"], str))
+    _require(all(type(x) is int and abs(x) < 1 << 30 for x in _array(item["offset"], 2)),
+             "Invalid measure label position.")
+    targets = _array(item["targets"])
+    _require(targets and all(isinstance(t, dict) for t in targets), "Invalid measure selection.")
+    if kind == "inertia":
+        _array(item["modes"], 0)
+        if targets != [{"kind": "part"}]:
+            for target in targets:
+                _fields(target, "kind id")
+                _require(target["kind"] == "body" and _integer(target["id"], 0) < limit)
+            _require(len({t["id"] for t in targets}) == len(targets), "Duplicate measure body.")
+    else:
+        _require(len(targets) == (2 if kind == "between" else 1), "Invalid measure selection count.")
+        modes = ("any", "point", "edge", "surface")
+        if kind == "between":
+            modes += ("infinite", "center", "axis", "pick")
+        for target, mode in zip(targets, _array(item["modes"], len(targets))):
+            _require(mode in modes and (mode != "pick" or item["fixed"]), "Invalid measure mode.")
+            _measure_target(target, item["fixed"], limit)
+    _measure_result(kind, item["result"], limit)
+    return identifier
 
 
 def _projection(record):
@@ -519,12 +619,13 @@ def decode_document(name, model, appearance, solids=None):
 def _decode_definition(name, model, appearance, solids, *, pending):
     try:
         _name(name)
-        _fields(model, "bodies sketches features next_id name_counters", "order")
+        _fields(model, "bodies sketches features next_id name_counters", "order" if pending else "order measures")
         document = PartDocument(name=name, **_plain(model))
         counters = document.name_counters
         _require(isinstance(counters, dict))
         for key, number in counters.items():
-            _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS, *BOOLEAN_KINDS))
+            _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS,
+                             *BOOLEAN_KINDS, *MEASURE_NAMES.values()))
             _integer(number, 0)
         if "order" in model:
             order = [_integer(i) for i in _array(model["order"])]
@@ -532,7 +633,8 @@ def _decode_definition(name, model, appearance, solids, *, pending):
             _require(order and len(order) == len(steps) and set(order) == steps, "Invalid history order.")
         ranks = document.ranks()
         feature_ranks = {f["id"]: ranks[f["id"]] for f in document.features}
-        ids = []
+        ids = [_measure(item, document.next_id) for item in _array(document.measures)]
+        _require(len({m["name"] for m in document.measures}) == len(ids), "Duplicate measure name.")
         for items in (document.bodies, document.sketches, document.features):
             for obj in _array(items):
                 _name(obj["name"])
@@ -587,7 +689,19 @@ def replay_signature(document):
     return signature
 
 
-def verification(snapshot):
+def uses_extended_points(document):
+    """Keep Parts without references to new point types readable by earlier versions."""
+    def extended(key):
+        return key and key[0] == "point" and key[2] != "point"
+
+    return (any(extended(key) for key in document.appearance)
+            or any(extended(ref.get("key")) for sketch in document.sketches
+                   for ref in sketch.get("external_refs", {}).values())
+            or any(t["kind"] == "point" and "key" in t and t["key"][0] != "point"
+                   for m in document.measures for t in m["targets"]))
+
+
+def verification(snapshot, *, sharp_only=False):
     """Body-local measurements and identities, independent of display ordering."""
     records = {}
     for body_id, body in snapshot["bodies"].items():
@@ -598,12 +712,16 @@ def verification(snapshot):
         records[body_id] = {"id": body_id, "metrics": metrics, "topology": {}}
     for kind, keys in snapshot["topology_keys"].items():
         for key in sorted(key for key in keys if key is not None):
+            if sharp_only and kind == "point" and key[2] != "point":
+                continue
             records[key[1]]["topology"].setdefault(kind, []).append(key)
     # A sketch with no consumer has no solid metrics, and a rotation about
     # the opposite axis can still yield the same symmetric solid.
-    return _plain({"bodies": list(records.values()),
-                   "frames": sorted(snapshot["frames"].items()),
-                   "resolved_refs": sorted(snapshot["resolved_refs"].items())})
+    result = {"bodies": list(records.values()), "frames": sorted(snapshot["frames"].items()),
+              "resolved_refs": sorted(snapshot["resolved_refs"].items())}
+    if not sharp_only:
+        result["point_set"] = 2
+    return _plain(result)
 
 
 def _check_frames(document, snapshot, saved):
@@ -624,11 +742,15 @@ def _check_frames(document, snapshot, saved):
 def check_rebuild(document, snapshot, validation):
     """Reject a different result, including loss of an override during History setup."""
     try:
-        _fields(validation, "bodies frames resolved_refs", "replay")
+        _fields(validation, "bodies frames resolved_refs", "replay point_set")
         validation = _plain(validation)
         _check_frames(document, snapshot, validation)
         expected = _array(validation["bodies"], len(document.bodies))
-        actual = verification(snapshot)["bodies"]
+        # Earlier Parts recorded only sharp corners. Verify exactly that set,
+        # without relaxing checks on any saved face, edge or vertex.
+        points = _integer(validation.get("point_set", 1))
+        _require(points in (1, 2), "Unsupported point reference set.")
+        actual = verification(snapshot, sharp_only=points == 1)["bodies"]
         _require(len(actual) == len(expected), "The number of bodies has changed.")
         for body, old, new in zip(document.bodies, expected, actual):
             _fields(old, "id metrics topology")

@@ -109,6 +109,13 @@ class SketchReferences:
         if view.mode in ("all", "point"):
             hit = view.pick(*cursor, "point", automatic=view.mode == "all")
             if hit:
+                # Preserve the existing center reference when switching
+                # between All and Point or re-editing a linked constraint.
+                key = external.topology_key(view.snapshot, "point", hit.index)
+                if key and key[2] == "circle-center":
+                    source = self.sources.get(("edge", key[1], "circle", key[3]))
+                    if source:
+                        return self._source(*source, center=True)
                 return self._source("point", hit.index)
             centers = [(math.dist(view.qt_position(p), cursor), np.dot(p, view.camera.direction), i)
                        for i, p in self.centers]

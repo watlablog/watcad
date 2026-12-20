@@ -12,9 +12,11 @@
 #include <SmAttribute.h>
 #include <SmAxis2Placement.h>
 #include <SmBSplineCurve.h>
+#include <SmBSplineSurface.h>
 #include <SmBrep.h>
 #include <SmCopyBrepMap.h>
 #include <SmCurve.h>
+#include <SmCylinder.h>
 #include <SmEdge.h>
 #include <SmEdgeuse.h>
 #include <SmFace.h>
@@ -24,8 +26,12 @@
 #include <SmPointClass.h>
 #include <SmPoly.h>
 #include <SmRegion.h>
+#include <SmShape.h>
 #include <SmShell.h>
+#include <SmSphere.h>
 #include <SmSurface.h>
+#include <SmTopologySolver.h>
+#include <SmTorus.h>
 #include <SmLine.h>
 #include <SmVertex.h>
 
@@ -97,15 +103,27 @@ py::dict measure(SmBrep* brep)
     double area = 0, volume = 0, mass = 0;
     SmPoint3d centroid, minimum, maximum;
     SmVector3d moments, products;
-    check(SmApiBrepComputeMassProperties(brep, 1e-7, 1.0, SmPoint3d(0, 0, 0),
-        area, volume, mass, centroid, moments, products), "SmApiBrepComputeMassProperties");
     check(SmApiBrepBoundingBox(brep, TRUE, minimum, maximum), "SmApiBrepBoundingBox");
+    // Integrate once near the solid to avoid cancellation on distant parts.
+    // SMLib returns raw (yz, zx, xy) products, not signed tensor entries.
+    const SmPoint3d origin = minimum + (maximum - minimum) * .5;
+    check(SmApiBrepComputeMassProperties(brep, 1e-7, 1.0, origin,
+        area, volume, mass, centroid, moments, products), "SmApiBrepComputeMassProperties");
+    const auto d = centroid - origin;
+    std::array<Point, 3> inertia{};
+    for (int i = 0; i < 3; ++i)
+    {
+        const int j = (i + 1) % 3, k = (i + 2) % 3;
+        inertia[i][i] = moments[i] - mass * (d[j] * d[j] + d[k] * d[k]);
+        inertia[j][k] = inertia[k][j] = mass * d[j] * d[k] - products[i];
+    }
     SmAssertArray reports;
     const bool valid = brep->AssertValid(&reports, SM_LEVEL_2, SM_WALK);
     py::dict result;
     result["volume"] = volume;
     result["area"] = area;
     result["centroid"] = xyz(centroid);
+    result["inertia"] = inertia;
     result["bounds"] = std::array<Point, 2>{xyz(minimum), xyz(maximum)};
     result["manifold"] = bool(manifold);
     result["solid_count"] = solids;
@@ -178,7 +196,7 @@ void edge_metadata(py::dict& mesh, const SmTArray<SmEdge*>& edges,
         const bool tangent = !seam && edge->IsTangentEdge(angle_tol_deg);
         seams.push_back(seam);
         tangents.push_back(tangent);
-        // A corner needs two distinct, non-tangent boundary edges.
+        // Keep sharp corners first, in the order used by earlier Parts.
         if (edge->IsClosed() || seam || tangent)
             continue;
         for (auto* vertex : {edge->GetStartVertex(), edge->GetEndVertex()})
@@ -189,6 +207,29 @@ void edge_metadata(py::dict& mesh, const SmTArray<SmEdge*>& edges,
             corners.push_back(xyz(vertex->GetPoint()));
             if (ordered_vertices) ordered_vertices->push_back(vertex);
             it->second = nullptr; // Already emitted, even if more edges meet here.
+        }
+    }
+    mesh["sharp_corner_count"] = corners.size();
+    // A round ends at a real vertex even when its arc meets a line
+    // tangentially. Include joins along fillet rails as well. Never use
+    // tessellation samples, a seam alone, or a collinear line split.
+    for (const auto* edge : edges)
+    {
+        if (edge->IsSeam() || edge->IsClosed() || edge->GetCurve()->IsLinear(1e-6))
+            continue;
+        for (auto* vertex : {edge->GetStartVertex(), edge->GetEndVertex()})
+        {
+            auto it = first.find(vertex);
+            if (it != first.end() && !it->second) continue;
+            SmTArray<SmEdge*> adjacent;
+            vertex->GetEdges(adjacent);
+            bool joined = false;
+            for (const auto* other : adjacent)
+                if (other != edge && !other->IsSeam() && !other->IsClosed()) joined = true;
+            if (!joined) continue;
+            corners.push_back(xyz(vertex->GetPoint()));
+            if (ordered_vertices) ordered_vertices->push_back(vertex);
+            first[vertex] = nullptr;
         }
     }
     mesh["edge_seam"] = seams;
@@ -310,8 +351,13 @@ PYBIND11_MODULE(_watcad_native, m)
 {
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
+    py::class_<MeasureContext>(m, "MeasureContext")
+        .def(py::init<>())
+        .def_property_readonly("ready", &MeasureContext::ready)
+        .def("solve_pairs", &MeasureContext::solve_pairs, py::arg("requests"));
     m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"),
-          py::arg("resolve_dressup") = py::none(), py::arg("export_bodies") = py::tuple());
+          py::arg("resolve_dressup") = py::none(), py::arg("export_bodies") = py::tuple(),
+          py::arg("measure_pairs") = py::tuple(), py::arg("measure_context") = nullptr);
     // The GIL remains held; the process-global API context is used serially.
     m.def("evaluate_case", [](int holes, const std::optional<std::string>& save_path) {
         auto body = create_plate(holes);

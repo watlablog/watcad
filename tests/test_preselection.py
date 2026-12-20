@@ -405,8 +405,20 @@ def test_point_filter_visibility_hit_radius_and_mode_restore(window):
     assert view.selection.kind == "point" and view.point_markers is not None
     capture(window, "point-chosen")
     view.set_view("top")
-    # The cylinder's arbitrary seam, an ordinary edge and a face are not points.
-    for xyz in ([13, 10, 10], [100, 30, 10], [50, 30, 10]):
+    # Explicit Point exposes both the rim endpoint and the center. The
+    # upper end must win even though the lower end projects to the same pixel.
+    for xyz in ([13, 10, 10], [10, 10, 10]):
+        pos = view.qt_position(xyz)
+        move(view, pos)
+        assert window.preselection.hovered[0] == "point"
+        click(view, pos)
+        assert view.selection.kind == "point"
+        assert np.allclose(view.data.corner_points[view.selection.index], xyz)
+    modes.setCurrentIndex(modes.findData("all"))
+    click(view, view.qt_position([13, 10, 10]))
+    assert view.selection.kind == "edge"
+    modes.setCurrentIndex(modes.findData("point"))
+    for xyz in ([100, 30, 10], [50, 30, 10]):
         pos = view.qt_position(xyz)
         move(view, pos)
         assert window.preselection.hovered is None

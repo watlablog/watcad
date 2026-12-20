@@ -13,6 +13,7 @@ TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
 DRESS_UP_KINDS = ("EdgeFillet", "Chamfer")
 BOOLEAN_KINDS = ("Add", "Remove", "Assemble", "Intersect", "UnionTrim", "RemoveLump")
+MEASURE_NAMES = {"between": "MeasureBetween", "item": "MeasureItem", "inertia": "MeasureInertia"}
 
 
 def _track_material(polarity, feature):
@@ -126,6 +127,8 @@ class PartDocument:
     # Empty means the original creation order. In a consumed body a new
     # operation belongs before its consumer, without changing any identity.
     order: list[int] = field(default_factory=list)
+    # Annotations share the Part's IDs, but are never steps in a body's history.
+    measures: list[dict] = field(default_factory=list)
 
     def clone(self):
         return deepcopy(self)
@@ -141,6 +144,9 @@ class PartDocument:
 
     def body(self, identifier):
         return next(b for b in self.bodies if b["id"] == identifier)
+
+    def measure(self, identifier):
+        return next(m for m in self.measures if m["id"] == identifier)
 
     def step_ids(self):
         """Return the complete replay order across sketches and features."""
@@ -221,7 +227,7 @@ class PartDocument:
 
     def _name(self, kind):
         number = self.name_counters.get(kind, 0) + 1
-        names = {item["name"] for item in (*self.bodies, *self.features, *self.sketches)}
+        names = {item["name"] for item in (*self.bodies, *self.features, *self.sketches, *self.measures)}
         while f"{kind}.{number}" in names:
             number += 1
         self.name_counters[kind] = number
@@ -231,6 +237,19 @@ class PartDocument:
         body = {"id": self.allocate(), "name": self._name("Body")}
         self.bodies.append(body)
         return body
+
+    def add_measure(self, kind, targets, result, *, modes=(), exact=False, supplement=False,
+                    fixed=False, offset=(0, 0), hidden=False, error=""):
+        """Keep an independent copy of the current measure and its last verified value."""
+        name = self._name(MEASURE_NAMES[kind])
+        targets = deepcopy(list(targets))
+        if kind != "inertia" and not modes:
+            modes = ["any"] * len(targets)
+        measure = dict(id=self.allocate(), name=name, kind=kind, targets=targets,
+                       modes=list(modes), exact=exact, supplement=supplement, fixed=fixed,
+                       result=deepcopy(result), offset=list(offset), hidden=hidden, error=error)
+        self.measures.append(measure)
+        return measure
 
     def add_sketch(self, support, entities, axis=None, *, body_id=0):
         sketch = {"id": self.allocate(), "name": self._name("Sketch"), "body_id": body_id,
@@ -283,6 +302,7 @@ class PartDocument:
         boundary = ids.index(identifier) + int(include)
         kept = set(ids[:boundary])
         previous = self.clone()
+        previous.measures = []  # Temporary evaluation before a feature has no final part annotations.
         previous.features = [f for f in previous.features if f["id"] in kept]
         previous.sketches = [s for s in previous.sketches if s["id"] in kept]
         owners = {obj.get("body_id", 0) for obj in (*previous.sketches, *previous.features)}
@@ -348,7 +368,7 @@ class PartDocument:
         pending = {b["id"] for b in self.bodies if "pending" in b}
         if 0 in pending:
             raise ValueError("PartBody cannot be a pending paste.")
-        ids = [e["id"] for e in (*self.bodies, *self.sketches, *self.features)]
+        ids = [e["id"] for e in (*self.bodies, *self.sketches, *self.features, *self.measures)]
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate document identifiers.")
         for item in (*self.sketches, *self.features):
@@ -491,12 +511,12 @@ def sample_document():
     return document
 
 
-def evaluate(document, *, recovery_for=None, export_bodies=()):
+def evaluate(document, *, recovery_for=None, export_bodies=(), measure_context=None):
     """Validate the complete draft, including later consumers of rebuilt faces."""
     from .dependencies import DependencyGraph
     from .rebuild import RebuildFailure, recovery_options, verify_properties
     try:
-        snapshot = _evaluate_document(document, export_bodies)
+        snapshot = _evaluate_document(document, export_bodies, measure_context)
         verify_properties(document, snapshot)
         if diagnostics := snapshot.get("rebuild_diagnostics"):
             graph = DependencyGraph(document)
@@ -512,12 +532,12 @@ def evaluate(document, *, recovery_for=None, export_bodies=()):
         raise
 
 
-def _evaluate_document(document, export_bodies=()):
+def _evaluate_document(document, export_bodies=(), measure_context=None):
     """Resolve projections in history order before building their consumers."""
     ranks = document.ranks()
     linked = sorted((s["id"] for s in document.sketches if s.get("external_refs")), key=ranks.get)
     if not linked:
-        return _evaluate_native(document, export_bodies)
+        return _evaluate_native(document, export_bodies, measure_context)
     from .external import resolve, validate_sources
     draft = document.clone()
     owners = {f["id"]: f.get("body_id", 0) for f in draft.features}
@@ -536,18 +556,30 @@ def _evaluate_document(document, export_bodies=()):
             previous_step = step
         resolved[sid] = resolve(sketch, prefix)
         sketch.update(resolved[sid])
-    snapshot = _evaluate_native(draft, export_bodies)
+    # Retain only the final solid. Intermediate projection supports are
+    # not valid targets for measurements on the finished part.
+    snapshot = _evaluate_native(draft, export_bodies, measure_context)
     snapshot["resolved_sketches"] = resolved
     return snapshot
 
 
-def _evaluate_native(document, export_bodies=()):
+def _evaluate_native(document, export_bodies=(), measure_context=None):
     from . import _watcad_native
     from .rebuild import rebuild
     from .viewdata import DisplayData, assemble_snapshot
     features, sketches = document.payload()
     build = rebuild if any(f["kind"] in DRESS_UP_KINDS for f in features) else _watcad_native.evaluate_document
-    snapshot = build(features, sketches, **({"export_bodies": tuple(export_bodies)} if export_bodies else {}))
+    options = {"export_bodies": tuple(export_bodies)} if export_bodies else {}
+    if measure_context is not None:
+        options["measure_context"] = measure_context
+    batch = None
+    if any(not m["fixed"] for m in document.measures):
+        from .measurement import MeasureBatch
+        batch = MeasureBatch(document, [m for m in document.measures if not m["fixed"]])
+        options["measure_pairs"] = batch
+    snapshot = build(features, sketches, **options)
+    if batch is not None:
+        snapshot["measure_results"] = batch.finish(snapshot.pop("measure_pairs"))
     # The UI can write the producing kernel version without importing SMLib.
     snapshot["kernel_commit"] = _watcad_native.kernel_commit
     snapshot["ranks"] = document.ranks()
@@ -575,6 +607,9 @@ def _evaluate_native(document, export_bodies=()):
 def _resolved_document(document, snapshot):
     """Clone the actual solved revision including positions from the worker."""
     draft = document.clone()
+    if draft.measures:
+        from .measurement import update_measures
+        update_measures(draft, snapshot)
     # Only pasted features need an explicit role map. A replaced tool or a
     # deleted predecessor may have invalidated some of their original sources.
     for feature in draft.features:
