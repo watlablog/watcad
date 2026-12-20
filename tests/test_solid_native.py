@@ -8,6 +8,7 @@ import pytest
 from watcad import _watcad_native as native
 from watcad.document import PartDocument, circle, evaluate, sample_document
 from watcad.dressup import candidate
+from watcad.external import CIRCLE_POINTS
 
 
 def top_face(snapshot, feature):
@@ -38,10 +39,21 @@ def test_result_round_trip_preserves_metrics_and_local_face_identity(shape):
     assert isinstance(data, bytes) and data.isascii()
     assert sorted(roles) == list(range(1, len(source["faces"]) + 1))
     mapping = {(f["feature"], f["role"]): roles[f["index"]] for f in source["faces"]}
-    for kind in ("edge", "point"):
-        for key, adjacent in zip(source["topology_keys"][kind], payload[kind + "_roles"], strict=True):
-            if key:
-                assert adjacent == sorted(mapping[pair] for pair in key[3])
+    for key, adjacent in zip(source["topology_keys"]["edge"], payload["edge_roles"], strict=True):
+        if key:
+            assert adjacent == sorted(mapping[pair] for pair in key[3])
+    # The viewer adds circle centers, quadrants and seams. Their incident
+    # faces belong to the rim, while actual vertices have their own roles.
+    vertices = []
+    for key, (kind, index) in zip(source["topology_keys"]["point"], source["point_sources"], strict=True):
+        if kind in CIRCLE_POINTS:
+            adjacent = payload["edge_roles"][index]
+        else:
+            vertices.append(index)
+            adjacent = payload["point_roles"][index]
+        if key:
+            assert adjacent == sorted(mapping[pair] for pair in key[3])
+    assert vertices == list(range(len(payload["point_roles"])))
     replay = native.evaluate_document([seed(data)], [])
     assert not replay["frames"] and not replay["resolved_refs"]
     result = replay["bodies"][3]
