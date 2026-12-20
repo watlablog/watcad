@@ -486,9 +486,28 @@ class Viewport(QtInteractor):
         if self.data is not None:
             bounds.append(self.surface.bounds)
         valid = np.array([b for b in bounds if b[0] <= b[1]])
-        if len(valid):
-            low, high = valid[:, ::2].min(axis=0), valid[:, 1::2].max(axis=0)
-            self.renderer.ResetCameraClippingRange(np.column_stack((low, high)).ravel())
+        if not len(valid):
+            return
+        low, high = valid[:, ::2].min(axis=0), valid[:, 1::2].max(axis=0)
+        scene = np.column_stack((low, high)).ravel()
+        self.renderer.ResetCameraClippingRange(scene)
+        camera = self.camera
+        if not camera.parallel_projection:
+            return
+
+        # Zoom changes scale, not camera distance. A long part can rotate
+        # behind VTK's positive near plane even after a clipping range reset.
+        direction = np.asarray(camera.direction)
+        nearest = np.where(direction >= 0, low, high)
+        depth = (nearest - camera.position) @ direction
+        near = camera.clipping_range[0]
+        if depth <= near:
+            # Retreat along the view axis without moving the image or pivot.
+            # VTK also widens the depth range with parallel scale at low zoom.
+            span = (high - low) @ np.abs(direction)
+            margin = .05 * max(span, camera.parallel_scale)
+            camera.SetPosition(camera.position - direction * (near - depth + margin))
+            self.renderer.ResetCameraClippingRange(scene)
 
     def redraw(self):
         if not self._disposed:

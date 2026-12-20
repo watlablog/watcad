@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 from watcad import sketch as sk
 from watcad.chrome import VIEW_MODES
-from watcad.document import sample_document
+from watcad.document import PartDocument, circle, sample_document
 from watcad.external import topology_key
 from gui_helpers import sample_window
 
@@ -107,6 +107,51 @@ def test_fully_transparent_shape_stays_in_pick_range(window):
     v.fit()
     assert not v.layers.opaque.visibility and not v.layers.translucent.visibility
     assert v.pick(*pos) == right and v.pick_surface(*pos)[1][0] == pytest.approx(100)
+
+
+def test_rotating_long_pad_keeps_front_cap_visible_and_pickable(window):
+    doc = PartDocument()
+    profile = doc.add_sketch({"plane": "XY"}, [circle(0, 0, 100)])
+    doc.add_feature("Pad", profile["id"], length=1000)
+    window._reset(doc)
+    ready(window)
+    v = window.viewport
+    window.appearance.apply({"color": "#0433ff"}, (("body", 0),))
+    # Zooming out after a long extrusion changes scale, not camera distance.
+    pivot = (0, 0, 450)
+    v.camera_position = [(200, 0, 450), pivot, (0, -1, 0)]
+    v.rotation_center = np.array(pivot, dtype=float)
+    v.camera.parallel_scale = 600
+    v.redraw()
+    assert v.camera.distance == pytest.approx(200)
+    v.rotate(-60, 0)
+
+    np.testing.assert_allclose(v.camera.direction, (-np.sqrt(.75), 0, -.5), atol=1e-10)
+    np.testing.assert_allclose(v.camera.focal_point, pivot)
+    np.testing.assert_allclose(v.rotation_center, pivot)
+    assert v.camera.parallel_scale == 600
+    depths = (v.data.points - v.camera.position) @ v.camera.direction
+    near, far = v.camera.clipping_range
+    assert near < depths.min() < depths.max() < far
+    tip = (0, 0, 1000)
+    pose = tuple(v.camera_position)
+    frame(v, "long-pad")
+    assert tuple(v.camera_position) == pose
+    np.testing.assert_allclose(v.pick_surface(*v.qt_position(tip))[1], tip, atol=1e-6)
+
+
+def test_zoomed_out_part_behind_camera_recovers_on_first_redraw(window):
+    v = window.viewport
+    # A distant pivot can put the entire part behind the camera. Use the
+    # stricter near-plane tolerance VTK chooses for lower depth precision.
+    v.renderer.SetNearClippingPlaneTolerance(.01)
+    v.camera_position = [(-2000, 30, 5), (-2200, 30, 5), (0, 0, 1)]
+    v.camera.parallel_scale = 10000
+    v.redraw()
+    center = (100, 30, 5)
+    np.testing.assert_allclose(v.pick_surface(*v.qt_position(center))[1], center, atol=1e-6)
+    assert v.camera.parallel_scale == 10000
+    assert v.camera.focal_point == (-2200, 30, 5)
 
 
 def test_modes_do_not_change_properties_or_camera(window):
