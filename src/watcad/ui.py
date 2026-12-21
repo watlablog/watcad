@@ -536,14 +536,18 @@ class ViewerWindow(QMainWindow):
         if defining:
             self.panel.set_busy(busy)
 
-    def _evaluate(self, document, callback, message="Updating model…"):
+    def _evaluate(self, document, callback, message="Updating model…", *, on_error=None):
         try:
             # Linked geometry is reprojected and solved in history order by
             # the modeling worker, before validating each resulting profile.
             if not any(s.get("external_refs") for s in document.sketches):
                 document.payload()
         except (ValueError, StopIteration) as error:
-            self._error(str(error) or "A sketch reference is missing.", getattr(error, "identifiers", ()))
+            reason = str(error) or "A sketch reference is missing."
+            if on_error:
+                on_error(reason)
+            else:
+                self._error(reason, getattr(error, "identifiers", ()))
             return
         self._set_busy(True)
         self.statusBar().showMessage(message)
@@ -554,7 +558,7 @@ class ViewerWindow(QMainWindow):
                 return
             self._set_busy(False)
             if error:
-                self._error(error)
+                (on_error or self._error)(error)
             else:
                 callback(snapshot)
         self.kernel.submit(document, completed,
@@ -694,15 +698,18 @@ class ViewerWindow(QMainWindow):
                 return snapshot
         return self.history.snapshot
 
-    def _display_hidden(self, snapshot):
-        doc = self.history.document
-        owner = self.active_body_id
+    def _display_owner(self):
         # Re-editing a consumed step temporarily reveals its own geometry,
         # independently of the work object for new operations.
         if isinstance(self.panel, (FeaturePanel, DressUpPanel)):
-            owner = self.panel.feature["body_id"]
-        elif isinstance(self.panel, SketchEditor):
-            owner = self.panel.sketch.get("body_id", 0)
+            return self.panel.feature["body_id"]
+        if isinstance(self.panel, SketchEditor):
+            return self.panel.sketch.get("body_id", 0)
+        return self.active_body_id
+
+    def _display_hidden(self, snapshot):
+        doc = self.history.document
+        owner = self._display_owner()
         consumer = doc.consumer(owner)
         if consumer:
             visible = {owner} - self.hidden_bodies
@@ -712,15 +719,20 @@ class ViewerWindow(QMainWindow):
             return {b["id"] for b in doc.bodies} - visible
         return self.hidden_bodies | set(snapshot.get("consumed", {}))
 
-    def _show_snapshot(self, snapshot, *, hidden=None):
+    def _render_snapshot(self, snapshot, *, hidden=None, replaced=()):
+        """Display a filtered mesh. Split Boolean regions supply their own actors."""
         self.part_selection.forget()
         part = self.manager.active
         part.source_snapshot = snapshot
         part.display_hidden = self._display_hidden(snapshot) if hidden is None else hidden
-        part.visible_snapshot = assemble_snapshot(snapshot, part.display_hidden) if part.display_hidden else snapshot
+        skip = part.display_hidden.union(replaced)
+        part.visible_snapshot = assemble_snapshot(snapshot, skip) if skip else snapshot
         self.viewport.hidden_planes = self.history.hidden_planes
         self.viewport.show_snapshot(self.visible_snapshot)
         self.appearance.render()
+
+    def _show_snapshot(self, snapshot, *, hidden=None, replaced=()):
+        self._render_snapshot(snapshot, hidden=hidden, replaced=replaced)
         diagnostics = snapshot.get("rebuild_diagnostics", {})
         if self.dressup_command:
             # Loading the input of a third round must not report an old
@@ -1122,6 +1134,7 @@ class ViewerWindow(QMainWindow):
             self._syncing = True
             try:
                 self._show_snapshot(snapshot)
+                self.sketch_display.refresh()
                 self._update_point_markers()
                 editor.relations.bind()
             finally:
@@ -1499,9 +1512,14 @@ class ViewerWindow(QMainWindow):
         doc = self.history.document
         if ("body", body_id) not in self.items or "pending" in doc.body(body_id):
             return False
-        consumer = doc.consumer(self.active_body_id)
+        if self.boolean_command:
+            # A consumed tool is visible again on the Boolean's input geometry.
+            return (body_id in self.boolean_command.tools or body_id == self.boolean_command.owner
+                    or not doc.consumer(body_id))
+        owner = self._display_owner()
+        consumer = doc.consumer(owner)
         if consumer:
-            return body_id in (self.active_body_id, consumer["body_id"])
+            return body_id == owner or (owner == self.active_body_id and body_id == consumer["body_id"])
         return not doc.consumer(body_id)
 
     def toggle_body(self, body_id):

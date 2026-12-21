@@ -159,6 +159,76 @@ def test_hidden_plane_remains_a_tree_support_and_multiple_planes_share_visibilit
     assert w.history.hidden_planes == {"YZ", "ZX"} and view.datums["XY"].visibility
 
 
+def test_visibility_does_not_choose_support_or_interrupt_sketch(window):
+    w = window
+    plane, body = ("plane", "YZ"), ("body", 0)
+    sketch = ("sketch", w.history.document.sketches[-1]["id"])
+    w.items[sketch].parent().setExpanded(True)
+    w.start_sketch()
+    choose(context(w, plane), "Hide")
+    assert w.state == "AwaitSupport" and w.selected_support is None
+    click(w, ("plane", "XY"))
+    editor = w.panel
+    sk.add_rectangle(editor.sketch, [4, 5], [11, 23])
+    before = editor.sketch.copy()
+    choose(context(w, plane), "Show")
+    choose(context(w, sketch), "Show")
+    for action, shown in (("Hide", False), ("Show", True)):
+        choose(context(w, body), action)
+        assert (w.viewport.data is not None) == shown
+        assert (sketch[1] in w.sketch_display.actors) == shown
+        assert {p for p, a in w.viewport.datums.items() if a.visibility} == {"YZ"}
+        assert w.panel is editor and editor.sketch == before
+    choose(context(w, sketch), "Hide")
+    choose(context(w, plane), "Hide")
+    w.finish_sketch()
+    ready(w)
+    assert w.state == "Idle" and w.history.hidden_planes == {"YZ"}
+    assert sketch[1] not in w.sketch_display.actors
+    assert w.history.document.sketches[-1]["id"] == before["id"]
+
+
+def test_visibility_during_feature_reference_pick_and_preview(window):
+    w = window
+    pad = w.history.document.features[0]
+    w._edit_item(w.items["feature", pad["id"]])
+    panel = w.panel
+    panel.set_target("direction")
+    ready(w)
+    reference = panel.reference()
+    choose(context(w, ("plane", "XY")), "Hide")
+    assert panel.target == "direction" and panel.reference() == reference
+    panel.set_target("")
+    panel.length.setValue(13)
+    w.evaluate_feature(False)
+    ready(w)
+    preview = w.manager.active.source_snapshot
+    for action, shown in (("Hide", False), ("Show", True)):
+        menu = context(w, ("body", 0))
+        assert set(actions(menu)) == {action}
+        choose(menu, action)
+        assert w.panel is panel and w.preview_active and panel.length.value() == 13
+        assert w.manager.active.source_snapshot is preview and (w.viewport.data is not None) == shown
+    w.cancel_command()
+    assert not w.history.dirty
+
+
+def test_visibility_during_fillet_preserves_targets_and_guides(window):
+    w = window
+    w.part_selection.pick(("edge", 16))
+    w.start_feature("EdgeFillet")
+    command = w.dressup_command
+    edges = set(command.overlay.edges)
+    assert edges
+    choose(context(w, ("body", 0)), "Hide")
+    assert not command.overlay.edges
+    w.panel.radius.setValue(.5)
+    assert w.panel.ok.isEnabled()
+    choose(context(w, ("body", 0)), "Show")
+    assert set(command.overlay.edges) == edges and w.panel.radius.value() == .5
+    w.cancel_command()
+
+
 def test_multi_body_tree_menu_unifies_each_property_and_preserves_selection(window, monkeypatch):
     w = window
     doc = PartDocument()

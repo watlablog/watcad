@@ -103,6 +103,7 @@ class PartTree(QObject):
         self.refresh_timer = QTimer(self, singleShot=True)
         self.refresh_timer.timeout.connect(self.sync_selection)
         tree.installEventFilter(self)
+        tree.viewport().installEventFilter(self)
 
     def link_rows(self, owners):
         """Show the owning rows without arming tree commands or selecting entire solids."""
@@ -186,8 +187,6 @@ class PartTree(QObject):
                 if warning:
                     item.setToolTip(0, warning)
                 mark_source(item, key)
-                if owner in w.manager.active.display_hidden:
-                    item.setForeground(0, QColor(HIDDEN))
                 if "sketch_id" in f:
                     profile(item, doc.sketch(f["sketch_id"]))
                     used.add(f["sketch_id"])
@@ -211,12 +210,11 @@ class PartTree(QObject):
                     key = ("measure", m["id"])
                     row = w.items[key] = _row(group, key, m["name"]+"  ·  "+summary(m))
                     row.setIcon(0, measure_icon(m["kind"], error=bool(m["error"])))
-                    if m["hidden"]:
-                        row.setForeground(0, QColor(HIDDEN))
                     status = m["error"] or ("Fixed" if m["fixed"] else "Associative")
                     detail = "\n".join(f"{k}   {v}" for k, v in rows(m["result"]))
                     row.setToolTip(0, f"{status}\n{detail}\nDouble-click to edit.")
                 group.setExpanded(expanded.get(folder, True))
+                self.refresh_measure_visibility()
             root.setExpanded(True)
             for b in doc.bodies:
                 key = ("body", b["id"])
@@ -224,6 +222,11 @@ class PartTree(QObject):
             self.style_bodies()
         self.linked = False
         w._layout_tree()
+
+    def refresh_measure_visibility(self):
+        w = self.window
+        for m in w.history.document.measures:
+            w.items["measure", m["id"]].setForeground(0, QColor(HIDDEN if m["hidden"] else "#edf3fa"))
 
     def style_planes(self):
         w = self.window
@@ -237,6 +240,9 @@ class PartTree(QObject):
     def style_bodies(self):
         w = self.window
         doc = w.history.document
+        for f in doc.features:
+            hidden = f.get("body_id", 0) in w.manager.active.display_hidden
+            w.items["feature", f["id"]].setForeground(0, QColor(HIDDEN if hidden else "#edf3fa"))
         for b in doc.bodies:
             row = w.items["body", b["id"]]
             if "pending" in b:
@@ -280,11 +286,13 @@ class PartTree(QObject):
             if kind == "body" and w.can_toggle_body(ident):
                 states.add(ident not in w.manager.active.display_hidden)
             elif kind == "plane" and ident in PLANES:
-                states.add(ident not in w.history.hidden_planes)
+                states.add(bool(w.viewport.datums[ident].visibility))
             elif kind == "sketch" and ident in w.sketch_display.visible:
-                states.add(w.sketch_display.visible[ident])
+                shown = (w.state != "Sketcher" or ident == w.panel.sketch["id"]
+                         or (kind, ident) in w.viewport.sketch_revealed)
+                states.add(shown and w.sketch_display.visible[ident])
             elif kind in ("measure", "measures"):
-                states.update(not m["hidden"] for m in w.history.document.measures
+                states.update(w.manager.active.measure_layer.shown(m) for m in w.history.document.measures
                               if kind == "measures" or m["id"] == ident)
             else:
                 return set()
@@ -292,7 +300,7 @@ class PartTree(QObject):
 
     def set_visibility(self, keys, visible=None):
         w = self.window
-        if self.tree is not w.tree or not w.can_switch():
+        if self.tree is not w.tree or not w.history or w.busy or w.files.active:
             return
         states = self.visibility_states(keys)
         if not states:
@@ -304,7 +312,8 @@ class PartTree(QObject):
         sketches = {i for kind, i in keys if kind == "sketch"}
         measurements = {i for kind, i in keys if kind in ("measure", "measures")}
         part, owner = w.manager.active, w.active_body_id
-        consumer = w.history.document.consumer(owner)
+        consumer = (w.history.document.consumer(owner)
+                    if not w.boolean_command and w._display_owner() == owner else None)
         includes_parent = consumer is not None and consumer["body_id"] in bodies
         if includes_parent:
             bodies.remove(consumer["body_id"])
@@ -314,14 +323,18 @@ class PartTree(QObject):
 
         def apply(snapshot=None):
             w.preselection.clear(render=False)
+            source = part.source_snapshot
+            if w.state == "Sketcher":
+                revealed = w.viewport.sketch_revealed
+                if visible:
+                    revealed.update(key for key in keys if key[0] in ("plane", "sketch"))
+                    # The edited sketch is already drawn by the live Sketcher canvas.
+                    revealed.discard(("sketch", w.panel.sketch["id"]))
+                else:
+                    revealed.difference_update(keys)
             if measurements:
-                from .measureui import commit_measures
-                draft = w.history.draft()
-                for m in draft.measures:
-                    if None in measurements or m["id"] in measurements:
-                        m["hidden"] = not visible
-                if draft.measures != w.history.document.measures:
-                    commit_measures(w, draft)
+                from .measureui import set_measure_visibility
+                set_measure_visibility(w, measurements, visible)
             if includes_parent:
                 part.work_parent = (w.history.snapshot, owner, snapshot) if visible else None
             for hidden, ids in ((w.hidden_bodies, bodies), (w.history.hidden_planes, planes)):
@@ -329,30 +342,95 @@ class PartTree(QObject):
                     hidden.difference_update(ids)
                 else:
                     hidden.update(ids)
+
+            idle = w.state == "Idle"
             if bodies or includes_parent:
-                # Refresh the combined solid and sketch actors only once.
+                # The mesh refresh also rebuilds sketches and datums.
                 w.sketch_display.visible.update(dict.fromkeys(sketches, visible))
-                w._show_document()
-                self._body_order = order
-                self.select_keys(keys, current_key)
+                if idle:
+                    w._show_document()
+                    self._body_order = order
+                    self.select_keys(keys, current_key)
+                    return
+                self._refresh_bodies(bodies, visible, includes_parent)
             else:
                 if planes:
-                    w.viewport.clear_overlays()
                     w.viewport.update_plane_visibility()
-                    self.style_planes()
-                    for plane in planes:
-                        w.highlight_plane(plane)
+                    if idle:
+                        w.viewport.clear_overlays()
+                        for plane in planes:
+                            w.highlight_plane(plane)
                 w.sketch_display.set_visibility(sketches, visible)
-                if measurements:
+                if measurements and idle:
                     self.select_keys(keys, current_key)
-                w.viewport.redraw()
+
+            if planes:
+                self.style_planes()
+            if w.measure_command:
+                changed = includes_parent and source is not part.source_snapshot
+                w.measure_command.visibility_changed(source_changed=changed, labels_changed=bool(measurements))
+            elif w.feature_view:
+                w.feature_view.refresh()
+            w.viewport.redraw()
 
         # A tool's parent is shown at its pre-operation step. Defer the
         # entire selection until that geometry is available.
         if includes_parent and visible and not part.work_parent:
-            w._evaluate(w.history.document.work_prefix(owner), apply, "Preparing the target before the operation…")
+            if w.measure_command and part.source_snapshot is not w.history.snapshot:
+                apply(part.source_snapshot)
+                return
+
+            def failed(reason):
+                # Loading the work prefix uses the same worker as distance queries.
+                if w.measure_command and w.measure_command.waiting:
+                    w.measure_command.changed()
+                w.statusBar().showMessage(f"Cannot show the target body. {reason}")
+
+            w._evaluate(w.history.document.work_prefix(owner), apply,
+                        "Preparing the target before the operation…", on_error=failed)
         else:
             apply(part.work_parent[2] if part.work_parent else None)
+
+    def _refresh_bodies(self, bodies, visible, includes_parent):
+        """Refilter the command's actual input or preview, keeping the edit in progress."""
+        w = self.window
+        part = w.manager.active
+        source = part.source_snapshot
+        hidden = part.display_hidden - bodies if visible else part.display_hidden | bodies
+        if includes_parent:
+            parent = w.history.document.consumer(w.active_body_id)["body_id"]
+            if visible:
+                hidden.discard(parent)
+                if source is w.history.snapshot:
+                    source = w._work_snapshot()
+            else:
+                hidden.add(parent)
+                # A measured face can exist only before the Boolean. Retain
+                # that geometry until the measurement is closed.
+                if w.state == "AwaitSupport":
+                    source = w.history.snapshot
+        center = w.viewport.rotation_center
+        if includes_parent and (visible or not w.measure_command):
+            w.manager.retain_geometry()
+        boolean = w.boolean_command
+        replaced = boolean.replaced_bodies() if boolean else ()
+        previous, w._syncing = w._syncing, True
+        try:
+            w._render_snapshot(source, hidden=hidden, replaced=replaced)
+            w.viewport.rotation_center = center
+            self.style_bodies()
+            w.sketch_display.refresh()
+            w._update_point_markers()
+            if w.state == "Sketcher" and w.panel.relations.ready:
+                w.panel.relations.bind()
+            if w.dressup_command:
+                w.dressup_command.visibility_changed()
+            if boolean:
+                boolean.visibility_changed(bodies, visible)
+            if w.preview_active and (w.feature_view or w.dressup_command):
+                w._highlight_rows([("feature", w.panel.feature["id"])])
+        finally:
+            w._syncing = previous
 
     def deletable(self):
         keys = self.keys()
@@ -412,16 +490,16 @@ class PartTree(QObject):
     def menu(self, pos):
         w = self.window
         item = self.tree.itemAt(pos)
-        if self.tree is not w.tree or not item or w.state not in ("Idle", "Sketcher") or w.busy:
+        if self.tree is not w.tree or not item or not w.history or w.busy or w.files.active:
             return
-        if not item.isSelected():
-            self.tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         if w.state == "Idle":
+            if not item.isSelected():
+                self.tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
             self.explicit_selection()
             if self.refresh_timer.isActive():
                 self.refresh_timer.stop()
                 self.sync_selection()
-        keys = tuple(self.keys())
+        keys = tuple(self.keys()) if item.isSelected() else (item.data(0, ROLE),)
         if not keys:
             return
         menu = QMenu(self.tree)
@@ -430,7 +508,10 @@ class PartTree(QObject):
         if w.state == "Idle":
             self._add_commands(menu, item, keys, pending)
             w.appearance.add_edits(menu, keys)
-        if not pending and all(k[0] in ("part", "body", "feature", "sketch") for k in keys):
+        else:
+            self._add_visibility(menu, keys)
+        if (w.state in ("Idle", "Sketcher") and not pending
+                and all(k[0] in ("part", "body", "feature", "sketch") for k in keys)):
             w.appearance.add_reset(menu, keys)
         if self.deletable():
             if not menu.isEmpty():
@@ -440,6 +521,13 @@ class PartTree(QObject):
             menu.deleteLater()
             return
         menu.popup(self.tree.viewport().mapToGlobal(pos))
+
+    def _add_visibility(self, menu, keys):
+        states = self.visibility_states(keys)
+        if True in states:
+            menu.addAction("Hide", lambda: self.set_visibility(keys, False))
+        if False in states:
+            menu.addAction("Show", lambda: self.set_visibility(keys, True))
 
     def _add_commands(self, menu, item, keys, pending):
         w = self.window
@@ -457,11 +545,7 @@ class PartTree(QObject):
             elif not any(w.history.document.consumer(i) for _, i in keys):
                 actions = [a for a in w.boolean_actions if a.data() in MULTIPLE]
                 menu.addMenu("Boolean Operations").addActions(actions)
-        states = self.visibility_states(keys)
-        if True in states:
-            menu.addAction("Hide", lambda: self.set_visibility(keys, False))
-        if False in states:
-            menu.addAction("Show", lambda: self.set_visibility(keys, True))
+        self._add_visibility(menu, keys)
         if single:
             if pending or kind == "pending":
                 owner = ident if pending else ident[0]
@@ -493,6 +577,12 @@ class PartTree(QObject):
                 menu.addAction("Properties", lambda: w.properties(ident))
 
     def eventFilter(self, obj, event):
+        # Tree picks can immediately set a sketch support, replace a measurement
+        # target or add a Boolean tool. Let only the context-menu event through.
+        if (event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                             QEvent.Type.MouseButtonDblClick)
+                and event.button() == Qt.MouseButton.RightButton and self.window.state != "Idle"):
+            return True
         if (event.type() == QEvent.Type.KeyPress and self.tree is self.window.tree and self.window.boolean_command
                 and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not event.isAutoRepeat():

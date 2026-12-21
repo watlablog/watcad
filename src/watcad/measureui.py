@@ -97,9 +97,13 @@ def _selected_geometry(w, t, color, measured=None):
             actor = v.point_highlight(index, color, 10)
         actors.append(actor)
     elif kind == "plane":
+        if t["name"] in w.history.hidden_planes:
+            return actors, guides
         corners = [[-12, -12], [12, -12], [12, 12], [-12, 12], [-12, -12]]
         guides.append((color, to_world(PLANES[t["name"]], corners)))
     elif kind == "sketch":
+        if t["id"] not in w.sketch_display.actors:
+            return actors, guides
         g = geometry(w.history.document, v.snapshot, t)
         guides.append((color, [g["point"]] if g["kind"] == "point" else g["polyline"]))
     if measured is not None:
@@ -130,6 +134,8 @@ class MeasureCommand:
         self.last_saved = None
         self.original_tree = w.part_tree.keys()
         self.original_picks = w.part_selection.items
+        self.original_refs = w.part_selection.capture()
+        self.original_generation = self.view.generation
         self.offset = [0, 0]
         self.result = None
         self._alternate_angle = None
@@ -423,6 +429,23 @@ class MeasureCommand:
                     exact=self.panel.exact, supplement=self.panel.supplement,
                     fixed=fixed, offset=self.offset)
 
+    def visibility_changed(self, *, source_changed=False, labels_changed=False):
+        """Keep measurement slots and results independent of display mesh indices."""
+        self.clear_hover(render=False)
+        self._points.clear()
+        for highlight in self._highlights.values():
+            self._remove(highlight.actors)
+        self._highlights.clear()
+        self.layer.guides = self.guides = []
+        if self.kind == "inertia" or source_changed or (self.waiting and labels_changed):
+            # A new work prefix or saved label can invalidate a pending job.
+            # Only Shown changes the set of bodies included in the result.
+            self.changed()
+        elif not self.fixed_view:
+            self._update_highlights()
+            self._labels()
+        self.layer.refresh()
+
     def changed(self, *_):
         w = self.window
         if w.measure_command is not self:
@@ -496,16 +519,16 @@ class MeasureCommand:
         self.waiting = True
         self.panel.set_result([], "Measuring…")
         w._prompt()
-        generation = self.view.generation
         revision = w.history.revision
         source = self.part.source_snapshot
         doc, owner = self.doc, w.active_body_id
         prefix = source is not w.history.snapshot
 
         def completed(value, err):
+            # Queries use source geometry and body-local references. Refiltering
+            # the display mesh alone does not invalidate an in-flight distance.
             if (w.measure_command is not self or self.record is not record or w.manager.active is not self.part
-                    or self.view.generation != generation or w.history.revision != revision
-                    or self.part.source_snapshot is not source):
+                    or w.history.revision != revision or self.part.source_snapshot is not source):
                 return
             self.waiting = False
             if err or isinstance(value, str):
@@ -565,6 +588,7 @@ class MeasureCommand:
                 entry.pop("id")
                 if self.editing:
                     current = doc.measure(self.editing)
+                    entry.pop("hidden", None)  # A saved label can be toggled during this edit.
                     current.update(entry, error="")
                 else:
                     current = doc.add_measure(**entry)
@@ -593,9 +617,17 @@ class MeasureCommand:
         self.panel.deleteLater()
         w.state, w.measure_command, w.panel = "Idle", None, None
         w.workbench.setText("  Part Design  ")
-        w._set_busy(False)
+        if self.part.source_snapshot is not w._work_snapshot():
+            # A hidden pre-Boolean parent was retained for the active measurement.
+            w._show_document()
+        else:
+            w._set_busy(False)
         if self.original_picks:
-            w.part_selection._apply({(p.kind, p.index): p for p in self.original_picks})
+            if self.view.generation == self.original_generation:
+                w.part_selection._apply({(p.kind, p.index): p for p in self.original_picks})
+            else:
+                w.part_selection.pick(None)
+                w.part_selection.restore(self.original_refs)
         elif self.original_tree:
             w.selected_key = None
             w.part_tree.select_keys(self.original_tree)
@@ -605,7 +637,26 @@ class MeasureCommand:
         w._prompt()
 
 
-def commit_measures(w, doc):
+def set_measure_visibility(w, ids, visible):
+    draft = w.history.draft()
+    layer = w.manager.active.measure_layer
+    if None in ids:
+        ids = {m["id"] for m in draft.measures}
+    if layer.revealed is not None:
+        if visible:
+            layer.revealed.update(ids)
+        else:
+            layer.revealed.difference_update(ids)
+    for m in draft.measures:
+        if m["id"] in ids:
+            m["hidden"] = not visible
+    if draft.measures != w.history.document.measures:
+        commit_measures(w, draft, visibility_only=True)
+    else:
+        layer.refresh()
+
+
+def commit_measures(w, doc, *, visibility_only=False):
     """Avoid a geometry replay and discard any results from an older definition."""
     h = w.history
     snapshot = {k: v for k, v in h.snapshot.items() if k != "measure_results"}
@@ -615,8 +666,17 @@ def commit_measures(w, doc):
         _, owner, before = w.manager.active.work_parent
         w.manager.active.work_parent = snapshot, owner, before
     h.commit(doc, snapshot)
-    w.part_tree.rebuild()
-    w.sketch_display.refresh()
+    if visibility_only:
+        # Preserve tree rows, selection and draft geometry while a command owns them.
+        w.part_tree.refresh_measure_visibility()
+        w.sketch_display.sync_visibility()
+        if w.state in ("Sketcher", "FeatureDefinition", "DressUpDefinition"):
+            w.draft_document.measures = deepcopy(doc.measures)
+        elif w.state == "Repairing" and w.body_commands.dialog.preview:
+            w.body_commands.dialog.preview[0].measures = deepcopy(doc.measures)
+    else:
+        w.part_tree.rebuild()
+        w.sketch_display.refresh()
     w.update_title()
     w._set_busy(False)
     w.manager.active.measure_layer.refresh()

@@ -9,6 +9,7 @@ pytest.importorskip("pyvistaqt")
 
 from test_file_gui import ready
 from test_measure_gui import settle, window
+from test_part_tree import choose, context
 from watcad import measureui
 from watcad.measurement import solid_target
 
@@ -83,6 +84,23 @@ def test_boolean_work_view_keeps_its_own_pre_operation_geometry(window):
     _check_plate_thickness(w, 10.)
     w.toggle_body(0)
     assert prefix not in w.kernel._retained and final in w.kernel._retained
+
+    w.start_measure("between")
+    cmd = w.measure_command
+    choose(context(w, ("body", 0)), "Show")
+    ready(w)
+    cmd.choose(solid_target(w.visible_snapshot, "face", 5))
+    cmd.choose(solid_target(w.visible_snapshot, "face", 4))
+    settle(w)
+    assert cmd.result["distance"] == pytest.approx(10.)
+    request = w.kernel.counter
+    choose(context(w, ("body", 0)), "Hide")
+    settle(w)
+    assert w.kernel.counter == request
+    assert cmd.result["distance"] == pytest.approx(10.) and cmd.record["fixed"]
+    cmd.close()
+    assert w.manager.active.source_snapshot is w.history.snapshot
+    assert {f["body_id"] for f in w.visible_snapshot["faces"]} == {tool}
 
 
 def test_pinned_face_and_supplement_reuse_the_same_selection(window):

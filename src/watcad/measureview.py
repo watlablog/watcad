@@ -103,6 +103,7 @@ class MeasureLayer(QWidget):
         self.view.interactor.installEventFilter(self)
         self.view.installEventFilter(self)
         self.labels = {}
+        self.revealed = None
         self.live = self.editing = self.drag = None
         self.guides = []
         self.hide()
@@ -112,13 +113,22 @@ class MeasureLayer(QWidget):
         if self.view._disposed:
             return
         active = self.part is w.manager.active
-        visible = (not active or w.state in ("Idle", "Measuring", "Dependencies", "Deleting"))
+        if not active or w.state in ("Idle", "Measuring", "Dependencies", "Deleting"):
+            self.revealed = None
+        elif self.revealed is None:
+            # Editing starts without saved labels. Explicit Show still works.
+            self.revealed = set()
         records = self.part.history.document.measures
         if self.drag and (not active or self._record(self.drag[0]) is None):
             self.drag = None
-        self.setVisible(visible and bool(self.live or self.guides or any(not m["hidden"] for m in records)))
+        self.setVisible(bool(self.live or self.guides or any(self.shown(m) for m in records)))
+        if self.isHidden():
+            self.labels.clear()
         self.setGeometry(self.view.rect())
         self.update()
+
+    def shown(self, measure):
+        return not measure["hidden"] and (self.revealed is None or measure["id"] in self.revealed)
 
     def _record(self, mid):
         if mid == -1:
@@ -164,7 +174,7 @@ class MeasureLayer(QWidget):
             return
         self.labels.clear()
         records = [m for m in self.part.history.document.measures
-                   if m["id"] != self.editing and not m["hidden"]]
+                   if m["id"] != self.editing and self.shown(m)]
         if self.live:
             records.append(self.live)
         with QPainter(self) as p:

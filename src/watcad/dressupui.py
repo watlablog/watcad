@@ -141,6 +141,19 @@ class DressUpCommand:
                 return
         self.refresh()
 
+    def visibility_changed(self):
+        """Only rebind the viewport guides, retaining the targets and any preview."""
+        w = self.window
+        if not self.ready or w.preview_active:
+            return
+        edges = []
+        if self.feature["targets"] and self.feature["body_id"] not in w.manager.active.display_hidden:
+            try:
+                edges = sized_edges(selected_edges(w.visible_snapshot, self.feature), self.feature)
+            except ValueError:
+                pass  # Invalid inputs are reported by refresh when the selection changes.
+        self.overlay.refresh(edges)
+
     def refresh(self, *, keep_solutions=False):
         w = self.window
         if w.busy or not self.ready:
@@ -155,17 +168,19 @@ class DressUpCommand:
             w.preview_active = False
             w._show_snapshot(w.reference_snapshot)
             w.sketch_display.refresh()
+        hidden = self.feature["body_id"] in w.manager.active.display_hidden
+        inputs = w.reference_snapshot if hidden else w.visible_snapshot
         edges, error = [], ""
         try:
             if self.feature["targets"]:
-                edges = selected_edges(w.visible_snapshot, self.feature)
+                edges = selected_edges(inputs, self.feature)
                 edges = sized_edges(edges, self.feature)
             used = {e["key"] for e in edges}
             self.feature["flipped"] = [k for k in self.feature["flipped"] if k in used]
         except ValueError as exc:
             error = str(exc)
-        self.panel.refresh(w.visible_snapshot, edges, error)
-        self.overlay.refresh(edges)
+        self.panel.refresh(inputs, edges, error)
+        self.overlay.refresh([] if hidden else edges)
         w.selection_label.setText(f"{len(edges)} edge" + ("" if len(edges) == 1 else "s"))
         w._prompt()
 

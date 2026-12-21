@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 from gui_helpers import activate_window, assert_button_label_visible, assert_ok_visible, sample_window
 from test_file_gui import ready
-from test_part_tree import capture, click, select_top
+from test_part_tree import capture, choose, click, context, select_top
 from watcad import sketch as sk
 from watcad.document import PartDocument, circle, rectangle
 from watcad.references import PLANES
@@ -75,6 +75,10 @@ def test_multi_tool_order_one_undo_work_object_and_delete(window):
     w.boolean_actions[0].trigger()
     panel = w.panel
     assert panel.tools == [b, a] and panel.owner == 0
+    choose(context(w, ("body", 0)), "Hide")
+    assert displayed(w) == {a, b} and panel.tools == [b, a]
+    choose(context(w, ("body", 0)), "Show")
+    assert displayed(w) == {0, a, b} and panel.tools == [b, a]
     panel.move_tool(-1)
     assert panel.tools == [a, b]
     panel.preview.click()
@@ -145,6 +149,12 @@ def test_union_trim_split_cylinder_click_and_reedit(window):
     settle(w)
     assert panel.result is not None and w.preview_active, panel.error.text()
     assert panel.overlay.parts[second][0].prop.opacity == pytest.approx(.35)
+    for action, shown in (("Hide", False), ("Show", True)):
+        choose(context(w, ("body", tool)), action)
+        assert panel.tools == [tool] and panel.marks == {second: "remove"} and w.preview_active
+        assert bool(panel.overlay.parts[second][0].visibility) == shown
+        assert (panel.overlay.pick(bottom.x(), bottom.y()) == second) == shown
+        assert not displayed(w)  # No duplicate solid on top of the split actors.
     capture(w, "union-trim", panel)
     assert_ok_visible(panel)
     assert_button_label_visible(panel.pick_buttons["remove"])
@@ -168,6 +178,10 @@ def test_union_trim_split_cylinder_click_and_reedit(window):
     w._edit_item(w.items["feature", fid])
     settle(w)
     assert w.panel.marks == {first: "keep"} and w.panel.result
+    for action, shown in (("Hide", False), ("Show", True)):
+        choose(context(w, ("body", tool)), action)
+        assert bool(w.panel.overlay.parts[first][0].visibility) == shown
+        assert w.panel.tools == [tool] and w.panel.marks == {first: "keep"}
     w.escape()
     assert displayed(w) == {0} and w.viewport.region_bounds is None
 

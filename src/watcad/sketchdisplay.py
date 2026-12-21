@@ -151,6 +151,9 @@ class SketchDisplay(QObject):
         state = self._visibility()
         state.update({sid: sid in visible for sid in state})
 
+    def sync_visibility(self):
+        self.visible = self._visibility()
+
     def refresh(self):
         """Rebuild after a snapshot swap. A preview can move support frames,
         but only a committed feature may consume and hide its sketch.
@@ -160,7 +163,7 @@ class SketchDisplay(QObject):
         self.view.renderer.axes_widget.GetRenderer().SetLayer(2)
         self.selected = self.hovered = None
         self.multiple.clear()
-        self.visible = self._visibility()
+        self.sync_visibility()
         self.graphics = self.window.history.document.appearance
         self.hidden_by_body = {s["id"] for s in self.window.history.document.sketches
                                if s.get("body_id", 0) in self.window.manager.active.display_hidden}
@@ -195,7 +198,8 @@ class SketchDisplay(QObject):
     def _display(self, sketch):
         sid = sketch["id"]
         hidden = sid in self.hidden_by_body
-        if not hidden and self.visible[sid] and sid in self.view.snapshot["frames"]:
+        allowed = self.view.sketch_frame is None or ("sketch", sid) in self.view.sketch_revealed
+        if allowed and not hidden and self.visible[sid] and sid in self.view.snapshot["frames"]:
             solved = self.view.snapshot.get("resolved_sketches", {}).get(sid, sketch)
             solved = {**solved, "appearance": sketch.get("appearance", {})}
             refs = self.cell_refs[sid] = []
@@ -304,6 +308,11 @@ class SketchDisplay(QObject):
         self.view.redraw()
 
     def set_visibility(self, ids, visible):
+        if ids and self.view.sketch_frame is not None:
+            # An explicitly shown reference can still have a suspended actor.
+            self.visible.update(dict.fromkeys(ids, visible))
+            self.refresh()
+            return
         for sid in ids:
             if self.visible[sid] != visible:
                 self.visible[sid] = visible

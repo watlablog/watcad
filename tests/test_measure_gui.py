@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 from gui_helpers import sample_window
 from test_file_gui import ready
-from test_part_tree import capture, click
+from test_part_tree import actions, capture, choose, click, context
 from watcad.measurement import solid_target
 
 
@@ -41,6 +41,142 @@ def settle(w):
         assert time.monotonic() < deadline
         QTest.qWait(20)
     QTest.qWait(50)
+
+
+def visibility(w, key, action):
+    command = w.measure_command
+    menu = context(w, key)
+    assert action in actions(menu)
+    assert not {"Edit", "Delete", "Define In Work Object"} & actions(menu).keys()
+    choose(menu, action)
+    assert command is w.measure_command and w.panel is command.panel and w.state == "Measuring"
+
+
+def test_tree_visibility_keeps_between_slots_and_distance(window):
+    w = window
+    w.viewport.set_view("top")
+    w.start_measure("between")
+    cmd = w.measure_command
+    first = solid_target(w.visible_snapshot, "edge", 16)
+    second = solid_target(w.visible_snapshot, "edge", 17)
+    cmd.choose(first)
+    # Right-click must not fill the second measurement slot with a datum.
+    for action, shown in (("Hide", False), ("Show", True)):
+        visibility(w, ("plane", "XY"), action)
+        assert bool(w.viewport.datums["XY"].visibility) == shown
+        assert cmd.targets == [first, None] and cmd.active == 1
+    cmd.choose(second)
+    for action, shown in (("Hide", False), ("Show", True)):
+        visibility(w, ("body", 0), action)
+        settle(w)
+        assert (w.viewport.data is not None) == shown
+        assert cmd.targets == [first, second]
+        assert ("Hidden" in w.panel.fields[0].text()) != shown
+        assert cmd.result["distance"] == pytest.approx(40.) and w.panel.ok.isEnabled()
+    cmd.arm(1)
+    w.viewport.select_at(*w.viewport.qt_position([93., 10., 10.]))
+    settle(w)
+    assert cmd.targets[0] == first and cmd.targets[1]["kind"] == "edge"
+    assert cmd.result["distance"] == pytest.approx(80.)
+
+    # Hold the exact distance reply until the display generation changes.
+    w.timer.stop()
+    try:
+        cmd.arm(1)
+        cmd.choose(solid_target(w.visible_snapshot, "face", 5))
+        assert cmd.waiting
+        request = w.kernel.counter
+        visibility(w, ("body", 0), "Hide")
+        assert cmd.waiting and w.kernel.counter == request
+    finally:
+        w.timer.start()
+    settle(w)
+    assert cmd.result["distance"] == pytest.approx(3.)
+    w.panel.cancel.click()
+    assert not w.history.dirty and not w.history.undo_stack
+
+
+def test_tree_visibility_sketch_and_kept_measure_during_item(window):
+    w = window
+    w.viewport.set_view("top")
+    sketch = ("sketch", w.history.document.sketches[1]["id"])
+    w.items[sketch].parent().setExpanded(True)
+    w.start_measure("item")
+    cmd = w.measure_command
+    visibility(w, sketch, "Show")
+    assert sketch[1] in w.sketch_display.actors
+    w.viewport.select_at(*w.viewport.qt_position([13., 10., 10.]))
+    assert cmd.targets[0]["kind"] == "sketch"
+    assert cmd.layer.guides
+    visibility(w, sketch, "Hide")
+    assert sketch[1] not in w.sketch_display.actors and not cmd.layer.guides
+    assert cmd.targets[0]["kind"] == "sketch" and cmd.result["radius"] == pytest.approx(3.)
+    w.panel.keep_box.setChecked(True)
+    w.panel.apply.click()
+    mid = w.history.document.measures[0]["id"]
+    w.viewport.select_at(*w.viewport.qt_position([13., 10., 10.]))
+    assert cmd.targets[0]["kind"] == "edge"
+    for action, shown in (("Hide", False), ("Show", True)):
+        visibility(w, ("measure", mid), action)
+        settle(w)
+        assert (mid in w.viewport.measure_layer.labels) == shown
+        assert cmd.targets[0]["kind"] == "edge" and cmd.result["radius"] == pytest.approx(3.)
+
+
+def add_second_body(w):
+    from watcad.document import evaluate, rectangle
+    doc = w.history.draft()
+    owner = doc.add_body()["id"]
+    sketch = doc.add_sketch({"plane": "XY"}, [rectangle(-30., 10., 10., 10.)], body_id=owner)
+    doc.add_feature("Pad", sketch["id"])
+    w.history.commit(doc, evaluate(doc))
+    w._show_document()
+    return owner
+
+
+def test_inertia_updates_only_shown_without_retargeting(window):
+    w = window
+    owner = add_second_body(w)
+    w.start_measure("inertia")
+    cmd = w.measure_command
+    w.panel.shown_box.setChecked(True)
+    w.panel.density_box.setValue(1750)
+    for action, bodies in (("Hide", [0]), ("Show", [0, owner])):
+        visibility(w, ("body", owner), action)
+        assert cmd.targets == [{"kind": "part"}]
+        assert cmd.result["bodies"] == bodies and w.panel.density == 1750
+    w.panel.cancel.click()
+
+    # Hiding the first body renumbers every displayed face of the second.
+    index = next(i for i, f in enumerate(w.visible_snapshot["faces"]) if f["body_id"] == owner)
+    w.part_selection.pick(("face", index))
+    original = w.part_selection.capture()
+    w.start_measure("item")
+    visibility(w, ("body", 0), "Hide")
+    w.panel.cancel.click()
+    assert w.part_selection.capture() == original
+    assert w.visible_snapshot["faces"][w.viewport.selection.index]["body_id"] == owner
+
+
+def test_saved_measure_can_be_shown_and_hidden_during_model_edit(window):
+    w = window
+    w.start_measure("item")
+    w.measure_command.choose(solid_target(w.visible_snapshot, "edge", 16))
+    w.panel.keep_box.setChecked(True)
+    w.panel.ok.click()
+    mid = w.history.document.measures[0]["id"]
+    group = ("measures", None)
+    w._edit_item(w.items["feature", w.history.document.features[0]["id"]])
+    w.panel.length.setValue(14)
+    choose(context(w, group), "Show")
+    settle(w)
+    assert mid in w.viewport.measure_layer.labels
+    choose(context(w, group), "Hide")
+    assert mid not in w.viewport.measure_layer.labels
+    w.evaluate_feature(True)
+    ready(w)
+    assert w.state == "Idle" and w.history.document.measure(mid)["hidden"]
+    assert w.history.document.features[0]["length"] == 14
 
 
 def test_preselection_change_mode_keep_drag_hide_edit_delete(window):
@@ -329,20 +465,21 @@ def test_fixed_point_and_error_repair(window):
 
 
 def test_only_shown_body_list_and_combined_inertia(window):
-    from watcad.document import evaluate, rectangle
     w = window
-    doc = w.history.draft()
-    owner = doc.add_body()["id"]
-    s = doc.add_sketch({"plane": "XY"}, [rectangle(-30., 10., 10., 10.)], body_id=owner)
-    doc.add_feature("Pad", s["id"])
-    w.history.commit(doc, evaluate(doc))
-    w._show_document()
+    owner = add_second_body(w)
     w.start_measure("inertia")
     cmd = w.measure_command
     click(w, ("body", 0))
     click(w, ("body", owner), Qt.KeyboardModifier.ControlModifier)
     assert cmd.result["bodies"] == [0, owner]
     assert cmd.result["volume"] == pytest.approx(59869.026645)
+    w.panel.shown_box.setChecked(True)
+    visibility(w, ("body", owner), "Hide")
+    assert w.hidden_bodies == {0, owner} and not w.panel.ok.isEnabled()
+    assert set(w.part_tree.keys()) == {("body", 0), ("body", owner)}
+    visibility(w, ("body", 0), "Show")
+    assert not w.hidden_bodies and cmd.result["bodies"] == [0, owner]
+    assert w.panel.ok.isEnabled()
     w.panel.cancel.click()
     w.part_tree.set_visibility([("body", owner)], False)
     w.part_selection.pick(None)

@@ -26,6 +26,8 @@ class RegionDisplay:
         self.parts = {}
         self.sides = {}
         self.states = {}
+        self.owners = {}
+        self.hidden = set()
         self.picker = vtkCellPicker()
         self.picker.PickFromListOn()
         self.picker.SetTolerance(1e-6)
@@ -45,21 +47,31 @@ class RegionDisplay:
             edge.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -4)
         return face, edge
 
-    def load(self, records, owner, tools):
+    def load(self, records, owner, tools, hidden=()):
         self.clear()
+        self.hidden = set(hidden)
         for r in records:
             key, mesh = r["key"], r["mesh"]
             self.sides[key] = r["side"]
             body = tools[0] if r["side"] == "tool" else owner
+            self.owners[key] = body
             self.styles[key] = style(self.appearance, ("body", body))
             self.parts[key] = self._actors(_surface(mesh))
             # Artificial partition caps must never intercept a face click.
             if mesh["pick_triangles"]:
                 actor = pv.Actor(mapper=pv.DataSetMapper(_surface(mesh, "pick_triangles")))
                 self.pick_actors[actor.GetAddressAsString("")] = (actor, key)
-                if r["side"] != "cavity":
-                    self.picker.AddPickList(actor)
+        self.show_cavities(False)
         self.view.region_bounds = self.view.renderer.ComputeVisiblePropBounds()
+
+    def restore(self, hidden):
+        """Reattach the original split and preview without repeating the Boolean."""
+        self.hidden = set(hidden)
+        for actors in (*self.parts.values(), self.result or ()):
+            for actor in actors:
+                if actor is not None:
+                    self.view.add_actor(actor, reset_camera=False, render=False, pickable=False)
+        self.show_cavities(self.cavities)
 
     def show_cavities(self, enabled):
         """Pick only inner walls through the temporarily faded outer shell."""
@@ -67,7 +79,7 @@ class RegionDisplay:
         self.hovered = None
         self.picker.InitializePickList()
         for actor, key in self.pick_actors.values():
-            if (self.sides[key] == "cavity") == enabled:
+            if self.owners[key] not in self.hidden and (self.sides[key] == "cavity") == enabled:
                 self.picker.AddPickList(actor)
         self._update()
 
@@ -84,6 +96,8 @@ class RegionDisplay:
         for actors in self.parts.values():
             self._remove(actors)
         self.parts.clear()
+        self.owners.clear()
+        self.hidden.clear()
         self.styles.clear()
         self.sides.clear()
         self.states.clear()
@@ -128,15 +142,19 @@ class RegionDisplay:
 
     def _update(self):
         reveal = self.cavities or self.sides.get(self.hovered) == "cavity" or "fill" in self.states.values()
+        # The combined preview cannot hide an individual operand. Show the
+        # remaining regions with their keep/remove marks until both are back.
+        split = not self.hidden.isdisjoint(self.owners.values())
         if self.result:
             for actor in self.result:
                 if actor is not None:
-                    actor.SetVisibility(not reveal)
+                    actor.SetVisibility(not reveal and not split)
         for key, (face, edge) in self.parts.items():
             state = self.states.get(key)
             hover = key == self.hovered
             cavity = self.sides[key] == "cavity"
-            visible = hover or bool(state) or (self.cavities if cavity else not self.result or reveal)
+            visible = hover or bool(state) or (self.cavities if cavity else not self.result or reveal or split)
+            visible = visible and self.owners[key] not in self.hidden
             material = self.styles[key]
             color = COLORS.get(state, "#98d8d4" if cavity else material["color"])
             if state and self.invalid:

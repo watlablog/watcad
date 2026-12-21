@@ -23,6 +23,7 @@ class CADViewport(Viewport):
 
     def __init__(self, parent=None):
         self.sketch_frame = None
+        self.sketch_revealed = set()
         self._left_start = None
         self._sketch_button = Qt.MouseButton.LeftButton
         self._left_moved = False
@@ -75,9 +76,10 @@ class CADViewport(Viewport):
         self.redraw()
 
     def update_plane_visibility(self):
-        # Sketcher temporarily suppresses all datums, including after a snapshot swap.
+        # Sketcher starts uncluttered. Explicitly shown references survive a mesh refresh.
         for name, actor in self.datums.items():
-            actor.visibility = self.sketch_frame is None and name not in self.hidden_planes
+            allowed = self.sketch_frame is None or ("plane", name) in self.sketch_revealed
+            actor.visibility = allowed and name not in self.hidden_planes
 
     def _apply_selection(self, selections):
         if self.preselection:
@@ -157,6 +159,7 @@ class CADViewport(Viewport):
         self.sketch_editor = None
         self.set_tool_cursor(None)
         self.sketch_frame = None
+        self.sketch_revealed.clear()
         self.update_plane_visibility()
         self._left_start = None
         self.clear_overlays()

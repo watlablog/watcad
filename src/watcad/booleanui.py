@@ -63,6 +63,7 @@ class BooleanPanel(QDialog):
         self.marks = {}
         self.records = {}
         self.overlay = RegionDisplay(self.view, self.doc.appearance)
+        self.hidden_operands = set()
         self.original = None
         self.waiting = False
         self.result = None
@@ -288,21 +289,34 @@ class BooleanPanel(QDialog):
         self.window.rebuild_warning.display(None)
         self.preview.setText("Preview")
 
+    def replaced_bodies(self):
+        return [self.owner, *self.tools] if self.overlay.parts else ()
+
+    def visibility_changed(self, bodies, visible):
+        if visible:
+            self.hidden_operands.difference_update(bodies)
+        else:
+            self.hidden_operands.update(bodies)
+        if self.overlay.parts:
+            self.overlay.restore(self.window.manager.active.display_hidden)
+        elif not self.window.preview_active:
+            self.window._highlight_rows([("body", i) for i in self.tools])
+
     def show_geometry(self, snapshot, *, operands=False, split=False):
         w = self.window
         self.overlay.clear()
         hidden = set(w.hidden_bodies) | set(snapshot.get("consumed", {}))
         hidden.discard(self.owner)
-        if split:
-            hidden.update([self.owner, *self.tools])
-        elif operands:
+        if operands or split:
             hidden.difference_update(self.tools)
         else:
             hidden.update(self.tools)
+        hidden.update(self.hidden_operands)
         with QSignalBlocker(w.tree):
             w._syncing = True
             try:
-                w._show_snapshot(snapshot, hidden=hidden)
+                w._show_snapshot(snapshot, hidden=hidden, replaced=[self.owner, *self.tools] if split else ())
+                w.part_tree.style_bodies()
                 w.sketch_display.refresh()
             finally:
                 w._syncing = False
@@ -377,7 +391,7 @@ class BooleanPanel(QDialog):
                 self.marks.clear()
                 self.error.setText("Regions have changed. Select the faces again.")
             self.show_geometry(self.original, split=True)
-            self.overlay.load(records, self.owner, self.tools)
+            self.overlay.load(records, self.owner, self.tools, self.hidden_operands)
             if self.lump:
                 self.cavities.setEnabled(any(r["side"] == "cavity" for r in records))
             self.colors()
@@ -524,9 +538,13 @@ class BooleanPanel(QDialog):
     def commit(self, draft, snapshot):
         w = self.window
         owner = self.owner
+        # A cached or pending preview may predate a kept label's Hide/Show command.
+        for m in draft.measures:
+            m["hidden"] = w.history.document.measure(m["id"])["hidden"]
         w._end_panel()
         w.history.commit(draft, snapshot, activate=owner if not self.edited else None)
-        w.history.hidden_bodies.discard(owner)
+        if owner not in self.hidden_operands:
+            w.history.hidden_bodies.discard(owner)
         w._show_document()
         w.items["body", owner].setExpanded(True)
 
