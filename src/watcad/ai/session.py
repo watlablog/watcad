@@ -1,4 +1,4 @@
-"""In-memory conversations, isolated by account, mode and opaque runtime document key."""
+"""In-memory conversations shared across tabs, isolated by account and mode."""
 
 from dataclasses import dataclass, field
 
@@ -21,6 +21,12 @@ class Turn:
     summary: str = ""
     clarification: bool = False
     file_action: bool = False
+    target: str = ""
+    actions: list[str] = field(default_factory=list)
+    # These may only be sent by an explicit follow-up, never as chat history.
+    result: str = ""
+    with_result: bool = False
+    proposal: dict | None = None
 
 
 @dataclass
@@ -54,30 +60,17 @@ class Chat:
 
 
 class ChatSession:
-    def __init__(self):
+    def __init__(self, scope=None):
         self.chats = [Chat()]
         self.index = 0
         self.usage = UsageTracker()
-        self.scope = None  # Chat mode; Model mode uses "new" or the target's runtime key.
-        self._inactive = {}
+        self.scope = scope  # None for Chat, otherwise the default Model target.
+        self._other = [Chat()], 0
 
     def switch(self, scope):
-        if self.scope == scope:
-            return
-        self._inactive[self.scope] = self.chats, self.index
-        self.chats, self.index = self._inactive.pop(scope, ([Chat()], 0))
+        if (self.scope is None) != (scope is None):
+            (self.chats, self.index), self._other = self._other, (self.chats, self.index)
         self.scope = scope
-
-    def created(self, key):
-        """Only the current New Part task follows its newly created document."""
-        chat = self.current
-        task = chat.turns[-1].task
-        turns = [turn for turn in chat.turns if turn.task == task]
-        chat.turns = [turn for turn in chat.turns if turn.task != task]
-        new_chat = Chat(turns, chat.draft)
-        chat.draft = ""
-        self.switch(key)
-        self.chats[self.index] = new_chat
 
     @property
     def current(self):

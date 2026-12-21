@@ -54,7 +54,7 @@
 | 22　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
 | 23　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
 | 24　[アイコン一覧](manual/icons.md) | 画面上の絵から機能を探す |
-| 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、Model で部品の作成や編集を依頼する |
+| 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、選択した穴に合う簡易ボルトを別 Body に作る。プレビューでの修正と手動操作への引き継ぎ |
 | 26　[Python Console とコード履歴](manual/python.md) | 作図関数を試し、Properties でコードを確認して手動変更を残したまま再編集する |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。

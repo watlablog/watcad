@@ -78,7 +78,7 @@ class ResponsesClient(QObject):
         self._request(token, "models")
 
     def send(self, token: str, model: Model, messages: list[dict[str, str]], low: bool = False,
-             *, model_instructions: str | None = None):
+             *, model_instructions: str | None = None, with_result=False):
         if not messages or not all(
             isinstance(item, dict) and item.keys() == {"role", "content"}
             and item["role"] in ("user", "assistant") and isinstance(item["content"], str)
@@ -87,8 +87,8 @@ class ResponsesClient(QObject):
             raise ValueError("Only user and assistant text can be sent.")
         body = {"model": model.slug, "input": messages, "store": False, "stream": True}
         if model_instructions:
-            from .modeling import TOOLS
-            body.update(instructions=model_instructions, tools=TOOLS, tool_choice="required",
+            from .modeling import RESULT_TOOLS, TOOLS
+            body.update(instructions=model_instructions, tools=RESULT_TOOLS if with_result else TOOLS, tool_choice="required",
                         parallel_tool_calls=False)
         if low and model.low:
             body["reasoning"] = {"effort": "low"}

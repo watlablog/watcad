@@ -7,7 +7,8 @@ Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソ�
 Body を別の部品に貼り付けるときは、加工履歴を残すか、完成した立体だけを使うかを選べます。
 
 現在は Apple Silicon 搭載 Mac で動く開発版です。Python Console と WATCAD AI の Model モードから、
-共通の作図関数を使って編集可能な部品を作成できます。将来は、部品を組み合わせる Product と、
+共通の作図関数で穴を計測し、別の Body に簡易ボルトを作るなどの操作ができます。
+AI による部品の変更は 3D プレビューで確認し、Apply で確定します。将来は、部品を組み合わせる Product と、
 形状に解析結果を紐付ける Analysis を構想しています。
 
 ![WATCADで開いた4穴プレート。左のツリーに押し出し、穴加工、4段階のフィレットが並ぶ](docs/assets/screenshots/plate.png)
@@ -71,8 +72,8 @@ uv sync --locked --extra gui --reinstall-package watcad
 | 2つの立体を組み合わせる | ツリーで工具の `Body.2` を右クリックし、[Boolean Operations](docs/manual/boolean.md) から `Add` や `Remove` を選択 |
 | 円柱の片側だけを取り除く | [作例](docs/m27/Union%20Trim.watPart) を開き、`UnionTrim.1` をダブルクリック。[削除部分の半透明表示](docs/manual/boolean.md)を確認 |
 | 履歴ごと保存する | [`File > Save As…`](docs/manual/files.md) で `.watPart` を作成。再編集は `File > Open…` から |
-| コードで部品を作成する | [`Tools > Python Console`](docs/manual/python.md) で `Four-hole plate` を選び、`Run`。ログインは不要です |
-| AI に質問・作図を依頼する | [`View > WATCAD AI`](docs/manual/ai.md) を開き、会話は `Chat`、作図は `Model` を選択。個人の ChatGPT Pro を想定した試験機能です。初回送信前にクレジット利用と週間上限を確認してください |
+| コードで部品を作成する | [`Tools > Python Console`](docs/manual/python.md) で `Four-hole plate` または `Plate with simple bolt` を選び、`Run`。ログインは不要です |
+| AI に質問・作図を依頼する | [`View > WATCAD AI`](docs/manual/ai.md) を開きます。初期設定の `Model` は開いている全タブの部品名と要約を送るため、送信前に `Review` で確認してください。文章だけで質問するときは `Chat`。個人の ChatGPT Pro を想定した試験機能です。初回送信前にクレジット利用と週間上限を確認してください |
 
 標準サンプルを開いた状態で起動するには、次のコマンドを使います。
 

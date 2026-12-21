@@ -475,7 +475,7 @@ class PartTree(QObject):
                 solid = kind == "feature" and any(f["id"] == ident and f["kind"] == "Solid"
                                                    for f in w.history.document.features)
                 menu.addAction("Properties" if solid else "Edit", lambda: w._edit_item(item))
-                if not solid and kind in ("feature", "sketch"):
+                if not solid:
                     from .codeconsole import element_properties
                     menu.addAction("Properties", lambda: element_properties(w, key))
             if not pending and kind in ("body", "sketch", "feature", "plane", "measure"):

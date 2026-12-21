@@ -1,5 +1,7 @@
 """Real Qt workbench and modeling worker. Only the remote service is simulated."""
 import json
+import os
+from pathlib import Path
 from time import monotonic
 
 import pytest
@@ -74,7 +76,9 @@ def _make(w):
     assert w.busy and not w.new_action.isEnabled() and not w.console_action.isEnabled()
     complete(reply, call(code=CODE, requirements=["4 holes", "ø6", "100×60×10 mm", "through all"], defaults=[]))
     until(lambda: not w.busy or w.model_bridge.preview, lambda: p.transcript.toPlainText())
-    assert not w.model_bridge.preview, w.model_bridge.preview.details.toPlainText()
+    assert w.model_bridge.preview and not w.history, p.transcript.toPlainText()
+    w.model_bridge.preview.accept()
+    ready(w)
     assert w.history and w.history.dirty, p.transcript.toPlainText()
     assert len(w.history.undo_stack) == 1
     assert p.control.target == w.model_bridge.targets()[-1][0] != "new"
@@ -104,6 +108,9 @@ def test_model_account_to_saved_native_history_and_stop(window, monkeypatch, tmp
     assert not w.busy and not p.control.streaming and len(h.document.features) == 2
     _, reply = model_request(p, "板幅を120 mmに変更")
     complete(reply, call(code="set_dimension('k1',22,120)", requirements=["width 120 mm"], defaults=[]))
+    until(lambda: w.model_bridge.preview or not w.busy)
+    assert w.model_bridge.preview and h.snapshot["metrics"]["bounds"][1][0] == pytest.approx(100)
+    w.model_bridge.preview.accept()
     ready(w)
     assert h.snapshot["metrics"]["bounds"][1][0] == pytest.approx(120), p.transcript.toPlainText()
     path = tmp_path / "Private_Test.watPart"
@@ -120,7 +127,7 @@ def test_model_account_to_saved_native_history_and_stop(window, monkeypatch, tmp
     complete(reply, call("request_file_action", action="save", name=""))
     assert path.read_bytes() == old and w.can_switch() and not p.control.streaming
     w.files.close_all()
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([str(path)], ""))
     _, reply = model_request(p, "開く")
     complete(reply, call("request_file_action", action="open", name=""))
     ready(w)
@@ -272,3 +279,190 @@ def test_console_standalone_sketch_and_local_error(window):
     ready(w)
     assert len(w.history.document.sketches) == 1 and w.history.snapshot["mesh"] is None
     assert w.ai_dock.panel is None
+
+
+def _proposal(w, p, prompt, code, *actions, target="current"):
+    count = len(p.requests)
+    body, reply = model_request(p, prompt)
+    assert len(p.requests) == count + 1, p.transcript.toPlainText()
+    complete(reply, call("propose_actions", code=code, target=target, actions=list(actions),
+                         requirements=[], defaults=[]))
+    until(lambda: w.model_bridge.preview or not w.busy, lambda: p.transcript.toPlainText())
+    return body
+
+
+def test_bolt_local_retarget_revision_appearance_and_save_cancel(window, monkeypatch):
+    from watcad.viewdata import Selection
+    w = window
+    p = _make(w)
+    h, bridge = w.history, w.model_bridge
+    walls = [i for i, geo in enumerate(h.snapshot["bodies"][0]["measure_items"]["face"])
+             if geo["kind"] == "cylinder"]
+    w.part_selection.pick(("face", walls[0]))
+    code = "new_body('bolt')\nsimple_bolt('s1')\nappearance('bolt','1357cd')"
+    body = _proposal(w, p, "この穴にはまる簡易ボルトを別Bodyで作成してください。", code, "view('iso')")
+    assert "hole" in json.dumps(body)
+    original = bridge.preview
+    assert original and not original.isModal(), p.transcript.toPlainText()
+    assert "0.3 mm" in original.details.toPlainText()
+    if folder := os.environ.get("WATCAD_GUI_ARTIFACTS"):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        original.resize(1060, 650)
+        QTest.qWait(100)
+        original.view.set_view("iso")
+        QTest.qWait(90)
+        assert original.grab().save(str(Path(folder) / "ai-bolt.png"))
+    assert len(h.document.bodies) == 1
+    count = len(p.requests)
+    original.references.setCurrentIndex(1)
+    # A planar face is not a bore. Keep the valid proposal and let the
+    # user choose again locally without sending a new model request.
+    plane = next(i for i, face in enumerate(original.view.snapshot["faces"])
+                 if face["body_id"] == 0 and face["planar"])
+    assert original.view.select(Selection(original.view.generation, "face", plane))
+    until(lambda: bridge.preview is not original and (bridge.preview or not w.busy))
+    original = bridge.preview
+    assert original and "Target unchanged" in original.details.toPlainText()
+    assert len(p.requests) == count and len(h.document.bodies) == 1
+    chosen = h.snapshot["topology_keys"]["face"][walls[1]]
+    other = original.view.snapshot["topology_keys"]["face"].index(chosen)
+    assert original.view.select(Selection(original.view.generation, "face", other))
+    until(lambda: bridge.preview is not original and (bridge.preview or not w.busy))
+    assert bridge.preview and len(p.requests) == count, p.transcript.toPlainText()
+    assert bridge.task.selection[0][0] == chosen
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+    edited = code.replace("'s1')", "'s1',head_height=4)")
+    body = _proposal(w, p, "頭の高さを4 mmに変更して別名で保存", edited, "view('iso')", "file('save_as')")
+    assert "replacements" in json.dumps(body)
+    assert bridge.preview and len(h.undo_stack) == 1, p.transcript.toPlainText()
+    bridge.preview.accept()
+    ready(w)
+    assert len(h.document.bodies) == 2 and h.dirty, p.transcript.toPlainText()
+    owner = h.active_body_id
+    assert h.document.appearance["body", owner]["color"] == "#1357cd"
+    assert h.snapshot["bodies"][owner]["metrics"]["bounds"][1][2] == pytest.approx(14)
+    assert sources(h, ("body", owner))[0]["code"] == edited
+    assert "approved model was kept" in p.transcript.toPlainText()
+    assert len(h.undo_stack) == 2
+    w.undo()
+    assert h.active_body_id == 0 and len(h.document.bodies) == 1 and not h.document.appearance
+    w.redo()
+    assert h.active_body_id == owner and len(h.document.bodies) == 2
+
+
+def test_measure_preview_only_for_keep_and_ai_undo(window):
+    w = window
+    p = _make(w)
+    h, bridge = w.history, w.model_bridge
+    _proposal(w, p, "体積と質量を調べて", "measure_inertia()")
+    assert not w.busy and not bridge.preview and len(h.undo_stack) == 1
+    assert "Volume" in bridge.result_summary, p.transcript.toPlainText()
+    _proposal(w, p, "計測を保存", "measure_inertia(keep=True)")
+    assert bridge.preview and not h.document.measures, p.transcript.toPlainText()
+    bridge.preview.accept()
+    ready(w)
+    assert len(h.document.measures) == 1 and len(h.undo_stack) == 2
+    _proposal(w, p, "取り消して", "", "undo()")
+    assert bridge.preview and len(h.document.measures) == 1, p.transcript.toPlainText()
+    bridge.preview.accept()
+    ready(w)
+    assert not h.document.measures and len(h.undo_stack) == 1
+
+
+def test_cross_tab_copy_target_only_and_stable_aliases(window):
+    w = window
+    p = _make(w)
+    source = w.history
+    w.new_part()
+    ready(w)
+    dest = w.history
+    assert w.activate_document(next(iter(w.documents)))
+    body = _proposal(w, p, "二つ目のPartに板の結果をコピー",
+                     "copy_body('b0',source='d1',mode='result',alias='platecopy')",
+                     "view('front')", target="d2")
+    assert "d2" in json.dumps(body) and w.history is source
+    assert w.model_bridge.preview, p.transcript.toPlainText()
+    w.model_bridge.preview.accept()
+    ready(w)
+    assert w.history is dest and len(dest.document.bodies) == 2
+    assert len(source.document.bodies) == len(source.undo_stack) == 1
+    assert len(dest.undo_stack) == 1
+    w.undo()
+    assert len(dest.document.bodies) == 1
+    w.confirm_discard = lambda: True
+    w.files.close_document(next(iter(w.documents)))
+    ready(w)
+    assert [tab["id"] for tab in w.model_bridge.context("new")["tabs"]] == ["d2"]
+
+
+def test_workbench_selection_camera_and_sketch_handoff(window):
+    w = window
+    p = _make(w)
+    h = w.history
+    _proposal(w, p, "ワイヤーフレームにして上から表示して", "", "style('wireframe')",
+              "view('top')", "zoom(1.1)", "rotate(3,4)", "pan(8,7)", "pivot(20,20,5)",
+              "selection_mode('edge')", "visibility('YZ',False)")
+    ready(w)
+    assert w.settings.style == "wireframe", p.transcript.toPlainText()
+    assert w.viewport.mode == "edge" and "YZ" in h.hidden_planes, p.transcript.toPlainText()
+    assert list(w.viewport.rotation_center) == [20, 20, 5]
+    _proposal(w, p, "XYでスケッチを開いて", "", "panel('Sketch','XY')")
+    ready(w)
+    assert w.panel and w.model_bridge.context(p.control.target)["editor"]["kind"] == "Sketcher", p.transcript.toPlainText()
+    _proposal(w, p, "直線を追加", "line(0,0,10,0)")
+    assert w.model_bridge.preview, p.transcript.toPlainText()
+    w.model_bridge.preview.accept()
+    ready(w)
+    assert len(w.panel.sketch["entities"]) == 1 and len(h.undo_stack) == 1
+    for action, count in (("undo()", 0), ("redo()", 1)):
+        _proposal(w, p, action, "", action)
+        assert w.model_bridge.preview, p.transcript.toPlainText()
+        w.model_bridge.preview.accept()
+        ready(w)
+        assert len(w.panel.sketch["entities"]) == count and len(h.undo_stack) == 1
+    _proposal(w, p, "円を連続作図するツールを開いて", "", "sketch_tool('circle', repeat=True)")
+    assert w.panel.tool == "circle" and w.panel.repeat, p.transcript.toPlainText()
+    w.cancel_command()
+    ready(w)
+    assert len(h.document.sketches) == 2
+
+
+def test_incorrect_workbench_target_does_not_commit(window):
+    w = window
+    p = _make(w)
+    _proposal(w, p, "別のBodyを追加して選択", "new_body('bolt')", "select('b999')")
+    assert not w.busy and not w.model_bridge.preview and p.control.can_fix
+    assert len(w.history.document.bodies) == 1 and len(w.history.undo_stack) == 1
+
+
+def test_sample_new_body_work_object_windows_and_close_confirmation(window, monkeypatch):
+    w = window
+    p = _model(w)
+    bridge = w.model_bridge
+    _proposal(w, p, "4穴のサンプルを開いて", "", "file('sample')")
+    assert bridge.preview and not w.documents
+    bridge.preview.accept()
+    ready(w)
+    h = w.history
+    assert len(h.document.features) == 2 and not h.dirty
+    _proposal(w, p, "新規Bodyを作って選択", "new_body('nextbody')", "select('nextbody')")
+    assert bridge.preview and len(h.document.bodies) == 1
+    bridge.preview.accept()
+    ready(w)
+    assert w.part_tree.keys() == [("body", h.active_body_id)] and h.active_body_id != 0
+    _proposal(w, p, "PartBodyを作図先に戻して", "use_body('b0')")
+    assert not bridge.preview and h.active_body_id == 0 and len(h.undo_stack) == 1
+    _proposal(w, p, "空の部品を追加", "", "file('new')")
+    assert bridge.preview and len(w.documents) == 1, p.transcript.toPlainText()
+    bridge.preview.accept()
+    ready(w)
+    assert len(w.documents) == 2
+    _proposal(w, p, "横に並べて表示", "", "layout('horizontal')")
+    assert w.workspace.windowed and not w.busy
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Cancel)
+    _proposal(w, p, "部品を閉じて", "", "file('close')")
+    assert len(w.documents) == 2 and not p.control.streaming
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+    _proposal(w, p, "今の部品を閉じて", "", "file('close')")
+    ready(w)
+    assert len(w.documents) == 1 and w.history is h

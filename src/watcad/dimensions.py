@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QPen, QPolygonF, QRegion
 
 from . import sketch as sk
 from .sketch import measure as _measure
-from .sketchdrag import connected
+from .sketch import reference_measurement
 from .sketchcanvas import ERROR, HOVER, SELECTED, SYMBOLS, draw_text
 
 
@@ -66,27 +66,6 @@ def _text(c):
     suffix = "°" if kind == "angle" else ""
     text = f'{prefix}{c["value"]:.6g}{suffix}'
     return f"({text})" if c.get("reference") else text
-
-
-def reference_measurement(sketch, kind, refs, measured):
-    """Test the current measured value, never an edited target or a failed solve."""
-    if not any(r[0] in ("p", "start", "end", "e") for r in refs):
-        return True
-    component = connected(sketch, refs)
-    if not component["constraints"]:
-        return False
-    for old in component["constraints"]:
-        if old["refs"] == refs and (old["kind"] == kind or
-                                   {old["kind"], kind} == {"diameter", "radius"}):
-            return True
-    # A constraint implied indirectly (e.g. a fixed radius or rectangle
-    # width via two corners) has no independent row at the current value.
-    before = sk.solve(component)
-    if not before.success:
-        return False
-    sk.add_constraint(component, kind, refs, measured)
-    trial = sk.solve(component)
-    return trial.success and trial.dof == before.dof
 
 
 def _anchor(sketch, ref):

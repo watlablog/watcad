@@ -1,8 +1,10 @@
-# WATCAD Python API v1
+# WATCAD Python API v2
 
 [操作マニュアル](../../README.md) · [開発者向け資料](../README.md) · [関数定義](../../../src/watcad/cadscript_api.py)
 
-**Tools → Python Console** から、WATCAD の作図関数をローカルで使えます。ログインは不要です。チャットの **Model** も同じ関数で形状を提案します。入力欄の **API Reference** で引数を確認できます。
+**Tools → Python Console** から、WATCAD の作図・計測関数をローカルで使えます。ログインは不要です。チャットの **Model** も同じ関数で形状を提案します。入力欄の **API Reference** で引数を確認できます。
+
+[Body と参照](#body-と参照) · [部品と穴](#部品と穴) · [計測と外観](#計測と外観) · [スケッチと寸法](#スケッチと寸法) · [ソリッド加工](#ソリッド加工) · [ブーリアン演算](#ブーリアン演算) · [ツリー操作](#ツリー操作) · [画面操作](#画面操作)
 
 ## 最初の部品
 
@@ -22,10 +24,30 @@ corner_holes(d=6,offset=10)
 
 ## 対象と単位
 
-- 1回に作図・編集する対象は1つの Body です。既存 Part を選んだときは作図先 Body を確認してください。
+- 1回の実行で変更する Part は1つです。作図先の Body は途中で切り替えられます。別の Part からのコピーではコピー元の部品は変更されません。
 - 長さは mm、角度は度、座標は右手系です。スケッチ上の `x`、`y` はその面の H、V 軸に沿います。`'XY'` は X、Y、`'YZ'` は Y、Z、`'ZX'` は Z、X の順です。
 - `'top'` は Body の最高点を含み +Z を向く平面です。一意に決まらなければ、目的の面を選んで `'s1'` を使います。
-- `'s1'`、`'s2'` は選択順です。参照するスケッチは `'k1'`、加工は `'f2'`、Body は `'b0'` のように内部IDを指定できます。`Pad.1` の「1」は内部IDを表しません。既存要素を手動で指定するときはツリーで選んで `'s1'` を使えます。
+- `'s1'`、`'s2'` は選択順です。参照するスケッチは `'k1'`、加工は `'f2'`、Body は `'b0'`、保存した計測は `'m10'` のように内部IDを指定できます。`Pad.1` の「1」は内部IDを表しません。既存要素を手動で指定するときはツリーで選んで `'s1'` を使えます。
+
+## Body と参照
+
+| 関数 | 動作 |
+|---|---|
+| `new_body(alias=None)` | 空の Body を追加し、作図先にします。任意で、この実行中だけ使う名前を付けます。 |
+| `use_body(body)` | 作図先を切り替えます。PartBody は `'b0'` です。 |
+| `find_element(alias, kind, body=None, shape='any', position=None)` | `face`、`edge`、`point` を検索し、候補を名前で参照します。形状は `hole`、`plane`、`cylinder`、`line`、`circle`、`any`、位置は `top`、`bottom`、`left`、`right`、`front`、`back` から指定します。 |
+
+複数の穴の中から特定の1つを使いたいときは、画面で先に選び、`'s1'` を使います。自動検索を使う場合は、次のように検索した面を後続の命令で共有できます。
+
+```python
+plate(80,40,10)
+hole_pattern([(40,20)])
+find_element('bore','face',shape='hole')
+measure_hole('bore')
+new_body('bolt')
+simple_bolt('bore')
+appearance('bolt',color='16bfb5')
+```
 
 ## 部品と穴
 
@@ -36,6 +58,7 @@ corner_holes(d=6,offset=10)
 | `hole_pattern(centers, d=6, support='top', depth=None)` | 支持面上の中心座標のリストに等径穴を配置。既定は貫通。止まり穴では正の深さを与え、底が材料内に残るようにします。 |
 | `stepped_shaft(sections)` | 空の Body に +X 方向の段付きシャフトを作成。各組を **直径、軸方向長さ** の順に入力します。1〜12区間で、隣り合う同径の区間は入力時に1つにまとめてください。 |
 | `bracket(width, height, depth, thickness)` | 空の Body に XY 平面の L 字断面を作り +Z に押し出します。X=0 と Y=0 側の脚は同じ板厚です。 |
+| `simple_bolt(hole='s1', diameter=None, length=None, head_diameter=None, head_height=None, reverse=False)` | 別の空の Body に、穴の軸と座面に追従する、円筒形の頭を持つねじ山なしのボルトを作成。軸部と頭部はそれぞれスケッチと Pad で編集できます。 |
 
 各コードブロックを別の **New Part** で試せます。
 
@@ -54,11 +77,46 @@ stepped_shaft(
 bracket(80,60,30,6)
 ```
 
+4穴プレートの穴の円周、円の中心、または円筒の内面を1つ選び、次の例を**その部品**に対して実行します。直径6 mmの穴に直径5.7 mmの軸部が入り、直径差は0.3 mmです。
+
+```python
+new_body('bolt')
+simple_bolt('s1',diameter=5.7,length=13,head_diameter=9,head_height=3)
+```
+
+円周を選ぶとその側が入口になります。貫通穴で `reverse=True` を指定すると反対側に頭が来ます。対象は両端に完全な円形境界を持つ、座面に垂直な円筒穴です。軸径は穴径より小さく、頭径は穴径より大きくします。止まり穴では軸長が深さを超えるとエラーになります。
+
+省略時の仮寸法は穴径を D、深さを L として、軸径 0.95D、軸長 L + 0.5D（止まり穴は 0.9L）、頭径 1.5D、頭高さ 0.5D です。規格ねじの選定や周囲との干渉確認は別途行ってください。
+
+## 計測と外観
+
+| 関数 | 動作 |
+|---|---|
+| `measure_item(target='s1', exact=False, keep=False)` | 単一要素の長さ、半径、面積などを計測します。 |
+| `measure_between(a='s1', b='s2', mode1='any', mode2='any', exact=False, supplement=False, keep=False)` | 2要素間の距離・角度を計測。各要素に `any`、`point`、`center`、`axis`、`edge`、`surface`、`infinite` を指定できます。`supplement=True` で補角を求めます。 |
+| `measure_inertia(targets=('part',), density=1000, keep=False)` | 部品全体または指定した Body 群の体積、面積、質量、重心、慣性を計測。密度は kg/m³ です。 |
+| `measure_hole(hole='s1')` | 円筒穴の直径、深さ、入口中心、内向きの軸方向、貫通かどうかを返します。 |
+| `edit_measure(target, targets=None, mode1=None, mode2=None, exact=None, supplement=None, visible=None)` | 保存した計測（`mID`）の参照先、計測モード、表示状態などを変更します。固定した計測を再計算するときは対象をすべて指定し直します。 |
+| `appearance(targets, color=None, transparency=None)` | Body、Sketch や個別要素に色と透明度を設定。色は `#` を除いた16進数6桁、透明度は0〜100の整数です。 |
+| `reset_property(targets)` | 対象とその下位要素の外観を初期値に戻します。 |
+
+`keep=True` ではツリーに計測を追加します。慣性の保存は既定密度のときに限ります。例えば、穴の円周を2つ選択して中心間距離を残し、その後に円周どうしの最短距離を調べられます。
+
+```python
+measure_between(mode1='center',mode2='center',keep=True)
+measure_between(mode1='edge',mode2='edge',exact=True)
+```
+
 ## スケッチと寸法
 
 | 関数 | 動作 |
 |---|---|
 | `sketch(support='XY')` | 基準平面、`'top'` または選択平面でスケッチを開始します。 |
+| `edit_sketch(sketch)` | 既存のスケッチを指定し、編集を始めます。 |
+| `end_sketch()` | 作図中のスケッチを解き、ソリッドを追加せずに終了します。 |
+| `point(x, y)` | 補助点を置きます。 |
+| `axis(x1, y1, x2, y2)` | 始点と終点を指定し、回転に使う補助軸を引きます。 |
+| `profile(points, closed=True, construction=False)` | 座標の組を順に結んで折れ線を描きます。`closed=False` で開いた線、`construction=True` で補助線になります。 |
 | `line(x1, y1, x2, y2, construction=False)` | 始点、終点を指定。`construction=True` で補助線にします。 |
 | `rectangle(x, y, width, height)` | 左下隅を基準に、下・右・上・左の順に4本の線を作ります。水平・垂直と端点の一致を拘束します。 |
 | `circle(x, y, d)` | 中心と直径を指定します。 |
@@ -69,8 +127,16 @@ bracket(80,60,30,6)
 | `equal(a, b)` | 2直線を等長、または2つの円・円弧を等半径にします。 |
 | `symmetry(a, b, axis)` | 最後の直線を軸として、先の2要素を対称にします。 |
 | `constraint(kind, refs)` | `horizontal`、`vertical`、`perpendicular`、`concentric`、`tangent`、`midpoint`、`fix` または上記の幾何拘束を付けます。 |
+| `construction(refs, enabled=True)` | 指定した曲線を補助要素にし、`False` で通常の要素に戻します。 |
+| `trim(target, x, y)` | スケッチ座標で指定した位置を含む区間をトリムします。 |
+| `move(target, x, y)` | 点・中心や線分・円弧の中点を指定座標まで移動します。円周を指定すると、中心を保って半径が変わります。 |
+| `remove_elements(refs)` | スケッチ要素と、その要素に依存する拘束を削除します。 |
+| `remove_constraint(dimension)` | 指定した拘束または寸法を削除します。 |
+| `change_dimension(dimension, value)` | 編集中のスケッチの駆動寸法を変更します。 |
+| `reference_dimension(kind, refs)` | 形状に追従する読み取り専用の参考寸法を追加します。 |
+| `label_dimension(dimension, x, y)` | 寸法の表示位置をスケッチ座標で指定します。 |
 
-スケッチ内の図形は作成順に `'e1'`、`'e2'` と指定します。始点は `'e1.start'`、終点は `'e1.end'`、中心は `'e1.center'`、原点は `'O'`、軸は `'H'`、`'V'` です。選択した3Dの辺や点を `'s1'` で投影参照できます。円の中心を投影するときは `'s1.center'` を使います。
+スケッチ内の図形は作成順に `'e1'`、`'e2'` と指定します。始点は `'e1.start'`、終点は `'e1.end'`、中心は `'e1.center'`、原点は `'O'`、軸は `'H'`、`'V'` です。内部 ID を使う場合、図形は `'eid3'`、点は `'p2'`、寸法・拘束は `'d12'` のように指定します。選択した3Dの辺や点を `'s1'` で投影参照できます。円の中心を投影するときは `'s1.center'` を使います。
 
 図形の作成値は初期形状を決めます。寸法を維持するには `dimension` を追加します。次の例では2本の直線を平行、等長にし、1本目の長さを20 mmにします。スケッチだけでも確定できます。
 
@@ -89,14 +155,20 @@ dimension('length',['e1'],20)
 
 | 関数 | 動作 |
 |---|---|
-| `pad(length, reverse=False, sketch=None)` | スケッチを法線方向に押し出します。 |
-| `pocket(depth=None, reverse=False, sketch=None)` | 材料を切削します。既定は **Through All** です。 |
+| `pad(length, reverse=False, sketch=None, direction=None)` | スケッチを法線または指定方向に押し出します。 |
+| `pocket(depth=None, reverse=False, sketch=None, direction=None)` | 指定方向に材料を切削します。既定は **Through All** です。 |
 | `shaft(angle=360, axis='V', reverse=False, sketch=None)` | 指定軸の周りに回転して材料を追加します。 |
 | `groove(angle=360, axis='V', reverse=False, sketch=None)` | 指定軸の周りに回転して材料を削ります。 |
+| `edit_sweep(feature, sketch=None, length=None, angle=None, direction=None, axis=None, reverse=None, through_all=None)` | 上記4加工の定義を変更します。Pocket は `length` で深さ指定、`through_all=True` で貫通に切り替えます。 |
 | `fillet(radius, targets=('s1',), tangent=True)` | 指定した辺・面に一定半径の丸みを付けます。 |
-| `chamfer(length, angle=45, targets=('s1',), tangent=True, reverse=False)` | 長さと角度で面取りします。`reverse=True` で基準側を反転します。 |
+| `chamfer(length, angle=45, targets=('s1',), tangent=True, reverse=False, length2=None, flipped=None)` | 長さと角度、または2方向の長さで面取りします。`reverse=True` で基準側を一括反転します。`flipped` に個別に反転する辺のリストを指定できます。 |
+| `edit_dress(feature, targets=None, radius=None, length=None, angle=None, length2=None, tangent=None, reverse=None, flipped=None)` | フィレット、面取りの対象や寸法を変更。個別反転の解除には `flipped='none'` を指定します。 |
 
-押し出しや回転には閉じた輪郭が必要です。作成中のスケッチを使うか、`sketch='s1'` で選択したスケッチを指定してください。`reverse=True` で方向を反転します。回転軸にはスケッチの `'H'`、`'V'`、またはグローバルの `'X'`、`'Y'`、`'Z'` を使えます。
+押し出しや回転には閉じた輪郭が必要です。作成中のスケッチを使うか、`sketch='s1'` で選択したスケッチを指定してください。`reverse=True` で方向を反転します。
+
+- 押し出し方向と回転軸にはグローバルの `'X'`、`'Y'`、`'Z'`、選択した直線エッジやスケッチ線、別スケッチの線 `'k1.e1'` などが使えます。
+- 押し出しでは `'normal'`、基準平面、または選択した平面の法線方向も使えます。スケッチ平面に平行な方向は指定できません。
+- 回転ではスケッチの `'H'`、`'V'`、`'construction'`（補助軸）、`'e1'` なども選べます。
 
 ```python
 sketch('XY')
@@ -114,6 +186,41 @@ plate(100,60,10)
 corner_holes()
 fillet(2,targets=['top_outer'])
 ```
+
+## ブーリアン演算
+
+| 関数 | 動作 |
+|---|---|
+| `boolean(kind, tools=None, keep=None, remove=None, fill=None)` | 現在の作図先を加工先にし、`tools` を工具 Body として演算します。 |
+| `edit_boolean(feature, tools=None, keep=None, remove=None, fill=None)` | 既存の演算で工具や領域指定を変更します。領域の指定はまとめて置き換えます。 |
+
+- `'add'`、`'remove'`、`'assemble'` は複数工具に対応し、工具ごとに加工を作ります。Assemble は工具の正負に従います。
+- `'intersect'` と `'union_trim'` は工具1つで実行します。Union Trim の `keep` と `remove` には面、露出面上の座標 `[x,y,z]`、領域名 `'tool.top'` などを指定します。共通部分だけを残す場合は `keep='common'` を単独で使います。
+- `'remove_lump'` は工具を使いません。`remove='solid.left'` で左側の離れた立体を削除し、`fill='cavity.all'` で閉じた空洞をすべて埋められます。
+
+次の例は工具用の円柱を作成してから、作図先を板に戻して穴を開けます。
+
+```python
+plate(80,40,10)
+new_body('tool')
+sketch()
+circle(40,20,8)
+pad(15)
+use_body('b0')
+boolean('remove','tool')
+```
+
+## ツリー操作
+
+| 関数 | 動作 |
+|---|---|
+| `parents_children(target)` | 直接の親子関係と参照理由を表示します。 |
+| `delete(targets, mode='safe')` | 削除で参照を失うときは既定で停止します。`'isolate'` は固定できる参照を独立化し、`'cascade'` は依存先も削除します。 |
+| `copy_body(targets, source=None, mode='history', isolate=None, after=None, alias=None)` | Body を履歴付き、または `mode='result'` で結果のみコピーします。`after` は挿入位置の直前の Body です。コピー元の別タブを指定する場合は `source='d2'` のように指定します。 |
+| `repair_body(body, mode='auto', replacements=None)` | 参照切れの Body を修復します。`replacements=[(1,'s1')]` のように問題番号と参照先を指定するか、`mode='result'` で結果のソリッドに変換します。 |
+| `replace_reference(target, reference, projection=None)` | 独立化された支持面・軸・方向を再割り当てします。投影要素は `projection` に投影IDを指定します。 |
+
+履歴コピーでは一緒に複製する Body 同士の関係を保ちます。コピー範囲外の参照は既定で、同じ Part 内ではリンクを維持し、別 Part からは独立化します。単一 Body のコピーには `alias` を付けられます。
 
 ## 既存の寸法を変更する
 
@@ -135,3 +242,40 @@ set_parameter('s1',length=15)
 各関数は新しい行から呼び出します。括弧の中で引数を複数行に分けられます。数値、引用符で囲んだ参照名、`True`、`False`、`None`、リスト、タプル、`#` コメントを使えます。計算式、変数、属性呼び出し、繰り返し、`import`、ファイル入出力、ネットワーク操作には対応していません。保存と読込は WATCAD の **File** メニューから行います。
 
 1回の上限は UTF-8 で16,384バイト、96命令、リスト1つにつき32項目です。数値の絶対値は1,000,000以下です。エラー時は **Line** の行番号と原因を確認してコードを修正します。途中の加工だけが確定することはありません。
+
+## 画面操作
+
+次の一覧は **Model** が使う [画面操作の定義](../../../src/watcad/scriptactions.py) です。Python Console のコードとは別に、`propose_actions.actions` に1操作ずつ文字列で指定します。例えば、等角投影で全体を表示してから、ユーザーにフィレットの設定を引き継ぐ提案は次のようになります。
+
+```json
+["view('iso')", "view('fit')", "panel('EdgeFillet')"]
+```
+
+| 操作 | 動作・選択肢 |
+|---|---|
+| `activate()` | 指定した Part を前面に出します。 |
+| `view(name)` | `iso`、`top`、`bottom`、`left`、`right`、`front`、`back`、`fit`、`normal`。Normal View は Sketcher 内で使います。 |
+| `style(name)` | `edges`、`shading`、`soft`、`half`、`sharp`、`hidden`、`wireframe`。 |
+| `pan(x, y)` | 論理ピクセル単位でビューを平行移動します。 |
+| `rotate(x, y)` | 水平・垂直方向の回転角を度で指定します。 |
+| `zoom(factor)` | 正の倍率を指定します。 |
+| `pivot(x, y, z)` | 回転中心をグローバル座標で指定します。 |
+| `select(refs=None)` | 指定順に要素を選択します。省略すると選択を解除します。 |
+| `selection_mode(name)` | 選択対象を `all`、`face`、`edge`、`point` から選びます。 |
+| `visibility(refs, visible)` | Body、スケッチ、基準平面または `'tree'` の表示を切り替えます。計測は `edit_measure` で指定します。 |
+| `sketch_tool(name, repeat=False)` | 開いている Sketcher で `select`、`line`、`profile`、`rectangle`、`circle`、`arc`、`point`、`axis`、`dimension`、`constraints`、`trim`、`numeric` を起動します。作図の連続実行は `repeat=True` で指定します。 |
+| `layout(name)` | `tabs`、`windowed`、`horizontal`、`vertical`、`tile`、`minimize`、`maximize`、`restore`。 |
+| `window(x, y, width, height)` | 子ウィンドウの位置とサイズを論理ピクセルで指定。幅と高さはそれぞれ100以上です。 |
+| `sketch_setting(name, enabled)` | `grid`、`auto`、`show_constraints`、`show_dimensions` の設定を切り替えます。 |
+| `panel(name, target=None)` | 加工、計測、プロパティなどの画面を開きます。既存要素の編集等には対象IDを指定します。 |
+| `set_field(name, value)` | 開いている加工設定の `length`、`length1`、`length2`、`radius`、`angle`、`reverse`、`through_all` を仮設定します。 |
+| `undo()`、`redo()` | プレビューで確認後に1回取り消す、またはやり直します。Sketcher では編集中のスケッチの履歴だけが対象です。 |
+| `file(name)` | `new`、`sample`、`open`、`save`、`save_as`、`close`、`close_all`、`exit`。ファイルの選択・保存確認には標準の画面を使います。 |
+
+`panel` の名前は次のとおりです。
+
+- 作図・加工は `Sketch`、`Pad`、`Pocket`、`Shaft`、`Groove`、`EdgeFillet`、`Chamfer`、`Add`、`Remove`、`Assemble`、`Intersect`、`UnionTrim`、`RemoveLump`。
+- 計測は `MeasureBetween`、`MeasureItem`、`MeasureInertia`。
+- その他は `Properties`、`Parents`、`Edit`、`Repair`、`RebuildDetails`、`Console`。`Parents`、`Edit`、`Repair`、`RebuildDetails` は `target` が必要です。
+
+1回の提案に含められる画面操作は32件までです。`panel`、`sketch_tool`、`file` は最後に置きます。`undo`、`redo`、保存以外のファイル操作は単独で依頼します。画面操作は部品を開き直したときには再実行されません。

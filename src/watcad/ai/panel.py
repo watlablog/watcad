@@ -210,8 +210,7 @@ class ChatPanel(QWidget):
         layout.addWidget(self.error)
         self.sign_in = _button("Continue with ChatGPT", self._connect, "primary")
         layout.addWidget(self.sign_in)
-        self.about = _label("Use your personal ChatGPT plan. No API key is required. "
-                            "Chat sends text only. Model can send a summary and selection.", "muted")
+        self.about = _label("Use your personal ChatGPT plan. Chat is for text-only consultation.", "muted")
         layout.addWidget(self.about)
         self.model = _combo("Model", c.select_model)
         self.low = QCheckBox("Low reasoning")
@@ -240,8 +239,7 @@ class ChatPanel(QWidget):
         self.review = _button("Review", self._review)
         self.review.setToolTip("Review model context")
         _row(layout, self.mode, self.target, self.review)
-        self.model_notice = _label("Model sends a Part summary and selections. "
-                                   "Review before sending. Changes are checked locally.", "muted")
+        self.model_notice = _label(name="muted")
         layout.addWidget(self.model_notice)
         self.history = _combo("Chat history", c.select_chat)
         self.new = _button("New Chat", c.new_chat)
@@ -260,6 +258,9 @@ class ChatPanel(QWidget):
         _row(layout, self.copy, self.code, self.clear)
         self.fix.setToolTip("Send the failed script and a short diagnostic to ChatGPT")
         layout.addWidget(self.fix)
+        self.with_result = _button("Send with local result…", self._send_result)
+        self.with_result.setToolTip("Review your follow-up and the local result before sending them together")
+        layout.addWidget(self.with_result)
         self.omitted = _label(name="muted")
         layout.addWidget(self.omitted)
         self.editor = _Composer()
@@ -358,6 +359,29 @@ class ChatPanel(QWidget):
                 self._show_text("Generated WATCAD Python", turn.code)
                 break
 
+    def _send_result(self):
+        c = self.control
+        try:
+            text = c.review(with_result=True)
+        except ValueError as exc:
+            self._show_text("Cannot include result", str(exc))
+            return
+        if not text:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Review follow-up")
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(_label("Sending this message and the local result uses your ChatGPT plan."))
+        content = QPlainTextEdit()
+        content.setReadOnly(True)
+        content.setPlainText(text)
+        layout.addWidget(content)
+        _row(layout, _button("Send", dialog.accept, "primary"), _button("Cancel", dialog.reject))
+        dialog.accepted.connect(lambda: c.send(result_review=text))
+        dialog.resize(580, 400)
+        dialog.open()
+
     def _checks_changed(self):
         self.confirm.setEnabled(self.credits.isChecked() and self.limit.isChecked())
 
@@ -368,6 +392,7 @@ class ChatPanel(QWidget):
         c = self.control
         c.session.current.draft = self.editor.toPlainText()
         self.send.setEnabled(c.ready and bool(c.session.current.draft.strip()))
+        self.with_result.setEnabled(self.send.isEnabled())
         self.clear.setEnabled(not c.file_pending and bool(c.session.current.turns or c.session.current.draft))
 
     def _clear(self):
@@ -436,7 +461,8 @@ class ChatPanel(QWidget):
         elif c.blocked:
             status = "Signed in · Sending paused"
         else:
-            status = "Signed in" + (" · Generating…" if c.streaming else "")
+            status = "Signed in" + (" · Review proposal" if c.reviewing else
+                                    " · Generating…" if c.streaming else "")
         self.status.setText(status)
         self.error.setText(c.error)
         self.error.setVisible(bool(c.error))
@@ -481,9 +507,17 @@ class ChatPanel(QWidget):
         for widget in (self.target, self.review):
             widget.setVisible(bool(c.target))
             widget.setEnabled(not c.streaming and not auth.busy)
+        self.review.setEnabled((not c.streaming or c.reviewing) and not auth.busy)
         self.model_notice.setVisible(bool(c.target))
-        self.editor.setPlaceholderText("Describe a model change…" if c.target else "Message…")
-        self.transcript.setPlaceholderText("Describe a part or edit." if c.target else
+        if c.target:
+            count = c.bridge.tab_count
+            self.model_notice.setText(
+                f"All tabs ({count}) · Sends Part names, summaries and selections. "
+                + ("Revisions include the pending plan." if c.reviewing else "Review changes before Apply."))
+        self.editor.setPlaceholderText("Ask for changes to this preview…" if c.reviewing else
+                                       "Ask about a Part or request an operation…" if c.target else "Message…")
+        self.send.setText("Revise" if c.reviewing else "Send")
+        self.transcript.setPlaceholderText("Describe a part, measurement or operation." if c.target else
                                            "Ask a question. Only your text and recent chat history are sent.")
         self.code.setVisible(any(turn.code for turn in chat.turns))
         self.fix.setVisible(c.can_fix)
@@ -503,6 +537,8 @@ class ChatPanel(QWidget):
         self.editor.setEnabled(logged_in)
         self.transcript.display(chat)
         self.send.setEnabled(c.ready and bool(chat.draft.strip()))
+        self.with_result.setVisible(c.has_result)
+        self.with_result.setEnabled(self.send.isEnabled())
         self.stop.setEnabled(c.streaming and not c.file_pending)
         self.copy.setEnabled(any(turn.answer for turn in chat.turns))
         self.clear.setEnabled(not c.file_pending and bool(chat.turns or chat.draft))

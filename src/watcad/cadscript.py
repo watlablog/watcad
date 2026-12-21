@@ -9,10 +9,9 @@ import re
 
 import numpy as np
 
-from . import external, sketch as sk
-from .cadscript_api import parse, reference
+from . import external, sketch as sk, scriptops
+from .cadscript_api import HANDLERS, parse, reference
 from .document import evaluate
-from .dressup import candidate
 from .references import PLANES
 
 __all__ = ["parse", "reference", "execute"]
@@ -73,6 +72,16 @@ class _Builder:
         self.doc, self.body, self.selection, self.evaluator = doc, body, selection, evaluator
         self.current = self.prefix = None
         self.bindings = []
+        self.aliases = {}
+        self.candidates = {}
+        self.overrides = {}
+        self.measure_pair = None
+        self.measurements = []
+        self.bolts = []
+        self.defaults = []
+        self.checks = []
+        self.post_checks = []
+        self.owners = {body}
         self.dofs = {}
         self.changed = set()
         self.line = 1
@@ -89,12 +98,31 @@ class _Builder:
         return self.prefix
 
     def pick(self, name, *kinds):
+        if name in self.aliases:
+            key = self.aliases[name]
+            if key[0] not in kinds:
+                raise ValueError(f"Expected a {' or '.join(kinds)} for {name}.")
+            return key, None
         if not re.fullmatch(r"s[1-9][0-9]*", name) or int(name[1:]) > len(self.selection):
             raise ValueError(f"Selection {name} is unavailable.")
         key, side, _ = self.selection[int(name[1:]) - 1]
         if not key or key[0] not in kinds:
             raise ValueError(f"Select a {' or '.join(kinds)} for {name}.")
         return key, side
+
+    def object_key(self, name):
+        return scriptops.object_key(self, name)
+
+    def body_id(self, name):
+        key = self.object_key(name)
+        if key[0] != "body" or "pending" in self.doc.body(key[1]):
+            raise ValueError(f"{name} is not a usable Body.")
+        return key[1]
+
+    def activate(self, owner):
+        self.body = owner
+        self.owners.add(owner)
+        self.prefix = None
 
     def existing(self, kind, name):
         if name.startswith("s"):
@@ -132,8 +160,8 @@ class _Builder:
         key, _ = self.pick(name, "face", "plane")
         if key[0] == "plane":
             return {"plane": key[1]}
-        if key[1] != self.body or key not in self.geometry()["topology_keys"]["face"]:
-            raise ValueError("Select a unique face in the work body.")
+        if key not in self.geometry()["topology_keys"]["face"] or len(key[3]) != 1:
+            raise ValueError("Select a unique face earlier in the modeling history.")
         (fid, role), = key[3]
         support = {"feature": fid, "role": role}
         external.support_frame(self.geometry(), support)
@@ -177,7 +205,26 @@ class _Builder:
     def reference(self, text):
         if text in ("O", "H", "V"):
             return {"O": sk.ORIGIN, "H": sk.H_AXIS, "V": sk.V_AXIS}[text]
-        if text.startswith("s"):
+        if re.fullmatch("p[1-9][0-9]*", text) and int(text[1:]) in self.current["points"]:
+            return "p", int(text[1:])
+        if hasattr(self, "draft_selection") and re.fullmatch(r"s[1-9][0-9]*(?:\.(start|end|center))?", text):
+            from .scriptsketch import selection_ref
+            name, _, suffix = text.partition(".")
+            ref = selection_ref(self, name)
+            if ref[0] == "c":
+                raise ValueError("A constraint is not geometry.")
+            if not suffix:
+                return ref
+            if ref[0] == "external" and suffix == "center":
+                record = self.current["external_refs"][ref[1]]
+                center = record["geometry"].get("center")
+                if center is not None:
+                    return external.attach(self.current, dict(record, center=True,
+                        geometry={"kind": "point", "points": [center]}))
+            if ref[0] != "e":
+                raise ValueError("Select a curve for an endpoint or center.")
+            text = f"eid{ref[1]}.{suffix}"
+        if text.startswith("s") or text.removesuffix(".center") in self.aliases:
             name = text.removesuffix(".center")
             key, _ = self.pick(name, "edge", "point")
             snap = self.geometry()
@@ -185,10 +232,15 @@ class _Builder:
             index = snap["topology_keys"][key[0]].index(key)
             source = external.external_candidate(snap, frame, key[0], index, center=text != name)
             return external.attach(self.current, source)
-        match = re.fullmatch(r"e([1-9][0-9]*)(?:\.(start|end|center))?", text)
-        if not match or int(match[1]) > len(self.current["entities"]):
+        match = re.fullmatch(r"e(?:id)?([1-9][0-9]*)(?:\.(start|end|center))?", text)
+        if not match:
             raise ValueError(f"Unknown sketch reference {text}.")
-        entity = self.current["entities"][int(match[1]) - 1]
+        if text.startswith("eid"):
+            entity = sk.entity(self.current, ("e", int(match[1])))
+        elif int(match[1]) <= len(self.current["entities"]):
+            entity = self.current["entities"][int(match[1]) - 1]
+        else:
+            raise ValueError(f"Unknown sketch reference {text}.")
         ref = ("e", entity["id"])
         if match[2] is None:
             return ref
@@ -216,11 +268,8 @@ class _Builder:
             if kind not in (_DIMS if name == "dimension" else _RELATIONS):
                 raise ValueError("Unknown dimension or constraint.")
             refs = [self.reference(r) for r in a.get("refs", a.values())]
-            if name == "dimension":
-                self.dimension("dimension", kind, refs, a["value"])
-            else:
-                c = sk.add_constraint(item, kind, refs)
-                self.bind("sketch", item, f"constraint:{c['id']}")
+            from .scriptsketch import relation
+            relation(self, kind, refs, a.get("value"))
             return
         self.bind("sketch", item, f"{name}:{ref[1]}")
 
@@ -299,55 +348,40 @@ class _Builder:
                     self.dimension(f"{label}{i}", "d" + label, [sk.ORIGIN, p], center[j])
         self.sweep("Pocket", length=a.get("depth") or 10., through_all=a.get("depth") is None)
 
-    def dress(self, name, a):
-        snap = self.geometry()
-        kind = "EdgeFillet" if name == "fillet" else "Chamfer"
-        params = (dict(radius=a["radius"]) if name == "fillet" else
-                  dict(length1=a["length"], angle=a["angle"], reverse=a["reverse"]))
-        feature = self.doc.add_dress_up(kind, body_id=self.body, tangent=a["tangent"], **params)
-        for text in a["targets"]:
-            if text in ("top", "top_outer"):
-                support = self.support("top")
-                side = (support["feature"], support["role"])
-                if text == "top":
-                    keys = [("face", self.body, "face", (side,))]
-                else:
-                    keys = [edge["key"] for pair in _rectangle_edges(snap, support) for _, edge in pair]
-            else:
-                key, side = self.pick(text, "edge", "face")
-                keys = [key]
-            for key in keys:
-                index = snap["topology_keys"][key[0]].index(key)
-                target = candidate(snap, feature, key[0], index, side)
-                if target not in feature["targets"]:
-                    feature["targets"].append(target)
-        self.bind("feature", feature, name)
-        self.prefix = None
-
     def command(self, call):
         name, a = call.name, call.args
-        if name in ("plate", "bracket", "stepped_shaft"):
+        if name in HANDLERS:
+            HANDLERS[name].command(self, name, a)
+        elif name in ("new_body", "use_body", "simple_bolt", "find_element", "appearance",
+                      "reset_property", "edit_measure") or name.startswith("measure_"):
+            if self.current is not None:
+                raise ValueError("Finish the sketch before starting another operation.")
+            if name == "new_body":
+                body = self.doc.add_body()
+                if a["alias"]:
+                    scriptops.register(self, a["alias"], ("body", body["id"]))
+                self.activate(body["id"])
+                self.bind("body", body, "new_body")
+            elif name == "use_body":
+                self.activate(self.body_id(a["body"]))
+            elif name == "simple_bolt":
+                from .scriptbolt import simple_bolt
+                simple_bolt(self, a)
+            elif name == "find_element":
+                scriptops.find_element(self, a)
+            elif name == "edit_measure":
+                scriptops.edit_measure(self, a)
+            elif name.startswith("measure_"):
+                scriptops.measure(self, name, a)
+            else:
+                scriptops.appearance(self, a)
+        elif name in ("plate", "bracket", "stepped_shaft"):
             self.primitive(name, a)
         elif name in ("corner_holes", "hole_pattern"):
             self.holes(name, a)
         elif name == "sketch":
             self.begin(a["support"])
-        elif name in _SWEEPS:
-            params = {"reverse": a["reverse"]}
-            if name in ("shaft", "groove"):
-                axis = a["axis"]
-                if axis in ("X", "Y", "Z"):
-                    params["axis_ref"] = {"kind": "global", "axis": axis}
-                elif axis in ("H", "V"):
-                    params["axis_mode"] = axis
-                else:
-                    raise ValueError("Select an H, V, X, Y or Z axis.")
-                params["angle"] = a["angle"]
-            else:
-                params["length"] = a.get("length") or a.get("depth") or 10.
-                params["through_all"] = name == "pocket" and a["depth"] is None
-            self.sweep(_SWEEPS[name], sketch=a["sketch"], **params)
-        elif name in ("set_parameter", "set_dimension", "fillet", "chamfer"):
+        elif name in ("set_parameter", "set_dimension"):
             if self.current:
                 raise ValueError("Finish the sketch with a feature first.")
             if name == "set_parameter":
@@ -363,19 +397,25 @@ class _Builder:
                 self.solve(item)
                 self.changed.add(f"k{item['id']}.d{ident}")
                 self.bind("sketch", item, f"dimension:{ident}")
-            else:
-                self.dress(name, a)
             self.prefix = None
         else:
             self.sketch_command(name, a)
 
 
-def execute(document, code, *, body_id=0, selection=(), evaluator=evaluate, rebuild=None):
+def execute(document, code, *, body_id=0, selection=(), evaluator=evaluate, rebuild=None,
+            overrides=None, measure_pair=None, initial_snapshot=None, documents=None):
     """Return a verified draft and its exact preview. Never mutate the active document."""
     from .cadscript_verify import verify
     calls = parse(code)
     engine = _Builder(document.clone(), body_id, selection, evaluator)
+    engine.documents = documents or {}
+    engine.overrides = overrides or {}
+    engine.measure_pair = measure_pair
     try:
+        query = all(c.name in ("find_element", "use_body", "parents_children") or
+                    c.name.startswith("measure_") and not c.args.get("keep") for c in calls)
+        if query and initial_snapshot is not None:
+            engine.prefix = initial_snapshot
         if rebuild is not None:
             from .cadscript_rebuild import update
             update(engine, parse(rebuild["code"]), calls, rebuild["bindings"])
@@ -385,11 +425,21 @@ def execute(document, code, *, body_id=0, selection=(), evaluator=evaluate, rebu
                 engine.command(call)
             if engine.current is not None:
                 engine.solve(engine.current)
-        snapshot = evaluator(engine.doc)
-        if rebuild or any(c.name != "set_parameter" for c in calls):
+        snapshot = engine.geometry() if query else evaluator(engine.doc)
+        for check in engine.post_checks:
+            check(snapshot)
+        if rebuild and any(c.name == "simple_bolt" for c in calls):
+            from .cadscript_rebuild import verify_bolts
+            verify_bolts(engine, calls, snapshot)
+        if not query and (rebuild or any(c.name != "set_parameter" for c in calls)):
             for sid, solved in snapshot.get("resolved_sketches", {}).items():
                 engine.doc.sketch(sid).update(solved)
         report = verify(engine, calls, snapshot)
+        report.update(region_preview=getattr(engine, "region_preview", None), owner=engine.body,
+                      owners=sorted(engine.owners), aliases=engine.aliases, bolts=engine.bolts,
+                      candidates=engine.candidates, measurements=engine.measurements, query=query,
+                      defaults=engine.defaults)
+        report["checks"].extend(engine.checks)
         return engine.doc, snapshot, engine.bindings, report
     except (ValueError, RuntimeError, KeyError, IndexError, TypeError, StopIteration, ArithmeticError) as exc:
         message = str(exc) or "The required feature or reference is unavailable."

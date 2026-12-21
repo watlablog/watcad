@@ -956,14 +956,7 @@ class SketchEditor(QObject):
             return
         if not self.selection or self.input or self.dimensions.active or self.tool == "constraints":
             return
-        candidate=deepcopy(self.sketch)
-        ids={r[1] for r in self.selection if r[0] == "e"}
-        point_ids={r[1] for r in self.selection if r[0] == "p"}
-        ids.update(e["id"] for e in candidate["entities"] if any(e.get(k) in point_ids for k in ("p1","p2","center","point")))
-        deleted_points={e[k] for e in candidate["entities"] if e["id"] in ids for k in ("p1","p2","center","point") if k in e}
-        candidate["entities"]=[e for e in candidate["entities"] if e["id"] not in ids]
-        candidate["constraints"]=[c for c in candidate["constraints"] if ("c",c["id"]) not in self.selection and not any(r[1] in (deleted_points if r[0] == "p" else ids) for r in c["refs"] if r[0] != "external")]
-        sk.prune_points(candidate)
+        candidate = sk.remove_elements(self.sketch, self.selection)
         if candidate != self.sketch:
             self.apply(candidate)
 

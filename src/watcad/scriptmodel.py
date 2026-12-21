@@ -24,6 +24,8 @@ def _pick(doc, snap, item, number):
         record["ref"] = {"feature": "f", "sketch": "k", "body": "b"}[kind] + str(ident)
         if ref:
             record["entity"] = list(ref)
+    elif kind == "measure":
+        record["ref"] = f"m{ident}"
     elif kind == "plane":
         record["plane"] = ident
     elif kind in ("face", "edge", "point"):
@@ -33,6 +35,12 @@ def _pick(doc, snap, item, number):
         for field in ("normal", "axis", "radius", "point", "center", "centroid", "length", "points"):
             if field in data:
                 record[field] = _rounded(data[field])
+        if data["kind"] in ("circle", "cylinder") or key[2] == "circle-center":
+            from .scriptbolt import hole_info
+            try:
+                record["hole"] = hole_info(snap, key)
+            except ValueError:
+                pass
         if kind == "face":
             f = snap["faces"][index]
             fid = f["feature"]
@@ -358,18 +366,51 @@ def _verify_intent(before, draft, snap, owner, intent, report, bindings, selecti
     _check_scope(prompt, draft, bindings, selection, report, checked)
 
 
+def _bolt_intent(before, draft, intent, report):
+    """Check named sizes against the verified shank and head, independently of defaults."""
+    prompt = unicodedata.normalize("NFKC", intent["prompt"])
+    if re.search(r"別(?:の)?\s*(?:ボディ|body)|separate body", prompt, re.I):
+        features = {f["id"]: f for f in draft.features}
+        if any(features.get(f["id"]) != f for f in before.features):
+            raise ValueError("The request requires preserving the original features.")
+    if len(report.get("bolts", [])) == 1:
+        sizes = report["bolts"][0]
+        labels = {"diameter": r"軸(?:部)?(?:の)?(?:直)?径|shank diameter",
+                  "length": r"軸(?:部)?(?:の)?長(?:さ)?|shank length",
+                  "head_diameter": r"頭(?:部)?(?:の)?(?:直)?径|head diameter",
+                  "head_height": r"頭(?:部)?(?:の)?高(?:さ)?|head height"}
+        for field, label in labels.items():
+            pattern = rf"(?:{label})" + _VALUE
+            for text in (prompt, *intent.get("requirements", ())):
+                text = unicodedata.normalize("NFKC", text)
+                match = re.search(pattern, text, re.I)
+                if match and not re.match(r"\s*(?:mm)?\s*(から|→|to\b)", text[match.end():], re.I):
+                    _check(sizes[field], float(match[1]), "Bolt " + field.replace("_", " "), report)
+                    break
+    report["unverified"].append("Confirm the fastener dimensions and entry side.")
+
+
 def verify(before, draft, snapshot, bindings, report, options, intent):
     """Validate the actual worker result, never execute text from the service."""
-    owner = options["body_id"]
+    owner = report.get("owner", options["body_id"])
     report.setdefault("unverified", [])
     report.setdefault("checks", [])
     report.setdefault("dof", 0)
     touched = {(b["kind"], b["id"]) for b in bindings}
-    if not touched:
+    if report.get("query"):
+        if touched or draft != before:
+            raise ValueError("An inspection request cannot edit the Part.")
+        report["affected"] = []
+        return
+    if not touched and draft == before:
         raise ValueError("No editable CAD operation was produced.")
     graph = DependencyGraph(draft)
-    if any(k not in graph.nodes or graph.nodes[k]["body_id"] != owner for k in touched):
-        raise ValueError("All operations must belong to the target work body.")
+    owners = set(report.get("owners", [owner]))
+    for key in touched:
+        if key not in graph.nodes:
+            raise ValueError("The edited object no longer exists.")
+        if key[0] in ("feature", "sketch") and graph.nodes[key]["body_id"] not in owners:
+            raise ValueError("An edit was made outside the requested work bodies.")
     dependents = graph.downstream(touched, include_measures=True)
     ranks = draft.ranks()
     affected = [k for k in graph.nodes if k in dependents]
@@ -379,6 +420,9 @@ def verify(before, draft, snapshot, bindings, report, options, intent):
     if metrics:
         if not metrics["valid"] or not metrics["manifold"] or metrics["solid_count"] < 1:
             raise ValueError("The generated solid failed the geometry check.")
-    if intent:
+    if intent and "simple_bolt" in report["calls"]:
+        # The selected hole is an input to the two Pads, not a requested Pocket.
+        _bolt_intent(before, draft, intent, report)
+    elif intent and any(k[0] in ("sketch", "feature") for k in touched):
         _verify_intent(before, draft, snapshot, owner, intent, report, bindings, options["selection"])
     report["unverified"] = list(dict.fromkeys(report["unverified"]))

@@ -37,16 +37,19 @@ class _ScriptJob:
     code: str
     options: dict
 
-    def run(self, evaluator):
+    def run(self, cache):
         from .cadscript import execute
         from .scriptmodel import verify
 
+        evaluator = cache.evaluate
+        generation = cache.entries.get(self.options.pop("generation", None))
         new = self.options.pop("new")
         intent = self.options.pop("intent")
         initial = evaluator(self.document) if new else None
         before = self.document.clone()
         draft, snapshot, bindings, report = execute(
-            self.document, self.code, evaluator=evaluator, **self.options)
+            self.document, self.code, evaluator=evaluator, measure_pair=cache.measure,
+            initial_snapshot=generation.snapshot if generation and not new else None, **self.options)
         verify(before, draft, snapshot, bindings, report, self.options, intent)
         return draft, snapshot, bindings, report, initial
 
@@ -95,7 +98,9 @@ def _modeling_loop(connection):
                 continue
             if isinstance(document, _MeasureJob):
                 result = cache.measure(document.token, document.query, document.restore)
-            elif isinstance(document, (_BodyJob, _ScriptJob)):
+            elif isinstance(document, _ScriptJob):
+                result = document.run(cache)
+            elif isinstance(document, _BodyJob):
                 result = document.run(cache.evaluate)
             elif isinstance(document, Path):
                 from .partfile import load_history

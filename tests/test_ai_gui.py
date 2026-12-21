@@ -351,6 +351,8 @@ def test_workbench_streaming_with_restored_account(monkeypatch, tmp_path):
         p.credits.setChecked(True)
         p.limit.setChecked(True)
         p.confirm.click()
+        assert p.mode.currentText() == "Model" and "All tabs (1)" in p.model_notice.text()
+        p.mode.activated.emit(0)
         question = "直径6 mmの貫通穴を作るには？"
         p.editor.setPlainText(question)
         assert len(requests) == 1

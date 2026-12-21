@@ -135,7 +135,7 @@ class PythonConsole(QDialog):
         row.addWidget(self.target, 1)
         self.examples = QComboBox()
         self.examples.addItems(["Insert example…", "Four-hole plate", "Pad and pocket",
-                                "Stepped shaft", "Angle bracket", "Constrained line"])
+                                "Stepped shaft", "Angle bracket", "Constrained line", "Plate with simple bolt"])
         self.examples.activated.connect(self.example)
         row.addWidget(self.examples)
         self.copy_new = QPushButton("Use as New Part")
@@ -203,7 +203,7 @@ class PythonConsole(QDialog):
             cmd = COMMANDS[name]
             self.hint.setText(cmd.signature(name) + "   ·   " + cmd.summary)
         else:
-            self.hint.setText("WATCAD Python  ·  mm and degrees  ·  One run is one undo step.")
+            self.hint.setText("WATCAD Python  ·  mm and degrees  ·  One edit is one undo step.")
 
     def confirm_replace(self):
         if not self.editor.document().isModified():
@@ -285,12 +285,12 @@ def source_tabs(window, dialog, key, general):
     target = window.active_key
     revision = h.revision
     doc = h.document
-    if key[0] in ("feature", "sketch"):
+    if key[0] in ("feature", "sketch", "measure"):
         # Keep the creating program first when later scripts also edit the element.
         order = dict.fromkeys(s["source_id"] for s in doc.source_versions)
         positions = {ident: i for i, ident in enumerate(order)}
         entries.sort(key=lambda s: positions[s["source_id"]])
-    objects = {i["id"]: i["name"] for i in (*doc.sketches, *doc.features)}
+    objects = {i["id"]: i["name"] for i in (*doc.bodies, *doc.sketches, *doc.features, *doc.measures)}
     page = QWidget()
     layout = QVBoxLayout(page)
     versions = QComboBox()
@@ -324,7 +324,8 @@ def source_tabs(window, dialog, key, general):
         text.mark([b["line"] for b in entry["bindings"] if (b["kind"], b["id"]) == key])
         names = list(dict.fromkeys(objects.get(b["id"], "(deleted)") for b in entry["bindings"]))
         info.setText("Related elements    " + ", ".join(names) + "\n" + "\n".join(source["changes"]))
-        edit.setEnabled(entry is source and source["status"] != "Out of Sync")
+        has_dimensions = any(b["kind"] in ("sketch", "feature") for b in entry["bindings"])
+        edit.setEnabled(has_dimensions and entry is source and source["status"] != "Out of Sync")
         rows = [f"{_origin(s)}  ·  version {s['version']}" for s in (source, *source["previous"])]
         rows.extend(source["changes"])
         bound = {(b["kind"], b["id"]) for b in source["bindings"]}
@@ -357,21 +358,28 @@ def source_tabs(window, dialog, key, general):
     copy.clicked.connect(lambda: open_editor(False))
     versions.currentIndexChanged.connect(refresh)
     refresh()
-    if key[0] in ("sketch", "feature"):
+    if key[0] in ("sketch", "feature", "measure"):
         tabs.setCurrentWidget(page)
     return tabs
 
 
 def element_properties(window, key):
     doc = window.history.document
-    item = doc.sketch(key[1]) if key[0] == "sketch" else next(f for f in doc.features if f["id"] == key[1])
+    items = {"measure": doc.measures, "feature": doc.features, "sketch": doc.sketches}
+    item = next(i for i in items[key[0]] if i["id"] == key[1])
     dialog = QDialog(window)
     dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     dialog.setWindowTitle(f"{item['name']} Properties")
     dialog.resize(600, 420)
     general = QPlainTextEdit(readOnly=True)
-    fields = [f"{item['name']}   ·   {doc.body(item['body_id'])['name']}"]
-    if key[0] == "sketch":
+    owner = doc.name if key[0] == "measure" else doc.body(item["body_id"])["name"]
+    fields = [f"{item['name']}   ·   {owner}"]
+    if key[0] == "measure":
+        from .measureview import rows
+        if item["error"]:
+            fields.append("Last known reading · " + item["error"])
+        fields.extend(f"{name}    {value}" for name, value in rows(item["result"]))
+    elif key[0] == "sketch":
         fields += [f"Dimension {c['id']}    {c['kind']}   {c['value']:g}"
                    for c in item.get("constraints", []) if "value" in c]
     else:

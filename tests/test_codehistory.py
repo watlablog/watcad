@@ -227,6 +227,77 @@ def test_deleted_sketch_dimension_is_not_retargeted():
     assert h.undo() and sources(h, ("sketch", 1))[0]["status"] == "Mixed"
 
 
+def test_versioned_body_and_measure_sources_are_scoped_and_inert(tmp_path):
+    from test_measure_file import _keep
+
+    h = generated()
+    # A legacy code row can coexist with v2 records without changing its API.
+    h.document.source_versions[0]["api_version"] = 1
+    draft = h.draft()
+    owner = draft.add_body()["id"]
+    h.commit(draft, evaluate(draft), source=dict(
+        origin="ai", code="new_body('bolt')",
+        bindings=[dict(kind="body", id=owner, line=1, role="new_body")]))
+    draft = h.draft()
+    measured = _keep(draft)["id"]
+    h.commit(draft, h.snapshot, source=dict(
+        origin="ai", code="measure_between(keep=True)",
+        bindings=[dict(kind="measure", id=measured, line=1, role="measure")]))
+    assert [s["api_version"] for s in sources(h)] == [2, 2, 1]
+    body_source, = sources(h, ("body", owner))
+    assert body_source["code"] == "new_body('bolt')"
+    assert len(sources(h, ("body", 0))) == 1
+    draft = h.draft()
+    draft.measure(measured).update(hidden=True, offset=(10, 14))
+    h.commit(draft, h.snapshot)
+    saved_measure, = sources(h, ("measure", measured))
+    assert saved_measure["status"] == "Original"
+    assert h.undo() and h.redo()
+    path = tmp_path / "Both.watPart"
+    save(h, path)
+    reopened, _ = load_history(path)
+    assert sources(reopened) == sources(h)
+    clip = bodycopy.capture(h.document, h.snapshot, [owner])
+    draft, snapshot, (pasted,) = bodycopy.paste(h.draft(), clip)
+    h.commit(draft, snapshot)
+    duplicate, = sources(h, ("body", pasted))
+    assert duplicate["bindings"][0]["id"] == pasted
+    assert duplicate["source_id"] != body_source["source_id"]
+    assert sources(h, ("measure", measured)) == [saved_measure]
+    assert len(h.document.measures) == 1
+    h.document.source_versions[-1]["api_version"] = 1
+    from watcad.codehistory import validate
+    with pytest.raises(ValueError, match="source"):
+        validate(h.document)
+
+
+def test_multibody_source_copy_and_rebuild_preserve_owners(tmp_path):
+    from watcad.cadscript import execute
+
+    doc = PartDocument()
+    h = History(doc, evaluate(doc))
+    code = "plate(100,60,10)\nnew_body('boss')\nuse_body('boss')\nplate(20,30,4)"
+    draft, snapshot, bindings, _ = execute(h.draft(), code)
+    owner = draft.bodies[-1]["id"]
+    h.commit(draft, snapshot, source=dict(code=code, origin="ai", bindings=bindings))
+    source, = sources(h, ("body", owner))
+    clip = bodycopy.capture(h.document, h.snapshot, [owner])
+    draft, snapshot, (pasted,) = bodycopy.paste(h.draft(), clip)
+    h.commit(draft, snapshot)
+    duplicate, = sources(h, ("body", pasted))
+    assert duplicate["status"] == "Out of Sync"
+    edited = code.replace("60,10", "60,15").replace("30,4", "30,5")
+    draft, snapshot, bindings, report = execute(h.draft(), edited, rebuild=source)
+    h.commit(draft, snapshot, source=dict(source, code=edited, bindings=bindings, changed=report["changed"]))
+    assert {f["body_id"]: f["length"] for f in h.document.features} == {0: 15, owner: 5, pasted: 4}
+    path = tmp_path / "Rebuilt.watPart"
+    save(h, path)
+    reopened, _ = load_history(path)
+    assert sources(reopened) == sources(h)
+    assert h.undo() and h.document.features[0]["length"] == 10
+    assert h.redo() and h.document.features[0]["length"] == 15
+
+
 def test_pending_paste_repair_retains_bindings_but_as_result_drops_them(tmp_path):
     from test_bodycopy import linked
 
@@ -299,3 +370,26 @@ def test_v5_sql_tables_share_versions_and_reject_orphans_gaps_and_missing_tails(
             db.executescript(sql)
         with pytest.raises(StorageError):
             read_part(damaged)
+
+
+def test_bolt_rebuild_uses_saved_bindings_without_picking_again():
+    from watcad.cadscript import execute
+
+    source = sample_document()
+    h = History(source, evaluate(source))
+    code = "find_element('bore','face',shape='hole')\nnew_body('bolt')\nsimple_bolt('bore')"
+    draft, snapshot, bindings, _ = execute(h.draft(), code)
+    h.commit(draft, snapshot, source=dict(code=code, origin="ai", bindings=bindings))
+    bolt = draft.bodies[-1]["id"]
+    record, = sources(h, ("body", bolt))
+    revised = code.replace("'bore')", "'bore',diameter=5.5,length=14,head_diameter=10,head_height=4)")
+    draft, snap, rebuilt, report = execute(h.draft(), revised, rebuild=record)
+    assert rebuilt == bindings
+    assert [f["length"] for f in draft.features[-2:]] == [14, 4]
+    assert snap["bodies"][0]["metrics"]["volume"] == pytest.approx(h.snapshot["bodies"][0]["metrics"]["volume"])
+    assert any("0.5 mm" in text for text in report["checks"])
+    with pytest.raises(ValueError):
+        execute(h.draft(), revised.replace("diameter=5.5", "diameter=6.5"), rebuild=record)
+    with pytest.raises(ValueError, match="references"):
+        execute(h.draft(), revised.replace("'bore',diameter=", "'another',diameter="), rebuild=record)
+    assert h.document.features[-1]["length"] == 3

@@ -93,23 +93,27 @@ def _primitive(kind, item, feature, metrics, check_volume):
 
 def verify(engine, calls, snapshot):
     doc = engine.doc
-    body = snapshot["bodies"][engine.body]
     checks, unverified = [], []
-    metrics = body.get("metrics")
-    if metrics:
+    for owner in sorted(engine.owners | {engine.body}):
+        metrics = snapshot["bodies"][owner].get("metrics")
+        if not metrics:
+            continue
         if (not metrics["valid"] or not metrics["manifold"] or not math.isfinite(metrics["volume"])
                 or metrics["volume"] <= 0 or metrics["solid_count"] < 1):
             raise ValueError("Expected a valid, closed solid of positive volume.")
         count = metrics["solid_count"]
-        checks.append(f"{count} valid solid{'s' if count != 1 else ''} · {metrics['volume']:.6g} mm³")
-    features = [f for f in doc.features if f.get("body_id", 0) == engine.body]
-    if features and not metrics:
-        raise ValueError("The target body has no solid.")
+        checks.append(f"{doc.body(owner)['name']} · {count} valid solid{'s' if count != 1 else ''} · {metrics['volume']:.6g} mm³")
+    by_id = {f["id"]: f for f in doc.features}
     for call in calls:
         engine.line = call.line
         items = [b for b in engine.bindings if b["kind"] == "feature" and b["line"] == call.line]
         for binding in items:
-            feature = engine.by_id("feature", binding["id"])
+            feature = by_id[binding["id"]]
+            owner = feature["body_id"]
+            features = [f for f in doc.features if f["body_id"] == owner]
+            metrics = snapshot["bodies"][owner]["metrics"]
+            if not metrics and "tool_body_id" not in feature:
+                raise ValueError("The target body has no solid.")
             fid = feature["id"]
             later = [f for f in features if doc.ranks()[f["id"]] > doc.ranks()[fid]]
             if call.name in ("corner_holes", "hole_pattern"):
@@ -128,7 +132,7 @@ def verify(engine, calls, snapshot):
                 # A following boss may expand the final bounds. Validate the original step in that case.
                 stock = metrics
                 if any(f["kind"] not in ("Pocket", "EdgeFillet", "Chamfer") for f in later):
-                    stock = engine.evaluator(doc.through_feature(fid))["bodies"][engine.body]["metrics"]
+                    stock = engine.evaluator(doc.through_feature(fid))["bodies"][owner]["metrics"]
                 checks.append(_primitive(call.name, doc.sketch(feature["sketch_id"]), feature,
                                          stock, not later or stock is not metrics))
             elif feature["kind"] in ("EdgeFillet", "Chamfer"):

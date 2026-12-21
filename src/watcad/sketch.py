@@ -345,6 +345,28 @@ def measure(sketch, kind, refs):
     return abs(float(value)) if kind == "distance" else float(value)
 
 
+def reference_measurement(sketch, kind, refs, measured):
+    """Test the current measured value, never an edited target or a failed solve."""
+    from .sketchdrag import connected
+    if not any(r[0] in ("p", "start", "end", "e") for r in refs):
+        return True
+    component = connected(sketch, refs)
+    if not component["constraints"]:
+        return False
+    for old in component["constraints"]:
+        if old["refs"] == refs and (old["kind"] == kind or
+                                   {old["kind"], kind} == {"diameter", "radius"}):
+            return True
+    # A constraint implied indirectly (e.g. a fixed radius or rectangle
+    # width via two corners) has no independent row at the current value.
+    before = solve(component)
+    if not before.success:
+        return False
+    add_constraint(component, kind, refs, measured)
+    trial = solve(component)
+    return trial.success and trial.dof == before.dof
+
+
 def _refresh_measurements(sketch):
     for c in sketch["constraints"]:
         if c.get("reference"):
@@ -901,6 +923,30 @@ def prune_points(sketch):
     for c in sketch["constraints"]:
         used.update(r[1] for r in c["refs"] if r[0] == "p")
     sketch["points"]={key:p for key,p in sketch["points"].items() if key in used}
+
+
+def remove_elements(sketch, refs):
+    """Remove selected curves, parent curves of selected points and attached constraints."""
+    from .external import prune
+    from .graphics import prune_sketch_appearance
+
+    candidate = deepcopy(sketch)
+    ids = {i for k, i in refs if k in ("e", "start", "end")}
+    points = {i for k, i in refs if k == "p"}
+    point_keys = ("p1", "p2", "center", "point")
+    for e in candidate["entities"]:
+        if any(e.get(k) in points for k in point_keys):
+            ids.add(e["id"])
+    removed = {e[k] for e in candidate["entities"] if e["id"] in ids for k in point_keys if k in e}
+    candidate["entities"] = [e for e in candidate["entities"] if e["id"] not in ids]
+    candidate["constraints"] = [
+        c for c in candidate["constraints"] if ("c", c["id"]) not in refs
+        and not any(i in (removed if k == "p" else ids)
+                    for k, i in c["refs"] if k in ("p", "start", "end", "e"))]
+    prune_points(candidate)
+    prune(candidate)
+    prune_sketch_appearance(candidate)
+    return candidate
 
 
 def closed_profiles(sketch):

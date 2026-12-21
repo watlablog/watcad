@@ -16,16 +16,26 @@ from uuid import UUID, uuid4
 MAX_CODE_BYTES = 16_384
 _ROLE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_.:-]{0,95}")
 _DIGEST = re.compile(r"#[0-9a-f]{64}")
+_KINDS = {1: ("sketch", "feature"), 2: ("sketch", "feature", "body", "measure")}
 
 
 def _objects(document):
     return {(kind, item["id"]): item
-            for kind, group in (("sketch", document.sketches), ("feature", document.features))
+            for kind, group in (("sketch", document.sketches), ("feature", document.features),
+                                ("body", document.bodies), ("measure", document.measures))
             for item in group}
 
 
 def _key(binding):
     return binding["kind"], binding["id"]
+
+
+def _owner(kind, item):
+    # A Body is its own copy unit. Measurements belong to the Part, never a
+    # single Body, even when all their targets happen to be on that Body.
+    if kind == "measure":
+        return 0
+    return item["id"] if kind == "body" else item.get("body_id", 0)
 
 
 def _fingerprint(value):
@@ -36,10 +46,16 @@ def _fingerprint(value):
     return "#" + sha256(text.encode()).hexdigest()
 
 
-def _values(item):
+def _values(kind, item):
     from .partcodec import _plain
+    if kind == "body":
+        # Do not include a pending body's nested source text in its fingerprint.
+        return {"pending": "pending" in item}
     # Display edits (including moving a dimension label) do not edit the design.
     ignored = {"id", "body_id", "name", "next", "appearance", "role_map"}
+    if kind == "measure":
+        # Recomputed readings and annotation placement are not input edits.
+        ignored.update(("result", "error", "offset", "hidden"))
     values = {k: v for k, v in item.items() if k not in ignored}
     if "constraints" in item:
         values["constraints"] = []
@@ -68,7 +84,8 @@ def _check_version(source, document, objects, *, live=False):
         "source_id", "version", "api_version", "origin", "code", "bindings", "outputs", "partial"})
     _require(isinstance(source["source_id"], str) and str(UUID(source["source_id"])) == source["source_id"])
     _require(type(source["version"]) is int and 0 < source["version"] < 2**63)
-    _require(type(source["api_version"]) is int and source["api_version"] == 1)
+    api = source["api_version"]
+    _require(type(api) is int and api in _KINDS)
     _require(source["origin"] in ("ai", "python") and type(source["partial"]) is bool)
     code = source["code"]
     _require(isinstance(code, str) and code.strip() and "\0" not in code
@@ -78,8 +95,9 @@ def _check_version(source, document, objects, *, live=False):
     keys = set()
     for binding in source["bindings"]:
         _require(isinstance(binding, dict) and set(binding) == {"kind", "id", "line", "role"})
-        _require(binding["kind"] in ("sketch", "feature") and type(binding["id"]) is int
-                 and 0 < binding["id"] < document.next_id and type(binding["line"]) is int
+        _require(binding["kind"] in _KINDS[api] and type(binding["id"]) is int
+                 and (0 if binding["kind"] == "body" else 1) <= binding["id"] < document.next_id
+                 and type(binding["line"]) is int
                  and 0 < binding["line"] <= lines and isinstance(binding["role"], str)
                  and _ROLE.fullmatch(binding["role"]))
         keys.add(_key(binding))
@@ -90,11 +108,13 @@ def _check_version(source, document, objects, *, live=False):
         _require(type(output["id"]) is int and key in keys and type(output["body_id"]) is int
                  and 0 <= output["body_id"] < document.next_id)
         keys.remove(key)
+        if key[0] in ("body", "measure"):
+            _require(output["body_id"] == _owner(key[0], output))
         # Deleted outputs are retained for provenance, never rebound by name.
         if key in objects:
-            _require(objects[key].get("body_id", 0) == output["body_id"])
+            _require(_owner(key[0], objects[key]) == output["body_id"])
         else:
-            _require(not live and ("feature" if key[0] == "sketch" else "sketch", key[1]) not in objects)
+            _require(not live and all((kind, key[1]) not in objects for kind in _KINDS[2]))
         _require(isinstance(output["values"], dict) and output["values"])
         for name, value in output["values"].items():
             _require(isinstance(name, str) and _ROLE.fullmatch(name)
@@ -160,11 +180,11 @@ def add_version(history, document, source):
         if key not in objects or previous and key not in old:
             raise ValueError("A Python source output is missing.")
         item = objects[key]
-        values = _values(item)
+        values = _values(key[0], item)
         if previous:
-            _retain_manual(baseline[key], _values(old[key]), values, key, changed)
-        outputs.append(dict(kind=key[0], id=key[1], body_id=item.get("body_id", 0), values=values))
-    record = dict(source_id=ident, version=number + 1, api_version=1, code=source["code"],
+            _retain_manual(baseline[key], _values(key[0], old[key]), values, key, changed)
+        outputs.append(dict(kind=key[0], id=key[1], body_id=_owner(key[0], item), values=values))
+    record = dict(source_id=ident, version=number + 1, api_version=2, code=source["code"],
                   origin=source["origin"], bindings=bindings, outputs=outputs, partial=False)
     _check_version(record, document, objects, live=True)
     document.source_versions.append(record)
@@ -188,7 +208,8 @@ def _missing_roles(bindings, objects):
         key = _key(binding)
         role, _, ident = binding["role"].partition(":")
         if key[0] == "sketch" and key in objects and ident.isdecimal():
-            collection = "entities" if role in ("line", "circle", "arc", "rectangle") else "constraints"
+            entity_roles = ("line", "circle", "arc", "rectangle", "axis", "point", "profile")
+            collection = "entities" if role in entity_roles else "constraints"
             if (key, collection) not in available:
                 available[key, collection] = {i["id"] for i in objects[key].get(collection, ())}
             if int(ident) not in available[key, collection]:
@@ -207,7 +228,8 @@ def sources(history, key=None):
     for source, *previous in versions.values():
         outputs = source["outputs"]
         if key and key[0] != "part" and not any(
-                key in (_key(o), ("body", o["body_id"])) for o in outputs):
+                key == _key(o) or (o["kind"] != "measure" and key == ("body", o["body_id"]))
+                for o in outputs):
             continue
         missing, mixed, changes = source["partial"], False, []
         if missing:
@@ -225,7 +247,7 @@ def sources(history, key=None):
             if counts[ref] > 1:
                 mixed = True
                 changes.append(f"{item['name']} is linked to multiple sources.")
-            before, now = output["values"], _values(item)
+            before, now = output["values"], _values(ref[0], item)
             fields = [_difference(k, before.get(k), now.get(k)) for k in sorted(before.keys() | now.keys())
                       if before.get(k) != now.get(k)]
             if fields:
@@ -267,8 +289,8 @@ def transfer(source, destination, ids=None, *, exclude_bodies=()):
                 key = _key(output)
                 output["id"] = ids[key[1]]
                 target = new[_key(output)]
-                values = _values(target)
-                _retain_manual(output["values"], _values(old[key]), values, key, ())
-                output.update(body_id=target.get("body_id", 0), values=values)
+                values = _values(key[0], target)
+                _retain_manual(output["values"], _values(key[0], old[key]), values, key, ())
+                output.update(body_id=_owner(key[0], target), values=values)
         copied.append(out)
     return copied
