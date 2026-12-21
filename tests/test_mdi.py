@@ -38,16 +38,19 @@ def add(mdi, count=3):
     QApplication.processEvents()
 
 
-def test_wordmark_centering_opacity_and_document_lifetime(mdi):
+def test_workspace_logo_centering_opacity_and_document_lifetime(mdi):
     view = mdi.area.viewport()
 
     def pixels():
         image = view.grab().toImage().convertToFormat(QImage.Format_RGBA8888)
         rgba = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.width(), 4)
-        return rgba[:, :, :3].min(axis=2)
+        return rgba[:, :, :3].copy()
 
     def check_blank():
-        values = pixels()
+        rgb = pixels()
+        assert np.array_equal(rgb[..., 0], rgb[..., 1])
+        assert np.array_equal(rgb[..., 0], rgb[..., 2])
+        values = rgb[..., 0]
         height, width = values.shape
         assert 205 < values.min() < 220  # 18% ink over white, including layer overlaps.
         y, x = np.nonzero(values < 250)
@@ -55,6 +58,11 @@ def test_wordmark_centering_opacity_and_document_lifetime(mdi):
         assert (x.min() + x.max()) / 2 == pytest.approx(width / 2, abs=2 * scale)
         assert (y.min() + y.max()) / 2 == pytest.approx(height / 2, abs=2 * scale)
         assert x.max() - x.min() + 1 == pytest.approx(min(.30 * width, 480 * scale), abs=3 * scale)
+        # The cube sits on the left, taller than the lettering and separated by white space.
+        columns = np.unique(x)
+        gap = np.argmax(np.diff(columns))
+        assert .14 < (columns[gap] - x.min()) / (x.max() - x.min()) < .19
+        assert np.ptp(y[x <= columns[gap]]) > np.ptp(y[x > columns[gap]])
         assert view.childAt(view.rect().center()) is None
 
     check_blank()

@@ -13,11 +13,12 @@
 | シンボル | [SVG](../../src/watcad/assets/app-icon.svg) · [PNG 1024 px](icons/watcad-1024.png) |
 | 文字ロゴ | [SVG](../../src/watcad/assets/wordmark.svg) |
 | シンボルと文字ロゴ | [横長 SVG](watcad.svg) · [白背景 PNG](watcad.png) |
+| 白紙画面のロゴ | [白とグレーの横長 SVG](../../src/watcad/assets/workspace.svg) |
 | アプリの配布用 | [macOS ICNS](icons/watcad.icns) · [Windows ICO](icons/watcad.ico) · [各サイズのPNG](icons/) |
 
 <img src="icons/watcad-128.png" width="128" alt="128 px">　<img src="icons/watcad-64.png" width="64" alt="64 px">　<img src="icons/watcad-32.png" width="32" alt="32 px">　<img src="icons/watcad-16.png" width="16" alt="16 px">
 
-起動中の Dock にはシンボルを使います。文書が開いていないときは、作業領域の幅の 30％（上限 480 論理ピクセル）で文字だけを中央に表示します。ターコイズの文字を文字高の 7％ 右、5.25％ 下にずらし、2 層を合成してから全体の不透明度を 18％ にします。
+起動中の Dock にはカラーのシンボルを使います。文書が開いていないときは、白とグレーの立方体を文字の左に添え、全体を作業領域の中央に表示します。横幅は作業領域の 30％（上限 480 論理ピクセル）です。背面の文字を文字高の 7％ 右、5.25％ 下にずらし、重ねてからロゴ全体の不透明度を 18％ にします。
 
 [起動時の画面を見る](../assets/tutorials/13-blank.jpg)
 
@@ -52,4 +53,4 @@ uv run --locked --extra gui python tools/export_app_icons.py
 uv run --locked --extra gui python -m pytest -q tests/test_brand_geometry.py
 ```
 
-最初のコマンドで SVG 3 点を更新し、次のコマンドでそのシンボルから PNG・ICNS・ICO を出力します。生成済みの SVG は Python パッケージに含まれます。通常の起動時にこの手順を実行する必要はありません。
+最初のコマンドで SVG 4 点を更新し、次のコマンドでカラーのシンボルから PNG・ICNS・ICO を出力します。アプリが使う SVG は Python パッケージに含まれます。通常の起動時にこの手順を実行する必要はありません。

@@ -19,5 +19,5 @@ def application_icon():
     return icon
 
 
-def wordmark():
-    return QIcon(str(_ASSETS / "wordmark.svg"))
+def workspace_logo():
+    return QIcon(str(_ASSETS / "workspace.svg"))

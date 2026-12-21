@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .branding import wordmark
+from .branding import workspace_logo
 from .chrome import tool_icon
 
 
@@ -55,7 +55,7 @@ class _DocumentArea(QMdiArea):
     def __init__(self):
         super().__init__()
         self.setBackground(QBrush(Qt.white))
-        self._wordmark = wordmark()
+        self._logo = workspace_logo()
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -63,9 +63,8 @@ class _DocumentArea(QMdiArea):
             return
         view = self.viewport()
         bounds = QSize(min(480, round(view.width() * .30)), view.height())
-        # Composite the two SVG layers first so their overlap stays as pale
-        # as the rest of the wordmark. QIcon caches rasterizations by scale.
-        image = self._wordmark.pixmap(bounds, view.devicePixelRatioF())
+        # Apply opacity once to the complete logo, including the overlapping letters.
+        image = self._logo.pixmap(bounds, view.devicePixelRatioF())
         size = image.deviceIndependentSize()
         origin = QPointF((view.width() - size.width()) / 2, (view.height() - size.height()) / 2)
         with QPainter(view) as painter:

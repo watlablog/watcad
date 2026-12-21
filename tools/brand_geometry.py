@@ -2,7 +2,7 @@
 
 Run with Python 3.12. No fonts, browser or CAD kernel are needed.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import cos, radians, sin, sqrt
 from pathlib import Path
 
@@ -45,7 +45,7 @@ def path(name, color, *loops):
 
 
 def symbol(d=Design()):
-    """Return the viewBox side and the paths, with the projection centred at zero."""
+    """Return the viewBox side, visible half-width and paths centred at zero."""
     size, angle, gap = d.cube_size, radians(d.projection_angle), d.face_gap
     c, s = cos(angle), sin(angle)
     if min(c, s, gap, size) <= 0:
@@ -140,7 +140,7 @@ def symbol(d=Design()):
          (mid-stem, size-m), (mid-stem, cap), (m, cap)]
     shapes.append(face("T", teal, right, t))
     side = 2 * (max(edge_x, bottom, y - centre) + .035 * size)
-    return side, "\n".join(shapes)
+    return side, edge_x, "\n".join(shapes)
 
 
 def svg(box, content):
@@ -159,24 +159,36 @@ GLYPHS = {
 
 
 def generate(d=Design()):
-    side, drawing = symbol(d)
+    side, edge_x, drawing = symbol(d)
     icon = svg((-side/2, -side/2, side, side), drawing)
     letters = "\n".join(f'  <path transform="translate({at} 0)" d="{GLYPHS[k]}"/>'
                           for k, at in zip("WATCAD", (0, 129, 226, 325, 424, 542), strict=True))
-    layers = (f'<g fill="{d.primary_color}" transform="translate(7 5.25)">\n{letters}\n</g>\n'
-              f'<g fill="{d.secondary_color}">\n{letters}\n</g>')
+
+    def layers(colors):
+        return (f'<g fill="{colors.primary_color}" transform="translate(7 5.25)">\n{letters}\n</g>\n'
+                f'<g fill="{colors.secondary_color}">\n{letters}\n</g>')
+
     x, y, width, height = 0, -2, 642, 109.25
-    word = svg((x, y, width, height), f'<g fill-rule="evenodd">\n{layers}\n</g>')
+    word = svg((x, y, width, height), f'<g fill-rule="evenodd">\n{layers(d)}\n</g>')
     scale = (side * .69) / height
     word_x = side * 1.16 - x*scale
     word_y = side * .5 - (y+height/2)*scale
+    right = word_x + width * scale
+
+    def horizontal(mark, colors):
+        return (f'<g transform="translate({number(side/2)} {number(side/2)})">\n{mark}\n</g>\n'
+                f'<g fill-rule="evenodd" transform="translate({number(word_x)} {number(word_y)}) '
+                f'scale({number(scale)})">\n{layers(colors)}\n</g>')
+
     padding = .16 * side
-    logo = svg((-padding, -padding, side*1.16 + width*scale + 2*padding, side + 2*padding),
-               f'<g transform="translate({number(side/2)} {number(side/2)})">\n{drawing}\n</g>\n'
-               f'<g fill-rule="evenodd" transform="translate({number(word_x)} {number(word_y)}) '
-               f'scale({number(scale)})">\n{layers}\n</g>')
+    logo = svg((-padding, -padding, right + 2*padding, side + 2*padding), horizontal(drawing, d))
+    # Centre the visible artwork in the workspace, excluding the icon's left margin.
+    gray = replace(d, primary_color="#777777", secondary_color="#303030")
+    _, _, gray_mark = symbol(gray)
+    left = side / 2 - edge_x
+    workspace = svg((left, 0, right - left, side), horizontal(gray_mark, gray))
     return {ASSETS / "app-icon.svg": icon, ASSETS / "wordmark.svg": word,
-            BRAND / "watcad.svg": logo}
+            ASSETS / "workspace.svg": workspace, BRAND / "watcad.svg": logo}
 
 
 if __name__ == "__main__":
