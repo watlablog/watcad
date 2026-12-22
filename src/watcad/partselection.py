@@ -16,6 +16,14 @@ class PartPick:
     side: tuple | None = None
     sketch_ref: tuple | None = None
 
+    @property
+    def identity(self):
+        return _identity((self.kind, self.index), self.side)
+
+
+def _identity(key, side):
+    return (*key, side) if key and key[0] == "geometry" and side else key
+
 
 class PartSelection:
     """Only use display indices in the generation that produced them."""
@@ -30,8 +38,9 @@ class PartSelection:
     def items(self):
         return tuple(self._picks.values()) if self._generation == self.view.generation else ()
 
-    def contains(self, key):
-        return self._generation == self.view.generation and key in self._picks
+    def contains(self, key, part=None):
+        identity = _identity(key, part)
+        return self._generation == self.view.generation and identity in self._picks
 
     def forget(self):
         self._picks.clear()
@@ -45,10 +54,11 @@ class PartSelection:
         if key is None and toggle:
             return
         picks = self._picks.copy() if toggle and self._generation == self.view.generation else {}
-        if key in picks:
-            del picks[key]
+        identity = _identity(key, side)
+        if identity in picks:
+            del picks[identity]
         elif key is not None:
-            picks[key] = self._item(*key, side, sketch_ref)
+            picks[identity] = self._item(*key, side, sketch_ref)
         self._apply(picks)
 
     def capture(self):
@@ -75,7 +85,8 @@ class PartSelection:
                 index = indices[key]
             else:
                 continue
-            picks[kind, index] = PartPick(kind, index, key, side, *sketch_ref)
+            item = PartPick(kind, index, key, side, *sketch_ref)
+            picks[item.identity] = item
         if picks:
             self._apply(picks)
 
@@ -83,8 +94,8 @@ class PartSelection:
         # The viewport only knows solid geometry. Don't let its single
         # selection signal replace the mixed selection during this update.
         w = self.window
-        solids = [Selection(self.view.generation, kind, index) for kind, index in picks
-                  if kind not in ("sketch", "plane", "geometry")]
+        solids = [Selection(self.view.generation, p.kind, p.index) for p in picks.values()
+                  if p.kind not in ("sketch", "plane", "geometry")]
         syncing, w._syncing = w._syncing, True
         try:
             accepted = self.view.select_many(solids)
@@ -110,13 +121,18 @@ class PartSelection:
         if not self._picks:
             return "No selection"
         if len(self._picks) == 1:
-            kind, index = next(iter(self._picks))
+            pick = next(iter(self._picks.values()))
+            kind, index = pick.kind, pick.index
+            if kind == "geometry" and pick.side:
+                from .geometryview import subpart_label
+                value = self.view.geometry_layer.values.get(index)
+                return self.window.items[kind, index].text(0) + " · " + subpart_label(pick.side, value)
             if kind in ("plane", "sketch", "geometry"):
                 return self.window.items[kind, index].text(0)
             if kind == "point":
                 return self.window.point_label(index)
             return f"{kind.title()} {index + 1}"
-        counts = Counter(kind for kind, _ in self._picks)
+        counts = Counter(p.kind for p in self._picks.values())
         labels = [f"{len(self._picks)} selected"]
         for kind, count in counts.items():
             suffix = "" if count == 1 else "es" if kind == "sketch" else "s"
@@ -127,18 +143,24 @@ class PartSelection:
         w = self.window
         self._picks = picks
         self._generation = self.view.generation
-        single = next(iter(picks)) if len(picks) == 1 else None
+        rows = [(p.kind, p.index) for p in picks.values()]
+        single = rows[0] if len(rows) == 1 else None
         w.selected_key = single if single and single[0] in ("plane", "sketch", "geometry") else None
-        w.sketch_display.select_picks({i for kind, i in picks if kind == "sketch"}, single is not None)
+        w.sketch_display.select_picks({i for kind, i in rows if kind == "sketch"}, single is not None)
         if getattr(self.view, "geometry_layer", None):
-            self.view.geometry_layer.highlight(i for kind, i in picks if kind == "geometry")
+            geometry = [p for p in picks.values() if p.kind == "geometry"]
+            self.view.geometry_layer.highlight((p.index for p in geometry if not p.side),
+                                               ((p.index, p.side) for p in geometry if p.side))
         supports = []
         reason = ""
-        for kind, index in picks:
+        for p in picks.values():
+            kind, index = p.kind, p.index
             if kind == "plane":
                 supports.append({"plane": index})
                 w.highlight_plane(index)
             elif kind == "geometry":
+                if p.side and p.side[0] != "face":
+                    continue
                 from .geohistory import plane_frame
                 try:
                     plane_frame(self.view.geometry_layer.values, {"geometry": index})
@@ -152,7 +174,7 @@ class PartSelection:
                 if not reason:
                     supports.append({"feature": face["feature"], "role": face["role"]})
         w.selected_support = supports[0] if len(supports) == 1 else None
-        w.part_tree.link_rows(w.preselection.owner(key) for key in picks)
+        w.part_tree.link_rows(w.preselection.owner(key) for key in rows)
         w.selection_label.setText(self._label())
         if w.state == "AwaitSupport":
             if w.selected_support:

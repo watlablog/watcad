@@ -36,14 +36,25 @@ py::object exported_roles(const T* item, size_t minimum)
 
 py::dict export_solid(SmBrep* body, const SmTArray<SmEdge*>& edges, const std::vector<SmVertex*>& vertices)
 {
-    // This is the final step on an ephemeral worker BRep. The single-BRep
-    // format omits SM_AI_TAG but persists UserIndex1 for each face. Number the
-    // faces in the same source order as face_metadata, before serialization.
+    // The single-BRep format omits SM_AI_TAG but persists UserIndex1.
+    // Number the faces in the same source order as face_metadata.
     SmTArray<SmFace*> faces;
     check(SmApiGetFaces(body, faces), "SmApiGetFaces");
+    // A later ShapeSet preview can export a retained measurement body.
+    // Restore its original face indices even on an I/O or conversion failure.
+    struct SavedIndices {
+        SmTArray<SmFace*>& faces;
+        std::vector<ULONG> values;
+        ~SavedIndices()
+        {
+            for (ULONG i = 0; i < values.size(); ++i)
+                faces[i]->SetUserIndex1(values[i]);
+        }
+    } saved{faces, {}};
     std::vector<long> roles;
     for (ULONG i = 0; i < faces.GetSize(); ++i)
     {
+        saved.values.push_back(faces[i]->GetUserIndex1());
         faces[i]->SetUserIndex1(i + 1);
         roles.push_back(i + 1);
     }

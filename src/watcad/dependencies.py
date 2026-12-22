@@ -57,6 +57,10 @@ class DependencyGraph:
                 for field, value in obj["params"].items():
                     for source in dict.fromkeys(references({field: value})):
                         self._link(source, key, field.replace("_", " ").title())
+                        if source[0] == "body" and source in previous:
+                            # The section follows the latest earlier solid. If
+                            # deleted, its predecessor may still be sufficient.
+                            self._link(previous[source], key, ORDER)
                 continue
             owner = ("body", obj.get("body_id", 0))
             self.members[owner].append(key)
@@ -276,6 +280,10 @@ class Deletion:
                 _track_material(polarity, obj)
             if key[0] == "feature" and any(link.role == "Profile" for link in lost):
                 self.issues.append(Issue(key, "The profile sketch will be removed.", False))
+            elif key[0] == "geometry" and any(
+                    link.source[0] == "body" and link.source[1] not in polarity
+                    for link in self.graph.parents(key)):
+                self.issues.append(Issue(key, "No earlier solid remains for the section.", False))
             elif any(link.role == "Tool body" for link in lost):
                 self.issues.append(Issue(key, "The Boolean tool body will be removed.", False))
             elif key[0] == "feature" and owner not in polarity and obj["kind"] not in ("Add", "Assemble"):

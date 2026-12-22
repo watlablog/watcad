@@ -158,6 +158,7 @@ class DressUpCommand:
         w = self.window
         if w.busy or not self.ready:
             return
+        w._feature_preview = None
         if not keep_solutions:
             self.panel.set_solutions()
         w.rebuild_warning.display(None)
@@ -212,19 +213,14 @@ class DressUpCommand:
             return
         document = w.draft_document.clone()
 
-        def complete(snapshot):
-            if commit:
-                w._end_panel()
-                w.history.commit(document, snapshot)
-                w._show_document()
-            else:
-                self.overlay.clear()
-                w.preview_active = True
-                self.panel.error.clear()
-                self.panel.set_preview(True)
-                w._show_snapshot(snapshot)
-                w.sketch_display.refresh()
-                w._highlight_rows([("feature", self.feature["id"])])
-                w._prompt()
+        def show_preview(snapshot):
+            self.overlay.clear()
+            w.preview_active = True
+            self.panel.error.clear()
+            self.panel.set_preview(True)
+            w._show_snapshot(snapshot)
+            w.sketch_display.refresh()
+            w._highlight_rows([("feature", self.feature["id"])])
+            w._prompt()
 
-        w._evaluate(document, complete, f"Updating {self.feature['name']}…")
+        w._evaluate_solid_feature(document, self.feature["name"], commit, show_preview)

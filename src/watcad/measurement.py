@@ -87,8 +87,44 @@ def geometry(doc, snapshot, target):
     kind = target["kind"]
     try:
         if kind == "geometry":
-            from .geohistory import SURFACES, projection
+            from .geohistory import SURFACES, projection, sheet_signature
             value = snapshot["geometries"][target["id"]]
+            if "signature" in target and target["signature"] != sheet_signature(value, target):
+                raise ValueError(MISSING)
+            if "face" in target:
+                i = target["face"]
+                if type(i) is not int or i < 0 or value["kind"] not in SURFACES:
+                    raise ValueError(MISSING)
+                face, mesh = value["faces"][i], value["mesh"]
+                # Keep the kernel's area/centroid. Restrict distance fallback
+                # to this patch too, even when its siblings touch the probe.
+                ids = np.asarray(mesh["triangle_face_ids"])
+                mask = ids == i
+                if not mask.any():
+                    raise ValueError(MISSING)
+                value = dict(face, kind=value["kind"], faces=[face],
+                             mesh=dict(points=mesh["points"], triangles=np.asarray(mesh["triangles"])[mask],
+                                       triangle_face_ids=ids[mask]))
+            if "component" in target:
+                matches = [c for c in value.get("components", ()) if c["key"] == target["component"]]
+                if len(matches) != 1:
+                    raise ValueError(MISSING)
+                value = matches[0]
+            if "edge" in target:
+                i = target["edge"]
+                if type(i) is not int or i < 0 or not value["edge_items"][i]:
+                    raise ValueError(MISSING)
+                edge = value["edge_items"][i]
+                if "role" in target:
+                    return dict(kind="point", point=edge["points"][0 if target["role"] == "start" else -1])
+                return dict(edge, polyline=value["edges"][i])
+            if value["kind"] == "Composite":
+                paths = [s["points"] for s in value["parts"] if "points" in s]
+                if len(paths) != len(value["parts"]):
+                    raise ValueError("Select a single point from the result.")
+                path = paths[len(paths)//2]
+                return dict(kind="curve", length=value["length"], paths=paths, polyline=path,
+                            points=[paths[0][0], path[len(path)//2], paths[-1][-1]])
             if value["kind"] == "Point":
                 return dict(kind="point", point=value["point"])
             if value["kind"] == "Plane":
@@ -201,7 +237,7 @@ def resolve(doc, snapshot, target, mode, between=True):
 
 def _item(g, exact):
     kind = g["kind"]
-    result = {k: v for k, v in g.items() if k not in ("native", "face_mesh", "polyline", "tangents")}
+    result = {k: v for k, v in g.items() if k not in ("native", "face_mesh", "polyline", "paths", "tangents")}
     if kind == "point":
         result["anchor"] = g["point"]
     elif "polyline" in g:

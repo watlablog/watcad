@@ -57,7 +57,7 @@ def test_workspace_logo_centering_opacity_and_document_lifetime(mdi):
         scale = view.devicePixelRatioF()
         assert (x.min() + x.max()) / 2 == pytest.approx(width / 2, abs=2 * scale)
         assert (y.min() + y.max()) / 2 == pytest.approx(height / 2, abs=2 * scale)
-        assert x.max() - x.min() + 1 == pytest.approx(min(.30 * width, 480 * scale), abs=3 * scale)
+        assert x.max() - x.min() + 1 == pytest.approx(min(.60 * width, 960 * scale), abs=3 * scale)
         # The cube sits on the left, taller than the lettering and separated by white space.
         columns = np.unique(x)
         gap = np.argmax(np.diff(columns))
@@ -65,6 +65,9 @@ def test_workspace_logo_centering_opacity_and_document_lifetime(mdi):
         assert np.ptp(y[x <= columns[gap]]) > np.ptp(y[x > columns[gap]])
         assert view.childAt(view.rect().center()) is None
 
+    check_blank()
+    mdi.window().resize(480, 320)
+    QApplication.processEvents()
     check_blank()
     mdi.window().resize(1750, 540)
     QApplication.processEvents()

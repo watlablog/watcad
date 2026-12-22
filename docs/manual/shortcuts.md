@@ -41,7 +41,7 @@ Macの `⌘` はCommand、`⌃` はControl、`⌥` はOption、`⇧` はShiftで
 |---|---|
 | ⌘ ＋クリック ／ ⇧ ＋クリック | ツリーの行を個別に追加・解除 ／ 範囲選択 |
 | ⌘C ／ ⌘V | ツリーで直接選んだBodyをコピー ／ 同じ部品や別の部品に履歴付きで貼り付け。[結果だけを貼る場合](body-copy.md#履歴と結果を選ぶ)は右クリックの `Paste...` |
-| F2 | ツリーで 1 つ選択した [ShapeSet](geometry.md#shapeset-で整理する) の名前を変更 |
+| F2 | ツリーで 1 つ選択した [ShapeSet や点・曲線・面](shapeset-management.md) の名前を変更 |
 | ドラッグ＆ドロップ | [横線の位置に Body・ShapeSet を挿入](bodies.md#ツリーの並び順)。行の中央で ShapeSet をその中へ移動。部品名かツリー下の余白で Body の外へ移動 |
 | Space | ツリーで選択した Body、スケッチ、基準平面、ShapeSet、幾何要素などの表示切替 |
 | ダブルクリック | スケッチ・加工は再編集。部品名・Body・Solidは Properties を表示。赤い「！」付きのBodyは参照の修復、固定した参照の行は付け替え |

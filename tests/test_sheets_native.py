@@ -124,3 +124,32 @@ def test_invalid_profiles_raise_instead_of_returning_empty_sheets():
     with pytest.raises(ValueError, match="crosses"):
         native.surface3d(dict(kind="Revolve", curves=[line([-1, 0, 0], [1, 0, 1])],
                               axis=dict(o=[0, 0, 0], d=[0, 0, 1]), angle=360.))
+
+
+def test_extract_rejects_stale_source_perimeter_or_identity():
+    snap = evaluate(sample_document(), export_bodies=[0])
+    solid = snap["exports"][0]["data"]
+    faces = snap["bodies"][0]["measure_items"]["face"]
+    spec = dict(kind="Extract", solid=solid, face=5)
+    expected = native.surface3d(spec)
+    stale = dict(faces[5], area=123., perimeter=1.)
+    for hints in ({5: stale}, {2: dict(faces[5], area=456.)}):
+        assert native.surface3d(dict(spec, source_faces=hints)) == expected
+
+
+def test_join_from_one_solid_preserves_face_and_edge_order():
+    snap = evaluate(sample_document(), export_bodies=[0])
+    solid = snap["exports"][0]["data"]
+    faces = snap["bodies"][0]["measure_items"]["face"]
+    indices = [5, 0, 4]
+    shared = [dict(kind="Extract", solid=solid, face=i) for i in indices]
+    individual = [dict(s, solid=bytes(bytearray(solid))) for s in shared]
+    expected = native.surface3d(dict(kind="Join", surfaces=individual))
+    hints = {i: faces[i] for i in indices}
+    result = native.surface3d(dict(kind="Join", surfaces=shared, source_faces=hints))
+    assert result["mesh"] == expected["mesh"]
+    assert result["edge_items"] == expected["edge_items"]
+    assert result["area"] == pytest.approx(sum(face["area"] for face in hints.values()))
+    for a, b in zip(result["faces"], expected["faces"], strict=True):
+        assert a["centroid"] == pytest.approx(b["centroid"], abs=1e-6)
+        assert a["area"] == pytest.approx(b["area"])

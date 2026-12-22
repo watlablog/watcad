@@ -118,6 +118,7 @@ class ViewerWindow(QMainWindow):
         self.state = "Idle"
         self.busy = False
         self.preview_active = False
+        self._feature_preview = None
         self._syncing = False
         self._hint = None
         self._saved_mode = None
@@ -578,6 +579,7 @@ class ViewerWindow(QMainWindow):
                            recovery_for=self.dressup_command.feature["id"] if self.dressup_command else None)
 
     def _error(self, message, identifiers=()):
+        self._feature_preview = None
         diagnostic = getattr(message, "diagnostic", None)
         if "SmStatus" in message or "SmApi" in message:
             os.makedirs(".local/m3", exist_ok=True)
@@ -1331,6 +1333,27 @@ class ViewerWindow(QMainWindow):
             return
         self.panel.set_reference(ref)
 
+    def _evaluate_solid_feature(self, document, name, commit, show_preview):
+        """Commit the exact worker result already shown for this unchanged draft."""
+        cached, self._feature_preview = self._feature_preview, None
+        preview_input = None if commit else document.clone()
+
+        def completed(snapshot):
+            if commit:
+                self._end_panel()
+                self.history.commit(document, snapshot)
+                self._show_document()
+            else:
+                # Keep a private input copy and the unfiltered result. Hiding
+                # a body can replace the viewport mesh while Preview is open.
+                self._feature_preview = preview_input, snapshot
+                show_preview(snapshot)
+
+        if commit and self.preview_active and cached and cached[0] == document:
+            completed(cached[1])
+            return
+        self._evaluate(document, completed, f"Updating {name}…")
+
     def evaluate_feature(self, commit):
         if self.dressup_command:
             self.dressup_command.evaluate(commit)
@@ -1345,22 +1368,18 @@ class ViewerWindow(QMainWindow):
             feature.update(values)
             self.panel.set_target("")
 
-            def complete(snapshot):
-                if commit:
-                    self._end_panel()
-                    self.history.commit(document, snapshot)
-                    self._show_document()
-                else:
-                    self.preview_active = True
-                    self.panel.set_preview(True)
-                    self.feature_view.refresh()
-                    self._show_snapshot(snapshot)
-                    self.sketch_display.refresh()
-                    if self.viewport.data is not None:
-                        self._highlight_rows([("feature", feature["id"])])
-                    self.panel.error.clear()
-                    self.statusBar().showMessage("Preview ready. Choose OK to commit, or Cancel to discard.")
-            self._evaluate(document, complete, f"Updating {feature['name']}…")
+            def show_preview(snapshot):
+                self.preview_active = True
+                self.panel.set_preview(True)
+                self.feature_view.refresh()
+                self._show_snapshot(snapshot)
+                self.sketch_display.refresh()
+                if self.viewport.data is not None:
+                    self._highlight_rows([("feature", feature["id"])])
+                self.panel.error.clear()
+                self.statusBar().showMessage("Preview ready. Choose OK to commit, or Cancel to discard.")
+
+            self._evaluate_solid_feature(document, feature["name"], commit, show_preview)
         except (ValueError, StopIteration) as error:
             self._error(str(error) or "Select a valid sketch.")
 
@@ -1368,6 +1387,7 @@ class ViewerWindow(QMainWindow):
         panel = self.panel
         if self.busy or not isinstance(panel, FeaturePanel):
             return
+        self._feature_preview = None
         panel.set_preview(False)
         selecting = panel.target in ("direction", "axis")
         ref = panel.reference()
@@ -1396,6 +1416,7 @@ class ViewerWindow(QMainWindow):
         self._prompt()
 
     def _end_panel(self):
+        self._feature_preview = None
         self._command_selection = ()
         self.viewport.cancel_navigation()
         self.viewport.set_tool_cursor(None)

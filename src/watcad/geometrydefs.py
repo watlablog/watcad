@@ -49,7 +49,13 @@ SINGLE = {
     "Extrude": "profile direction length reverse",
     "Revolve": "profile axis angle reverse",
     "Fill": "profile",
-    "Extract": "surface",
+    "Extract": "surface elements propagation",
+    "Projection": "projected support direction nearest selected",
+    "Boundary": "source mode selected",
+    "Intersection": "first second selected",
+    "Join": "elements tolerance connectivity manifold tangency keep_inputs",
+    "Split": "target cutter other both keep remove keep_inputs",
+    "Trim": "target cutter other other2 keep remove keep_inputs",
 }
 
 

@@ -72,6 +72,7 @@ surface = extrude_surface(profile=curve, direction="Z", length=30)
 | `use_group(group)` | 幾何要素の作図先を指定した ShapeSet に切り替えます。スケッチや Pad の作図先は変わりません。 |
 | `point3d(x=None, y=None, z=None, method='coordinates', origin=None, curve=None, ratio=None, distance=None, plane=None, h=None, v=None, surface=None, u=None, face=None, direction=None, solution=None, points=None, alias=None)` | 空間内の点を作成します。座標値の単位は mm、曲面の u、v は 0〜1 です。 |
 | `plane(method='offset', plane=None, offset=None, reverse=None, point=None, axis=None, angle=None, project=None, points=None, lines=None, line=None, curve=None, ratio=None, distance=None, surface=None, face=None, a=None, b=None, c=None, d=None, planes=None, alias=None)` | 平面を作成します。angle の軸は X、Y、Z や作成済みの直線を使います。 |
+| `plane3d(method='offset', plane=None, offset=None, reverse=None, point=None, axis=None, angle=None, project=None, points=None, lines=None, line=None, curve=None, ratio=None, distance=None, surface=None, face=None, a=None, b=None, c=None, d=None, planes=None, alias=None)` | `plane` と同じ平面作成コマンドです。 |
 | `line3d(method='two_points', points=None, start=None, end=None, symmetric=None, reverse=None, upto=None, point=None, direction=None, curve=None, plane=None, angle=None, surface=None, face=None, lines=None, solution=None, alias=None)` | 空間内の直線を作成します。start、end は始点からの距離、upto は点または平面です。 |
 | `circle3d(method='center_radius', center=None, plane=None, radius=None, point=None, points=None, solution=None, axis=None, alias=None)` | 空間内の円を作成します。支持面の既定は XY です。 |
 | `arc3d(method='center_radius', center=None, plane=None, radius=None, start=None, end=None, point=None, points=None, solution=None, axis=None, alias=None)` | 円と同じ方式で円弧を作成します。角度の単位は度です。 |
@@ -80,6 +81,13 @@ surface = extrude_surface(profile=curve, direction="Z", length=30)
 | `revolve_surface(profile=None, axis=None, angle=None, reverse=None, alias=None)` | 直線軸のまわりに回転させます。既定は360度です。 |
 | `fill_surface(profile=None, alias=None)` | 同じ平面上の閉じた輪郭を面にします。内周にも対応します。 |
 | `extract_surface(surface=None, face=None, alias=None)` | 選択したソリッド面やサーフェスを抽出します。複数面から選ぶときは0から始まる面番号を指定します。 |
+| `projection(projected, support, direction=None, nearest=None, selected=None, alias=None)` | 点や曲線を平面や曲面に投影します。方向を省略すると法線方向です。`nearest=True` で入力の点や輪郭ごとに最も近い解を残します。 |
+| `intersection(first, second, selected=None, alias=None)` | 曲線、平面、サーフェスの交点や交線を作成します。Body と平面で断面線を作れます。 |
+| `boundary(source, mode=None, selected=None, alias=None)` | 境界を取り出します。`mode` は `all`、`outer`、`inner`、`complete`、`point`、`tangent`、`none`。個別の辺には `none` を使います。 |
+| `extract(elements, propagation=None, alias=None)` | 同じ種類の点、辺、面を単独または複数で抽出します。`propagation` は `none` または接線伝播の `tangent` です。 |
+| `join(elements, tolerance=None, connectivity=None, manifold=None, tangency=None, keep_inputs=None, alias=None)` | 曲線同士または面同士を結合します。既定の結合許容差は 0.001 mm で、接続と多様体を検査します。接線連続も確認する場合は `tangency=True` とします。 |
+| `split(target, cutter, other=None, both=None, keep=None, remove=None, keep_inputs=None, alias=None)` | 曲線や面を切断します。`other=True` で残す側を反転し、`both=True` で両側を保持します。Body の切断には使えません。 |
+| `trim3d(target, cutter, other=None, other2=None, keep=None, remove=None, keep_inputs=None, alias=None)` | 2曲線または2面を相互にトリムします。`other` と `other2` でそれぞれ残す側を反転します。スケッチ内のトリムは `trim` です。 |
 | `set_geometry(target, field, value)` | 既存要素の数値を変更します。例は `set_geometry('g2','offset',5)` です。 |
 
 `profile` には曲線の参照、参照のリスト、スケッチの ID を指定します。スケッチ作図中に省略すると、そのスケッチを使用します。点には XYZ の組、方向には単位軸 `'X'`、`'Y'`、`'Z'` やベクトルも指定できます。
@@ -107,6 +115,49 @@ plane(plane="XY", offset=5)
 center = point3d(method='center', curve='s1')
 base = plane(method='parallel', plane='XY', point=center)
 normal_axis = line3d(method='point_direction', point=center, direction='Z', end=30)
+```
+
+### 断面線から外周を取り出して面を分割する
+
+空の部品で次のコードを実行します。4穴プレートの厚み中央を通る断面から、外周だけを30 mm押し出し、Z=20 mm で面を切ります。元の板と4つの穴はそのままです。標準サンプルを開いている場合は最初の2行を省きます。
+
+```python
+plate(100, 60, 10)
+corner_holes(d=6, offset=10)
+section_plane = plane3d(plane="XY", offset=5)
+section = intersection("b0", section_plane)
+rim = boundary(section, mode="outer")
+wall = extrude_surface(rim, direction="Z", length=30)
+limit = plane(plane="XY", offset=20)
+piece = split(wall, limit, keep=(50, 0, 10))
+```
+
+`intersection`、`projection`、`boundary` は `selected` を省略すると全結果を1つの履歴にまとめます。1本を次の操作に使うには、画面上でその曲線だけを選択し、次のコードで `extrude_surface("s1", direction="Z", length=10)` のように参照します。個別の辺や端点、複数面から選んだ1面も `"s1"` で参照できます。結果キーが分かっている場合は、その文字列のリストを `selected` に指定できます。
+
+`join`、`split`、`trim3d` は処理した ShapeSet の入力要素を自動で隠します。`split` の切断要素は表示状態を維持します。`keep_inputs=True` を指定すると入力の表示を変更しません。
+
+曲線や面を切るときは、残したい領域内の点を `keep=[(x, y, z)]`、除きたい領域内の点を `remove=[(x, y, z)]` として指定できます。`keep`、`remove`、`both=True` のうち使えるのは1つだけです。次の例では2本の直線を交点で切り、X 正方向の 5 mm と Y 正方向の 4 mm を残します。
+
+```python
+a = line3d(points=[(-5, 0, 0), (5, 0, 0)])
+b = line3d(points=[(0, -4, 0), (0, 4, 0)])
+corner = trim3d(a, b, keep=[(3, 0, 0), (0, 2, 0)])
+```
+
+### 円筒面への投影と開口
+
+[円筒面に窓を開ける作例](../../manual/shape-operations.md#円筒面に窓を開ける)の作図コードです。[完成例](../../assets/parts/Cylinder%20Window.watPart)では `Split.1` だけを表示しています。
+
+```python
+rim = circle3d(center=(0, 0, 0), radius=10)
+cylinder = extrude_surface(rim, direction="Z", length=20)
+a = line3d(points=[(-3, -20, 5), (3, -20, 5)])
+b = line3d(points=[(3, -20, 5), (3, -20, 15)])
+c = line3d(points=[(3, -20, 15), (-3, -20, 15)])
+d = line3d(points=[(-3, -20, 15), (-3, -20, 5)])
+frame = join([a, b, c, d])
+window = projection(frame, cylinder, direction="Y", nearest=True)
+shell = split(cylinder, window)
 ```
 
 ## 部品と穴
@@ -335,7 +386,7 @@ set_parameter('s1',length=15)
 `panel` の名前は次のとおりです。
 
 - 作図・加工は `Sketch`、`Pad`、`Pocket`、`Shaft`、`Groove`、`EdgeFillet`、`Chamfer`、`Add`、`Remove`、`Assemble`、`Intersect`、`UnionTrim`、`RemoveLump`。
-- 3D作図は `Point`、`Plane`、`Line`、`Circle`、`Arc`、`Spline`、`Extrude`、`Revolve`、`Fill`、`Extract`。
+- 3D作図は `Point`、`Plane`、`Line`、`Circle`、`Arc`、`Spline`、`Extrude`、`Revolve`、`Fill`、`Extract`、`Projection`、`Intersection`、`Boundary`、`Join`、`Split`、`Trim`。
 - 計測は `MeasureBetween`、`MeasureItem`、`MeasureInertia`。
 - その他は `Properties`、`Parents`、`Edit`、`Repair`、`RebuildDetails`、`Console`。`Parents`、`Edit`、`Repair`、`RebuildDetails` は `target` が必要です。
 

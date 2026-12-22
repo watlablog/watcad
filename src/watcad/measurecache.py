@@ -1,9 +1,10 @@
-"""Process-local exact geometry for interactive measurements.
+"""Process-local exact geometry for measurements and ShapeSet previews.
 
 Only the opaque token travels with a display snapshot. The native context,
 reference lookup data and fallback meshes always belong to the same build.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from uuid import uuid4
@@ -35,6 +36,7 @@ class RestoreGeometry:
     document: PartDocument
     validation: dict
     order: bytes
+    solid_token: str | None = None
 
     @classmethod
     def capture(cls, document, snapshot):
@@ -42,7 +44,32 @@ class RestoreGeometry:
         # A Boolean work view can predate some of the final Part's color
         # overrides. Only replay geometry, never annotations or display edits.
         geometry = replace(document, appearance={}, measures=[])
-        return cls(geometry, verification(snapshot), _mesh_order(snapshot))
+        return cls(geometry, verification(snapshot), _mesh_order(snapshot), snapshot.get("_solid_token"))
+
+
+class _SheetSupports(Mapping):
+    """Export each requested BRep once per solid generation, only in the worker.
+
+    Let the same resolver as a full build decide which operations need exact
+    topology, including nested surface picks and Boundary on analytic edges.
+    """
+    def __init__(self, context, snapshot):
+        self.context = context
+        self.owners = {i for i, body in snapshot["bodies"].items() if body["mesh"]}
+        self.payloads = {}
+
+    def __iter__(self):
+        return iter(self.owners)
+
+    def __len__(self):
+        return len(self.owners)
+
+    def __getitem__(self, owner):
+        if owner not in self.owners:
+            raise KeyError(owner)
+        if owner not in self.payloads:
+            self.payloads[owner] = self.context.sheet_support(owner)
+        return self.payloads[owner]
 
 
 @dataclass
@@ -50,6 +77,8 @@ class _Geometry:
     document: PartDocument
     snapshot: dict
     context: object
+    exact_geometry: dict
+    supports: _SheetSupports
     ordered: bool = True
 
 
@@ -71,7 +100,26 @@ class MeasureCache:
     def evaluate(self, document, *, recovery_for=None, restore=None, token=None):
         from . import _watcad_native
         context = _watcad_native.MeasureContext()
-        snapshot = evaluate(document, recovery_for=recovery_for, measure_context=context)
+        exact = {}
+        snapshot = evaluate(document, recovery_for=recovery_for, measure_context=context, exact_geometry=exact)
+        return self._store(document, snapshot, context, exact, token=token, restore=restore)
+
+    def extend_geometry(self, document, token, *, restore=None, result_token=None):
+        """Reuse only the generation pinned by this Part's current snapshot."""
+        from .geohistory import extend_geometry
+        base = self.entries.get(token)
+        if base is not None and base.ordered and hasattr(base.context, "sheet_support"):
+            result = extend_geometry(document, base.document, base.snapshot, base.exact_geometry,
+                                     base.context, base.supports)
+            if result is not None:
+                from .rebuild import verify_properties
+                snapshot, exact = result
+                verify_properties(document, snapshot)
+                return self._store(document, snapshot, base.context, exact, supports=base.supports,
+                                   token=result_token, restore=restore)
+        return self.evaluate(document, token=result_token, restore=restore)
+
+    def _store(self, document, snapshot, context, exact, *, token=None, restore=None, supports=None):
         ordered = True
         if restore is not None:
             from .partcodec import check_rebuild
@@ -80,14 +128,18 @@ class MeasureCache:
         token = token or uuid4().hex
         snapshot["_measure_token"] = token
         self._prune()
-        self.entries[token] = _Geometry(document, snapshot, context, ordered)
+        if supports is None:
+            supports = _SheetSupports(context, snapshot)
+        self.entries[token] = _Geometry(document.clone(), snapshot, context, exact, supports, ordered)
         return snapshot
 
     def measure(self, token, query, restore=None):
         if token not in self.entries:
             if restore is None:
                 return None  # The GUI sends the draft only on a cache miss.
-            self.evaluate(restore.document, token=token, restore=restore)
+            # A local Point-Point line has its own display revision, but can
+            # still share the original solid after verifying the restored view.
+            self.extend_geometry(restore.document, restore.solid_token, restore=restore, result_token=token)
         shape = self.entries[token]
         if not shape.ordered and any("index" in t for t in query["targets"]):
             raise ValueError("The rebuilt element order changed. Reopen the part and select again.")

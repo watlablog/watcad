@@ -184,12 +184,11 @@ class PartTree(QObject):
                 row = w.items[key] = _row(parent, key, group["name"])
                 row.setIcon(0, geometry_icon("ShapeSet"))
                 mark_source(row, key)
-                for child in doc.geometry_groups:
-                    if child["parent_id"] == group["id"]:
-                        add_group(row, child)
-                for g in doc.geometry_features:
-                    if g["group_id"] == group["id"]:
-                        k = ("geometry", g["id"])
+                for k in doc.group_children(group["id"]):
+                    if k[0] == "group":
+                        add_group(row, groups[k[1]])
+                    else:
+                        g = geometries[k[1]]
                         item = w.items[k] = _row(row, k, g["name"])
                         item.setIcon(0, geometry_icon(g["kind"]))
                         mark_source(item, k)
@@ -200,6 +199,7 @@ class PartTree(QObject):
             # Boolean tools temporarily need rows until their operations exist.
             bodies = {b["id"]: b for b in doc.bodies}
             groups = {g["id"]: g for g in doc.geometry_groups}
+            geometries = {g["id"]: g for g in doc.geometry_features}
             for key in doc.tree_roots() + [("body", i) for i in consumers]:
                 if key[0] == "group":
                     add_group(root, groups[key[1]])
@@ -634,6 +634,14 @@ class PartTree(QObject):
             menu.addAction("Hide", lambda: self.set_visibility(keys, False))
         if False in states:
             menu.addAction("Show", lambda: self.set_visibility(keys, True))
+        if keys and all(kind == "group" for kind, _ in keys):
+            from .geohistory import descendants
+            doc = self.window.history.document
+            children = list(dict.fromkeys(key for _, i in keys for key in descendants(doc, i)
+                                          if key != ("group", i)))
+            if children:
+                menu.addAction("Hide Components", lambda: self.set_visibility(children, False))
+                menu.addAction("Show Components", lambda: self.set_visibility(children, True))
 
     def _add_commands(self, menu, item, keys, pending):
         w = self.window
@@ -645,7 +653,7 @@ class PartTree(QObject):
         if single and kind in ("part", "body"):
             paste = menu.addAction("Paste...", lambda: commands.paste(special=True, anchor=ident))
             paste.setEnabled(commands.paste_action.isEnabled())
-        if not single and all(k == "group" for k, _ in keys):
+        if not single and all(k in ("group", "geometry") for k, _ in keys):
             from .geometryui import sets_menu
             sets_menu(menu, w, keys)
         if not pending and all(k == "body" for k, _ in keys):
@@ -710,7 +718,7 @@ class PartTree(QObject):
             return False
         if event.key() == Qt.Key.Key_F2 and not self.linked:
             keys = self.keys()
-            if len(keys) == 1 and keys[0][0] == "group":
+            if len(keys) == 1 and keys[0][0] in ("group", "geometry"):
                 from .geometryui import edit_group
                 if not event.isAutoRepeat():
                     edit_group(self.window, "rename", keys[0])

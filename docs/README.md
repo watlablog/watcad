@@ -62,6 +62,8 @@
 | 章 | 目的 |
 |---|---|
 | 27　<img src="assets/icons/plane.png" alt="Plane" width="26"> <img src="assets/icons/spline.png" alt="Spline" width="26"> <img src="assets/icons/extrude.png" alt="Extrude" width="26"> [基準要素・3D 曲線・サーフェス](manual/geometry.md) | 補助平面にスケッチを描く、穴の中心を求める、スプラインや円筒面を作り、ShapeSet で整理する |
+| 28　<img src="assets/icons/shapeset.png" alt="ShapeSet" width="26"> [ShapeSet の整理](manual/shapeset-management.md) | 点・線・面をまとめて移動する、参照順に並べる、子のグループを解除する |
+| 29　<img src="assets/icons/intersection.png" alt="Intersection" width="26"> <img src="assets/icons/projection.png" alt="Projection" width="26"> <img src="assets/icons/split.png" alt="Split" width="26"> [断面・投影・曲線と面の加工](manual/shape-operations.md) | 4 穴プレートの外周を押し出す、円筒面に窓を開ける、交差する 2 面をトリムする |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。

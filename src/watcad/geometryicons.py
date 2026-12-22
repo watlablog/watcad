@@ -39,6 +39,44 @@ _SHAPES = {
         + _path("M8 19 16 8M13 21l8-11M19 22l7-10", _TEAL, 1.6)
         + _nodes((2.8, 20), (11, 6), (29, 11), (24, 26))
     ),
+    "Projection": (
+        _path("M2 26 10 15h20L22 26Z", fill=_CYAN)
+        + _path("M6 10C11 1 19 1 26 7", _BLUE, 2.6)
+        + _path("M6 24C11 15 19 15 26 21", _INK, 2.2)
+        + _path("M8 10v8m-3-3 3 3 3-3M24 8v8m-3-3 3 3 3-3", "#c66a15", 2.2)
+    ),
+    "Intersection": (
+        _path("M7 9 22 2v13L7 22Z", fill=_TEAL)
+        + _path("M2 14 20 6 30 16 12 25Z", fill=_CYAN)
+        + _path("M7 19 22 12v11L7 30Z", fill="#edbc67")
+        + _path("M7 19 22 12", "white", 4)
+        + _path("M7 19 22 12", "#b44718", 2.6)
+    ),
+    "Boundary": (
+        _path("M3 14 13 4 29 11 22 27 4 24Z", fill=_CYAN)
+        + _path("M10 17 14 11 22 14 19 21Z", _TEAL, 1.6, "#f7fbff")
+        + _path("M3 14 13 4 29 11 22 27 4 24Z", _BLUE, 2.7)
+        + _nodes((3, 14), (13, 4), (29, 11), (22, 27), (4, 24))
+    ),
+    "Join": (
+        _path("M2 9 16 13 14 28 2 24Z", fill=_CYAN)
+        + _path("M16 13 29 6 28 21 14 28Z", fill="#7fb8e4")
+        + _path("M16 13 14 28", _GOLD, 3)
+        + _path("M3 5h9L9 2m3 3L9 8M29 5h-9l3-3m-3 3 3 3", _INK, 2.2)
+    ),
+    "Split": (
+        _path("M17 10 29 6 27 21 14 26Z", "#b2635b", 1.5, "#f6c4bd")
+        + _path("M2 6 17 10 14 26 2 22Z", fill=_CYAN)
+        + _path("M18 3 13 30", _BLUE, 2.7)
+        + _path("M21 12l5 5m0-6-6 7", "#b64120", 2)
+    ),
+    "Trim": (
+        _path("M3 5 16 10 28 5 26 13 30 18 14 26 3 22Z", "#b2635b", 1.5, "#f6c4bd")
+        + _path("M3 8 16 13 14 27 3 23Z", fill=_CYAN)
+        + _path("M16 13 29 7 28 21 14 27Z", fill=_TEAL)
+        + _path("M16 13 14 27", _GOLD, 2.6)
+        + _path("M12 3l9 5m-1-5-9 6", "#b64120", 2)
+    ),
     "Extract": (
         _path("M3 18 15 12 28 18 16 24Z", fill="#e1eef7")
         + _path("M3 18v6l13 6v-6Z", fill="#8eb6cf")

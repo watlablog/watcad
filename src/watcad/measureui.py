@@ -17,11 +17,16 @@ from .sketch import position
 COLORS = ("#ffae3c", "#58eadd")
 
 
-def _selection(snapshot, kind, index):
+def _selection(snapshot, kind, index, part=None):
     if kind == "plane":
         return dict(kind="plane", name=index)
     if kind == "geometry":
-        return dict(kind="geometry", id=index)
+        target = dict(kind="geometry", id=index)
+        if part and part[0] in ("component", "edge", "face"):
+            target[part[0]] = part[1]
+            if len(part) == 3:
+                target["role"] = part[2]
+        return target
     if kind in ("face", "edge", "point"):
         return solid_target(snapshot, kind, index)
 
@@ -79,6 +84,14 @@ class _Highlight:
     label: str = ""
 
 
+def _face_highlight(view, mesh, color):
+    actor = view.add_mesh(mesh, color=color, opacity=.42, lighting=False, render=False,
+                          reset_camera=False, pickable=False)
+    actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+    actor.mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(-2, -3)
+    return actor
+
+
 def _selected_geometry(w, t, color, measured=None):
     """Add a non-pickable, temporary highlight without altering the normal picks."""
     v = w.viewport
@@ -88,11 +101,7 @@ def _selected_geometry(w, t, color, measured=None):
         index = display_index(v.snapshot, t)
         if kind == "face":
             cells = np.nonzero(v.data.face_ids == index)[0]
-            mesh = v.surface.extract_cells(cells)
-            actor = v.add_mesh(mesh, color=color, opacity=.42, lighting=False, render=False,
-                               reset_camera=False, pickable=False)
-            actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-            actor.mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(-2, -3)
+            actor = _face_highlight(v, v.surface.extract_cells(cells), color)
         elif kind == "edge":
             actor = v.edge_highlight(index, color, 4)
         else:
@@ -108,12 +117,28 @@ def _selected_geometry(w, t, color, measured=None):
             if t["id"] not in v.geometry_layer.actors:
                 return actors, guides
             g = v.snapshot["geometries"][t["id"]]
+            if "component" in t:
+                g = next((c for c in g.get("components", ()) if c["key"] == t["component"]), None)
+                if g is None:
+                    return actors, guides
             if g["kind"] == "Plane":
                 guides.append((color, to_world(g["frame"], corners)))
             elif g["kind"] == "Point":
                 guides.append((color, [g["point"]]))
+            elif "edge" in t and t["edge"] < len(g.get("edges", ())):
+                path = g["edges"][t["edge"]]
+                if "role" in t:
+                    path = [path[0 if t["role"] == "start" else -1]]
+                guides.append((color, path))
+            elif "face" in t and t["face"] < len(g.get("faces", ())):
+                from .geometryview import _surface_mesh
+                actors.append(_face_highlight(v, _surface_mesh(g["mesh"], t["face"]), color))
             elif "mesh" in g:
                 guides.extend((color, path) for path in g["edges"] if len(path))
+            elif g["kind"] == "Composite":
+                from .geometryview import _pieces
+                guides.extend((color, [part["point"]] if part["kind"] == "Point" else part["points"])
+                              for part in _pieces(g))
             else:
                 guides.append((color, g["points"]))
     elif kind == "sketch":
@@ -192,7 +217,7 @@ class MeasureCommand:
     def _initial_targets(self):
         picks = [dict(kind="sketch", id=p.index, ref=list(p.sketch_ref))
                  if p.sketch_ref and p.index in self.window.sketch_display.actors
-                 else _selection(self.view.snapshot, p.kind, p.index)
+                 else _selection(self.view.snapshot, p.kind, p.index, p.side)
                  for p in self.original_picks]
         if self.kind == "inertia":
             owners = [t["body"] for t in picks if t and "body" in t]
@@ -251,7 +276,8 @@ class MeasureCommand:
             picked = view.geometry_layer.pick(x, y, pick_mode)
             if picked:
                 identifier, point = picked
-                target = dict(kind="geometry", id=identifier, hit=list(map(float, point)))
+                target = _selection(view.snapshot, "geometry", identifier, view.geometry_layer.last_part)
+                target["hit"] = list(map(float, point))
                 try:
                     resolve(self.doc, view.snapshot, target, mode, self.kind == "between")
                 except ValueError:
@@ -416,6 +442,16 @@ class MeasureCommand:
                 else:
                     if k == "geometry":
                         text = self.doc.geometry(t["id"])["name"]
+                        if "component" in t:
+                            from .geometryview import subpart_label
+                            value = self.view.geometry_layer.values.get(t["id"])
+                            text += " · " + subpart_label(("component", t["component"]), value)
+                        elif "face" in t:
+                            text += f" · Face {t['face'] + 1}"
+                        elif "edge" in t:
+                            text += f" · Edge {t['edge'] + 1}"
+                            if "role" in t:
+                                text += " · " + t["role"].title()
                     elif k == "sketch":
                         text = self.doc.sketch(t["id"])["name"]+f' · {t["ref"][1]}'
                     else:
@@ -652,7 +688,7 @@ class MeasureCommand:
             w._set_busy(False)
         if self.original_picks:
             if self.view.generation == self.original_generation:
-                w.part_selection._apply({(p.kind, p.index): p for p in self.original_picks})
+                w.part_selection._apply({p.identity: p for p in self.original_picks})
             else:
                 w.part_selection.pick(None)
                 w.part_selection.restore(self.original_refs)

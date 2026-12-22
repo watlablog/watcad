@@ -32,6 +32,35 @@ class _MeasureJob:
 
 
 @dataclass
+class _GeometryUpdate:
+    """On a cache hit, send only new shapes across the process boundary."""
+    shapes: dict
+    fields: dict
+
+    def apply(self, base):
+        snapshot = dict(base, geometries={**base.get("geometries", {}), **self.shapes}, **self.fields)
+        snapshot.pop("_solid_token", None)
+        return snapshot
+
+
+@dataclass
+class _GeometryJob:
+    document: object
+    token: str
+
+    def run(self, cache):
+        base = cache.entries.get(self.token)
+        snapshot = cache.extend_geometry(self.document, self.token)
+        if base is None or snapshot["bodies"] is not base.snapshot["bodies"]:
+            return snapshot  # Full rebuild after eviction or a changed input.
+        old = base.snapshot.get("geometries", {})
+        shapes = {i: g for i, g in snapshot["geometries"].items() if old.get(i) is not g}
+        updated = ("_measure_token", "ranks", "rebuild_diagnostics", "located_inputs", "measure_results")
+        fields = {k: snapshot[k] for k in updated if k in snapshot}
+        return _GeometryUpdate(shapes, fields)
+
+
+@dataclass
 class _ScriptJob:
     document: object
     code: str
@@ -41,15 +70,27 @@ class _ScriptJob:
         from .cadscript import execute
         from .scriptmodel import verify
 
-        evaluator = cache.evaluate
-        generation = cache.entries.get(self.options.pop("generation", None))
+        token = self.options.pop("generation", None)
         new = self.options.pop("new")
+        generation = None if new else cache.entries.get(token)
         intent = self.options.pop("intent")
+
+        def evaluator(document):
+            if generation is not None:
+                if document == generation.document:
+                    return generation.snapshot
+                if document.geometry_features:
+                    return cache.extend_geometry(document, token)
+            return cache.evaluate(document)
+
+        # A local Point-Point line may only have the earlier solid token.
+        # Resolve the new geometry before using it for a read-only query.
+        current = generation.snapshot if generation and generation.snapshot["ranks"] == self.document.ranks() else None
         initial = evaluator(self.document) if new else None
         before = self.document.clone()
         draft, snapshot, bindings, report = execute(
             self.document, self.code, evaluator=evaluator, measure_pair=cache.measure,
-            initial_snapshot=generation.snapshot if generation and not new else None, **self.options)
+            initial_snapshot=current, **self.options)
         verify(before, draft, snapshot, bindings, report, self.options, intent)
         return draft, snapshot, bindings, report, initial
 
@@ -98,6 +139,8 @@ def _modeling_loop(connection):
                 continue
             if isinstance(document, _MeasureJob):
                 result = cache.measure(document.token, document.query, document.restore)
+            elif isinstance(document, _GeometryJob):
+                result = document.run(cache)
             elif isinstance(document, _ScriptJob):
                 result = document.run(cache)
             elif isinstance(document, _BodyJob):
@@ -139,6 +182,16 @@ class ModelingProcess:
     def submit(self, document, callback, *, recovery_for=None):
         return self._submit(document.clone(), callback, recovery_for)
 
+    def extend_geometry(self, document, base, callback):
+        token = base.get("_measure_token") or base["_solid_token"]
+
+        def received(value, error):
+            if isinstance(value, _GeometryUpdate):
+                value = value.apply(base)
+            callback(value, error)
+
+        return self._submit(_GeometryJob(document.clone(), token), received, None)
+
     def open_part(self, path, callback):
         return self._submit(Path(path), callback, None)
 
@@ -150,7 +203,7 @@ class ModelingProcess:
 
     def retain_measures(self, snapshots):
         """Drop obsolete solids without competing with edits for the pending job."""
-        self._retained = frozenset(s["_measure_token"] for s in snapshots if "_measure_token" in s)
+        self._retained = frozenset(s[k] for s in snapshots for k in ("_measure_token", "_solid_token") if k in s)
         self._prune = True
         self._send()
 

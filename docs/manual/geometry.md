@@ -8,7 +8,11 @@
 |---|---|
 | Reference Geometry | <img src="../assets/icons/plane.png" alt="Plane" width="26"> Plane　<img src="../assets/icons/point.png" alt="Point" width="26"> Point　<img src="../assets/icons/line.png" alt="Line" width="26"> Line |
 | 3D Curves | <img src="../assets/icons/circle.png" alt="Circle" width="26"> Circle　<img src="../assets/icons/arc.png" alt="Arc" width="26"> Arc　<img src="../assets/icons/spline.png" alt="Spline" width="26"> Spline |
-| Surfaces | <img src="../assets/icons/extrude.png" alt="Extrude" width="26"> Extrude　<img src="../assets/icons/revolve.png" alt="Revolve" width="26"> Revolve　<img src="../assets/icons/fill.png" alt="Fill" width="26"> Fill　<img src="../assets/icons/extract.png" alt="Extract" width="26"> Extract |
+| Surfaces | <img src="../assets/icons/extrude.png" alt="Extrude" width="26"> Extrude　<img src="../assets/icons/revolve.png" alt="Revolve" width="26"> Revolve　<img src="../assets/icons/fill.png" alt="Fill" width="26"> Fill |
+| Derived Geometry | <img src="../assets/icons/projection.png" alt="Projection" width="26"> Projection　<img src="../assets/icons/intersection.png" alt="Intersection" width="26"> Intersection　<img src="../assets/icons/boundary.png" alt="Boundary" width="26"> Boundary　<img src="../assets/icons/extract.png" alt="Extract" width="26"> Extract |
+| Shape Operations | <img src="../assets/icons/join.png" alt="Join" width="26"> Join　<img src="../assets/icons/split.png" alt="Split" width="26"> Split　<img src="../assets/icons/trim3d.png" alt="Trim" width="26"> Trim |
+
+[4 穴プレートの断面や円筒面への投影を試す](shape-operations.md)ときは、`Derived Geometry` と `Shape Operations` を使います。
 
 ![4穴プレートの上に5点を通る曲面を作り、面積を表示した画面](../assets/screenshots/geometry-canopy.png)
 
@@ -27,6 +31,8 @@
 **等間隔で複数作るには**、手順 3 で `Repeat` をオンにします。5 mm で 3 instances を指定すると、元の平面から 5、10、15 mm の位置に計 3 枚できます。傾斜角にも同じ操作が使えます。
 
 ## ShapeSet で整理する
+
+点・曲線・面を複数まとめて移動する手順や、依存順に並べ直す方法は [ShapeSet の中身を整理する](shapeset-management.md) を参照してください。
 
 <img src="../assets/icons/shapeset.png" alt="ShapeSet" width="28"> **ShapeSet** は点・直線・平面・曲線・サーフェスをまとめる場所です。まだ ShapeSet がない部品では、最初の要素を確定すると `ShapeSet.1` ができます。
 
@@ -129,7 +135,10 @@
 | Extrude | 曲線やスケッチを指定方向へ押し出した側面 |
 | Revolve | 曲線やスケッチを指定した軸のまわりに回した面。360° で 1 周 |
 | Fill | 同じ平面上の閉じた輪郭に張る平面。内周を加えると穴が開く |
-| Extract | ソリッドや既存サーフェスから取り出した 1 面。複数の面がある場合は `Face number` で指定 |
+| [Extract](shape-operations.md) | 面、辺、点を取り出す。接線が連続する隣の面も指定可能 |
+| [Join](shape-operations.md) | 複数の曲線や面をつなぐ |
+| [Split](shape-operations.md) | 曲線やサーフェスを分割し、残す部分を選ぶ |
+| [Trim](shape-operations.md) | 交差する 2 本の曲線や 2 枚の面を互いに切り詰めてつなぐ |
 
 **サーフェスに厚さはありません。** Extrude で円を押し出すと両端が開いた状態になります。面積は計測できますが、質量や体積には加算されません。中身の詰まった円柱を作るときは、スケッチに円を描き [Pad](pad-pocket.md) で押し出します。
 

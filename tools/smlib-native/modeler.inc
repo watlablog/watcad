@@ -357,6 +357,16 @@ public:
         populated = true;
     }
 
+    // ShapeSet operations consume exact faces and edge roles. The topology
+    // already stores edges in pick order, so no new tessellation is needed.
+    py::dict sheet_support(long owner) const
+    {
+        const auto it = bodies.find(owner);
+        if (it == bodies.end() || !it->second.solid())
+            throw std::runtime_error("Select a Body containing a solid.");
+        return export_solid(it->second.solid(), topology.at(owner).edges, {});
+    }
+
     py::list solve_pairs(const py::object& requests) const
     {
         if (!populated) throw std::runtime_error("No geometry in the measurement context.");

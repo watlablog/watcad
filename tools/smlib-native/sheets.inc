@@ -21,8 +21,21 @@ double dimension(double value, double limit = 1e18)
     return value;
 }
 
+// Exact non-analytic curves exist only during a single replay.
+struct ResolvedCurve { Curve owner; };
+
+Curve copy_curve(const SmCurve& curve)
+{
+    SmCurve* copy = nullptr;
+    check(curve.Copy(*SmApiGetOrCreateContext(), copy), "Copy curve");
+    if (!copy) throw py::value_error("Could not copy the curve.");
+    return Curve(copy);
+}
+
 Curve spline(const py::dict& spec)
 {
+    if (spec.contains("resolved"))
+        return copy_curve(*spec["resolved"].cast<const ResolvedCurve&>().owner);
     auto points = spec["points"].cast<std::vector<Point>>();
     const bool closed = spec.contains("closed") && spec["closed"].cast<bool>();
     if (points.size() < 2 || points.size() > 4096)
@@ -141,16 +154,34 @@ Curve circular(const py::dict& spec, double start, double span)
     return result;
 }
 
+Curve profile_curve(const py::dict& spec)
+{
+    const auto type = spec["kind"].cast<std::string>();
+    if (type == "Spline") return spline(spec);
+    if (type == "Line")
+    {
+        const auto p = spec["points"].cast<std::array<Point,2>>();
+        dimension(magnitude(sub(position(p[1]), position(p[0]))));
+        SmBSplineCurve* raw = nullptr;
+        check(SmBSplineCurve::CreateLineSegment(*SmApiGetOrCreateContext(), 3, pt(p[0]), pt(p[1]), raw),
+              "Profile line");
+        return Curve(raw);
+    }
+    if (type == "Circle" || type == "Arc")
+    {
+        const double start = spec.contains("start") ? spec["start"].cast<double>() : 0.;
+        const double span = type == "Circle" ? 360. : dimension(spec["end"].cast<double>() - start, 360.00000001);
+        return circular(spec, start, span);
+    }
+    throw py::value_error("Select a supported profile curve.");
+}
+
 BrepOwner sheet(const py::dict& spec, int depth = 0);
 
-BrepOwner extract(const py::dict& spec, int depth)
+BrepOwner copy_face(SmBrep* solid, long index, bool from_sheet)
 {
-    const bool from_sheet = spec.contains("source");
-    auto solid = from_sheet ? sheet(spec["source"].cast<py::dict>(), depth + 1)
-                            : import_solid(1, spec["solid"].cast<std::string>());
-    const auto index = spec["face"].cast<long>();
     SmTArray<SmFace*> faces, selected;
-    check(SmApiGetFaces(solid.get(), faces), "Source solid faces");
+    check(SmApiGetFaces(solid, faces), "Source solid faces");
     // The ordering of SmApiGetFaces may change on re-import. export_solid
     // persists the original index plus one on each face.
     for (ULONG i = 0; i < faces.GetSize(); ++i)
@@ -162,11 +193,23 @@ BrepOwner extract(const py::dict& spec, int depth)
     return result;
 }
 
+#include "sheet_edit.inc"
+
+BrepOwner extract(const py::dict& spec, int depth)
+{
+    const bool from_sheet = spec.contains("source");
+    auto solid = from_sheet ? sheet(spec["source"].cast<py::dict>(), depth + 1)
+                            : import_solid(1, spec["solid"].cast<std::string>());
+    return copy_face(solid.get(), spec["face"].cast<long>(), from_sheet);
+}
+
 BrepOwner sheet(const py::dict& spec, int depth)
 {
     if (depth > 64) throw py::value_error("Too many nested extractions.");
     const auto kind = spec["kind"].cast<std::string>();
     if (kind == "Extract") return extract(spec, depth);
+    if (kind == "Join") return edits::join(spec, depth);
+    if (kind == "Split" || kind == "Trim") return edits::cut(spec, depth);
     if (kind != "Fill" && kind != "Extrude" && kind != "Revolve")
         throw py::value_error("Unknown surface type.");
     Point direction{}, origin{};
@@ -250,7 +293,16 @@ BrepOwner sheet(const py::dict& spec, int depth)
 
 py::dict surface3d(const py::dict& spec)
 {
-    auto body = sheet(spec);
+    py::dict result;
+    const auto kind = spec["kind"].cast<std::string>();
+    BrepOwner body;
+    if (kind == "Split" || kind == "Trim")
+    {
+        auto pieces = edits::partition(spec, 0);
+        result["regions"] = describe_regions(pieces);
+        body = edits::retained(pieces, kind == "Trim");
+    }
+    else body = sheet(spec);
     SmTArray<SmFace*> faces;
     check(SmApiGetFaces(body.get(), faces), "Surface faces");
     SmTArray<SmEdge*> edges;
@@ -264,13 +316,32 @@ py::dict surface3d(const py::dict& spec)
         if (!edge->IsSeam() && SmApiEdgeComputeLength(edge, 1e-7, length) == SM_SUCCESS)
             lengths.emplace(edge, length);
     }
-    py::dict result;
+    // Only a direct extraction from one solid can supply source measurements.
+    // Use the exported identity, never the position after stitching or import.
+    const auto source_faces = spec.contains("source_faces") ? spec["source_faces"].cast<py::dict>() : py::dict();
+    bool same_faces = !source_faces.empty() && source_faces.size() == faces.GetSize();
+    if (same_faces)
+    {
+        std::set<ULONG> seen;
+        for (auto* face : faces)
+        {
+            const auto role = face->GetUserIndex1();
+            if (!role || !seen.insert(role).second || !source_faces.contains(py::int_(role-1)))
+            {
+                same_faces = false;
+                break;
+            }
+        }
+    }
     py::list descriptions;
     double area = 0.;
     for (ULONG i = 0; i < faces.GetSize(); ++i)
     {
         const auto meta = metadata[i].cast<py::dict>();
-        auto item = metrology::face_item(faces[i], meta, lengths);
+        const auto role = faces[i]->GetUserIndex1();
+        py::dict source;
+        if (same_faces) source = source_faces[py::int_(role-1)].cast<py::dict>();
+        auto item = metrology::face_item(faces[i], meta, lengths, source);
         if (!item.contains("area"))
         {
             double value;
@@ -290,6 +361,13 @@ py::dict surface3d(const py::dict& spec)
     result["area"] = area;
     result["mesh"] = data;
     result["edges"] = data["edges"];
+    py::list edge_items;
+    for (auto* edge : edges)
+    {
+        if (edge->IsSeam() || !edge->GetCurve()) edge_items.append(py::none());
+        else edge_items.append(metrology::edge_item(edge, py::none()));
+    }
+    result["edge_items"] = edge_items;
     result["faces"] = descriptions;
     return result;
 }

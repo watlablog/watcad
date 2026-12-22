@@ -8,7 +8,7 @@ import numpy as np
 
 from .dependencies import DependencyGraph
 from .measurement import geometry
-from .scriptgeometry import DRIVING_FIELDS
+from .scriptgeometry import DRIVING_FIELDS, subpart
 
 
 def _rounded(value):
@@ -18,7 +18,7 @@ def _rounded(value):
 
 
 def _pick(doc, snap, item, number):
-    key, _, ref = item
+    key, side, ref = item
     kind, ident = key[:2]
     record = dict(id=f"s{number}", kind=kind)
     if kind in ("feature", "sketch", "body"):
@@ -29,13 +29,20 @@ def _pick(doc, snap, item, number):
         record["ref"] = ("g" if kind == "geometry" else "t") + str(ident)
         if kind == "geometry":
             shape = snap["geometries"][ident]
+            if side:
+                loc = subpart(side)
+                record["subpart"] = loc
+                if "face" in loc:
+                    shape = shape["faces"][loc["face"]]
+                else:
+                    shape = geometry(doc, snap, dict(kind="geometry", id=ident, **loc))
             record["shape"] = shape["kind"]
             for field in ("point", "center", "radius", "length", "area", "normal"):
                 if field in shape:
                     record[field] = _rounded(shape[field])
             if "frame" in shape:
                 record["frame"] = {k: _rounded(v) for k, v in shape["frame"].items()}
-            if shape["kind"] == "Line":
+            if shape["kind"] in ("Line", "line"):
                 record["points"] = _rounded(shape["points"])
     elif kind == "measure":
         record["ref"] = f"m{ident}"

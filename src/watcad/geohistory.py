@@ -1,11 +1,15 @@
 """Associative wireframe and sheet history. Groups organize, steps compute."""
+from copy import deepcopy
+from dataclasses import replace
+
 import numpy as np
 
-from .references import PLANES, fixed_frame
+from .references import DIST_TOL, PLANES, fixed_frame
 
 CURVES = ("Line", "Circle", "Arc", "Spline")
-SURFACES = ("Extrude", "Revolve", "Fill", "Extract")
-KINDS = ("Point", "Plane", *CURVES, *SURFACES)
+SURFACES = ("Extrude", "Revolve", "Fill", "Extract", "Sheet")
+OPERATIONS = ("Projection", "Intersection", "Boundary", "Join", "Split", "Trim")
+KINDS = ("Point", "Plane", *CURVES, "Extrude", "Revolve", "Fill", "Extract", *OPERATIONS)
 
 
 def references(params):
@@ -14,6 +18,8 @@ def references(params):
         for item in params:
             yield from references(item)
     elif isinstance(params, dict):
+        if "solid" in params:
+            yield "body", params["solid"]
         if "key" in params and params.get("kind") in ("face", "point", "edge"):
             for fid, role in params["key"][1]:
                 yield "feature", fid
@@ -97,12 +103,20 @@ def validate(doc):
     known.update(("sketch", s["id"]) for s in doc.sketches)
     known.update(("plane", p) for p in PLANES)
     known.update(("global", a) for a in "XYZ")
+    known.update(("body", b["id"]) for b in doc.bodies)
     known.update(("geometry", g["id"]) for g in doc.geometry_features)
+    first_solid = {}
+    for f in doc.features:
+        body = f.get("body_id", 0)
+        first_solid[body] = min(first_solid.get(body, len(ranks)), ranks[f["id"]])
     for item in doc.geometry_features:
         if item["kind"] not in KINDS or item["group_id"] not in groups:
             raise ValueError("Unknown geometry type or ShapeSet.")
         for key in references(item["params"]):
-            if key not in known or (key[0] not in ("plane", "global") and
+            if key[0] == "body" and (type(key[1]) is not int or
+                                     first_solid.get(key[1], len(ranks)) >= ranks[item["id"]]):
+                raise ValueError(f'{item["name"]}: Select a Body containing an earlier solid.')
+            if key not in known or (key[0] not in ("plane", "global", "body") and
                                     (type(key[1]) is not int or ranks[key[1]] >= ranks[item["id"]])):
                 raise ValueError(f'{item["name"]}: Missing reference or dependency cycle. Choose an earlier element.')
     for item in (*doc.sketches, *doc.features):
@@ -146,10 +160,68 @@ def projection(g):
     raise ValueError("Choose a point, line, circle or arc to project.")
 
 
+def sheet_signature(g, ref):
+    """Guard a local patch/edge index against re-numbering after a topology edit.
+
+    Record the surface topology and which bounds the selection lies on. These
+    tests tolerate translations and changes of size without comparing raw XYZ.
+    """
+    faces, edges = g["faces"], g["edge_items"]
+    xyz = np.asarray(g["mesh"]["points"])
+    lo, hi = xyz.min(0), xyz.max(0)
+    if "edge" in ref:
+        edge = edges[ref["edge"]]
+        if not edge:
+            raise ValueError("Select a non-seam edge.")
+        kind = edge["kind"]
+        points = np.asarray(edge["points"])[[0, -1]]
+    else:
+        face = faces[ref["face"]]
+        kind = face["kind"]
+        points = np.array([face["centroid"]]) if "centroid" in face else np.empty((0, 3))
+    sides = np.where(abs(points-lo) <= DIST_TOL, 1, 0) + np.where(abs(points-hi) <= DIST_TOL, 2, 0)
+    return f"{len(faces)}/{len(edges)}/{kind}/" + "".join(map(str, sides.flat))
+
+
+def sheet_refs(params):
+    if isinstance(params, (list, tuple)):
+        for value in params:
+            yield from sheet_refs(value)
+    elif isinstance(params, dict):
+        if "geometry" in params and ("face" in params or "edge" in params):
+            yield params
+        else:
+            for value in params.values():
+                yield from sheet_refs(value)
+
+
+def bind_sheet_refs(doc, snapshot):
+    """Stamp newly selected references on the private committed copy only."""
+    values = snapshot.get("geometries", {})
+    for item in doc.geometry_features:
+        for ref in sheet_refs(item["params"]):
+            if "signature" not in ref and ("edge" in ref or item["kind"] in (*OPERATIONS, "Extract")):
+                ref["signature"] = sheet_signature(values[ref["geometry"]], ref)
+    for measure in doc.measures:
+        if measure["fixed"] or measure["error"]:
+            continue
+        for t in measure["targets"]:
+            if t["kind"] == "geometry" and ("face" in t or "edge" in t) and "signature" not in t:
+                t["signature"] = sheet_signature(values[t["id"]], t)
+
+
 def _resolve_step(item, values, context, located):
     """Use the same reference resolution and validation for incremental and full builds."""
     from .construction import locate_inputs, resolve
     try:
+        for ref in sheet_refs(item["params"]):
+            if "signature" in ref:
+                try:
+                    valid = ref["signature"] == sheet_signature(values[ref["geometry"]], ref)
+                except (KeyError, IndexError):
+                    valid = False
+                if not valid:
+                    raise ValueError("The surface topology changed. Replace the face or edge reference.")
         if locate_inputs(item, values, context):
             located[item["id"]] = item["params"]
         result = resolve(item, values, context)
@@ -172,10 +244,16 @@ def appended_line(doc, snapshot, item):
     validate(doc)
     values = snapshot.get("geometries", {}).copy()
     _resolve_step(item, values, snapshot, {})
+    result = _extended_snapshot(doc, snapshot, values)
+    # Keep a handle to the unchanged solid for later ShapeSet operations.
+    # It is not the measurement generation for this newly drawn line.
+    if token := result.pop("_measure_token", None):
+        result["_solid_token"] = token
+    return result
+
+
+def _extended_snapshot(doc, snapshot, values):
     result = dict(snapshot, geometries=values, ranks=doc.ranks())
-    # The previous worker generation has no entry for this line. A subsequent
-    # exact query must never identify this revision as the previous one.
-    result.pop("_measure_token", None)
     if diagnostics := result.get("rebuild_diagnostics"):
         from .dependencies import DependencyGraph
         graph = DependencyGraph(doc)
@@ -183,7 +261,88 @@ def appended_line(doc, snapshot, item):
     return result
 
 
-def replay(doc, export_bodies=(), measure_context=None):
+def _changed_geometry(doc, previous, snapshot):
+    """Find the new or edited shapes whose solid input is the final BRep.
+
+    A ShapeSet can be reorganized independently of history. Only compare the
+    modeling order and actual inputs. Never evaluate a step against a later
+    solid or skip a downstream sketch that might consume an edited shape.
+    """
+    order, old_order = doc.step_ids(), previous.step_ids()
+    if (order[:len(old_order)] != old_order or doc.bodies != previous.bodies
+            or doc.solids != previous.solids):
+        return None
+    geometry = {g["id"]: g for g in doc.geometry_features}
+    if not order or order[-1] not in geometry:
+        return None
+    # The GUI commits solved positions, sheet signatures and support hints.
+    # Compare against that canonical revision as well as the worker input.
+    base = previous
+    if (doc.features != base.features or doc.sketches != base.sketches
+            or any(geometry.get(g["id"], {}).get("params") != g["params"] for g in base.geometry_features)):
+        from .document import _resolved_document
+        base = _resolved_document(previous, snapshot)
+    if doc.features != base.features or doc.sketches != base.sketches:
+        return None
+    old = {g["id"]: g for g in base.geometry_features}
+    if not old.keys() <= geometry.keys():
+        return None
+
+    changed = set()
+    for i in order:
+        if i not in geometry:
+            if changed:
+                return None
+            continue
+        item = geometry[i]
+        if i in old and item["kind"] != old[i]["kind"]:
+            return None
+        if (i not in old or item["params"] != old[i]["params"]
+                or any(k == "geometry" and ref in changed for k, ref in references(item["params"]))):
+            changed.add(i)
+    return [geometry[i] for i in order if i in changed]
+
+
+def extend_geometry(doc, previous, snapshot, exact, context, supports):
+    """Recompute only affected ShapeSet elements, in dependency order."""
+    from .shapeops import display_results
+
+    changed = _changed_geometry(doc, previous, snapshot)
+    if changed is None:
+        return None
+    validate(doc)
+    sketches = {s["id"]: s for s in doc.sketches}
+    for sid, solved in snapshot.get("resolved_sketches", {}).items():
+        sketches[sid] = dict(sketches[sid], **solved)
+    inputs = dict(snapshot, sketches=sketches, exports=supports)
+    values = exact.copy()
+    located = snapshot.get("located_inputs", {}).copy()
+    for item in changed:
+        # Click localization changes parameters in-place. Keep the draft and
+        # prior Undo generations intact, including on a failed preview.
+        located.pop(item["id"], None)
+        _resolve_step(deepcopy(item), values, inputs, located)
+    visible = snapshot.get("geometries", {}).copy()
+    visible.update(display_results({item["id"]: values[item["id"]] for item in changed}))
+    result = _extended_snapshot(doc, snapshot, visible)
+    result["located_inputs"] = located
+
+    # Kept measures can change without a new solid generation. Re-evaluate
+    # linked values against the same exact bodies when their inputs change.
+    if doc.measures != previous.measures or any(g["id"] in exact for g in changed):
+        _refresh_measures(doc, result, context)
+    return result, values
+
+
+def _refresh_measures(doc, snapshot, context):
+    """Resolve linked measures once both the solid and its derived shapes are ready."""
+    from .measurement import MeasureBatch
+    batch = MeasureBatch(doc, [m for m in doc.measures if not m["fixed"]])
+    batch.prepare(snapshot)
+    snapshot["measure_results"] = batch.finish(context.solve_pairs(batch.queries) if batch.queries else ())
+
+
+def replay(doc, export_bodies=(), measure_context=None, exact_geometry=None):
     """Evaluate at each consuming step. Only solid/sketch inputs need a native prefix."""
     from .document import _evaluate_native
     from .external import resolve as project, validate_sources
@@ -197,7 +356,7 @@ def replay(doc, export_bodies=(), measure_context=None):
     ranks = doc.ranks()
     prefix = snapshot = None
     # After the last model step the final BRep is already the exact support
-    # for a trailing line. Linked measures need the finished curves first.
+    # for all trailing geometry. Linked measures need the finished curves first.
     last_model = max((ranks[i] for i in features.keys() | sketches.keys()), default=-1)
     linked_measures = any(not m["fixed"] for m in doc.measures)
     for ident in doc.step_ids():
@@ -224,18 +383,38 @@ def replay(doc, export_bodies=(), measure_context=None):
         item = geometry[ident]
         params = item["params"]
         sources = set(references(params))
-        if any(kind in ("feature", "sketch") for kind, _ in sources):
+        if any(kind in ("feature", "sketch", "body") for kind, _ in sources):
             exports = {owners[i] for kind, i in sources if kind == "feature"
-                       and (item["kind"] in ("Extract", "Spline") or "surface" in params)}
-            if (prefix is None and ranks[ident] > last_model and not exports and not linked_measures):
-                prefix = snapshot = _evaluate_native(draft, export_bodies, measure_context)
+                       and (item["kind"] in ("Extract", "Spline", *OPERATIONS) or "surface" in params)}
+            exports.update(i for kind, i in sources if kind == "body")
+            if prefix is None and ranks[ident] > last_model:
+                # A final solid also supplies all subsequent wire/sheet consumers.
+                tail = {ref for g in geometry.values() if ranks[g["id"]] >= ranks[ident]
+                        and (g["kind"] in ("Extract", "Spline", *OPERATIONS) or "surface" in g["params"])
+                        for ref in references(g["params"])}
+                exports.update(owners[i] for kind, i in tail if kind == "feature")
+                exports.update(i for kind, i in tail if kind == "body")
+                if linked_measures and measure_context is None:
+                    from . import _watcad_native
+                    measure_context = _watcad_native.MeasureContext()
+                # Keep the BRep for exact distance queries instead of building it
+                # a second time when a measure refers to a trailing shape.
+                model = replace(draft, measures=[]) if linked_measures else draft
+                prefix = snapshot = _evaluate_native(model, set(export_bodies) | exports, measure_context)
             elif prefix is None or not exports.issubset(prefix.get("exports", {})):
                 prefix = _evaluate_native(draft.before_feature(ident), exports)
         _resolve_step(item, values, dict(prefix or {}, sketches=sketches), located)
     # Keep transient kernel inputs and native solid exports out of the GUI.
-    for value in values.values():
-        value.pop("spec", None)
+    from .shapeops import display_results
+    if exact_geometry is not None:
+        exact_geometry.update(values)
+    values = display_results(values)
     if snapshot is None:
         snapshot = _evaluate_native(draft, export_bodies, measure_context, geometries=values)
+    else:
+        snapshot["exports"] = {i: x for i, x in snapshot.get("exports", {}).items() if i in export_bodies}
+        if linked_measures:
+            snapshot["geometries"] = values
+            _refresh_measures(draft, snapshot, measure_context)
     snapshot.update(geometries=values, resolved_sketches=solved, located_inputs=located)
     return snapshot

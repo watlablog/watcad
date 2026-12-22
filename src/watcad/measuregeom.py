@@ -181,6 +181,9 @@ def analytic(a, b):
 
 
 def _primitives(g):
+    if "paths" in g:
+        # Never introduce a fictitious segment across two separate contours.
+        return np.concatenate([_primitives({"kind": "curve", "polyline": path}) for path in g["paths"]])
     if "face_mesh" in g:
         mesh = g["face_mesh"]
         if "native" not in g:

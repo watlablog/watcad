@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from .geometrydefs import METHODS, SINGLE as _SINGLE
 from .geometryicons import geometry_icon
+from .geometryresults import GeometryResults
 from .panels import SelectionField, number, panel_button
 
 
@@ -21,19 +22,58 @@ _TYPES = {
     "curve": "curve edge line circle arc spline", "upto": "plane face surface point",
     "start_tangent": "line edge global", "end_tangent": "line edge global",
     "profile": "curve edge sketch line circle arc spline",
+    "source": "face surface edge line arc circle curve spline",
+    "projected": "point curve edge sketch line circle arc spline",
+    "support": "plane face surface",
+    "first": "solid plane face surface edge line circle arc curve spline sketch",
+    "second": "solid plane face surface edge line circle arc curve spline sketch",
+    "elements": "point curve edge line circle arc spline face surface",
+    "target": "curve edge line circle arc spline face surface",
+    "cutter": "point plane curve edge line circle arc spline face surface sketch",
 }
 _OPTIONAL = ("origin", "start_tangent", "end_tangent", "upto")
-_LISTS = ("points", "lines", "planes", "profile")
+_LISTS = ("points", "lines", "planes", "profile", "projected", "elements")
+_OPERATIONS = {
+    "Projection": "projected support nearest",
+    "Intersection": "first second",
+    "Boundary": "source mode",
+    "Join": "elements tolerance connectivity manifold tangency keep_inputs",
+    "Split": "target cutter other both keep_inputs",
+    "Trim": "target cutter other other2 keep_inputs",
+}
+_OPTIONS = {
+    "mode": (("all", "All boundaries"), ("outer", "Outer boundary"), ("inner", "Inner boundaries"),
+             ("complete", "Complete boundary"), ("point", "Point continuity"),
+             ("tangent", "Tangent continuity"), ("none", "No propagation")),
+    "propagation": (("none", "No propagation"), ("tangent", "Tangent continuity")),
+}
+_BOOL = ("reverse", "closed", "symmetric", "project", "nearest", "connectivity", "manifold",
+         "tangency", "keep_inputs", "other", "other2", "both")
 _LABELS = {
     "project": "Project axis onto plane", "origin": "Relative to", "upto": "Up to", "reverse": "Reverse direction",
     "start_strength": "Start strength", "end_strength": "End strength",
+    "first": "Element 1", "second": "Element 2", "source": "Boundary of", "mode": "Propagation",
+    "nearest": "Nearest solution", "tolerance": "Merging distance",
+    "connectivity": "Check connectivity", "manifold": "Check manifold", "tangency": "Check tangency",
+    "keep_inputs": "Keep inputs visible", "cutter": "Cutting element",
+    "other": "Other side", "other2": "Other side of second element", "both": "Keep both sides",
 }
 _DEFAULTS = {"ratio": .5, "u": .5, "length": 20., "end": 20., "angle": 90.,
-             "radius": 10., "offset": 10., "c": 1., "start_strength": 1., "end_strength": 1.}
+             "radius": 10., "offset": 10., "c": 1., "start_strength": 1., "end_strength": 1.,
+             "tolerance": .001}
 
 
 def _label(key):
     return _LABELS.get(key, key.replace("_", " ").capitalize())
+
+
+def _matching_row(refs, picked):
+    # The stored topology check is absent from a fresh viewport pick.
+    for row, stored in enumerate(refs):
+        if isinstance(stored, dict) and "signature" in stored:
+            stored = {k: v for k, v in stored.items() if k != "signature"}
+        if stored == picked:
+            return row
 
 
 def _reference_type(ref, kind, document):
@@ -47,8 +87,10 @@ def _reference_type(ref, kind, document):
     if not kind:
         kind = ref.get("kind") or next((k for k in ("plane", "global", "sketch") if k in ref), "")
     kind = kind.lower()
-    if kind in ("extrude", "revolve", "fill", "extract"):
+    if kind in ("extrude", "revolve", "fill", "extract", "sheet"):
         return "surface"
+    if kind in ("composite", "projection", "intersection", "boundary"):
+        return "curve"
     return kind
 
 
@@ -87,15 +129,28 @@ class GeometryPanel(QDialog):
         self.method = QComboBox()
         self.method.setAccessibleName("Type")
         methods = METHODS.get(self.kind, {})
+        if self.kind == "Projection":
+            methods = {"normal": ("Normal", ""), "direction": ("Along a direction", "")}
+        elif self.kind == "Extract":
+            methods = {"single": ("Single face", ""), "multiple": ("Multiple elements", "")}
         if methods:
             for method, (label, _) in methods.items():
                 self.method.addItem(label, method)
-            self.method.setCurrentIndex(max(0, self.method.findData(self.params.get("method"))))
+            current = self.params.get("method")
+            if self.kind == "Projection" and "direction" in self.params:
+                current = "direction"
+            elif self.kind == "Extract" and "elements" in self.params:
+                current = "multiple"
+            self.method.setCurrentIndex(max(0, self.method.findData(current)))
             self.method.currentIndexChanged.connect(self._switch)
             top = QFormLayout()
             top.addRow("Type", self.method)
             self.rows.addLayout(top)
         self.body = None
+        self.results = None
+        if self.kind in ("Projection", "Intersection", "Boundary", "Split", "Trim"):
+            self.results = GeometryResults(self)
+            self.rows.addWidget(self.results)
         self.error = QLabel()
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.setWordWrap(True)
@@ -111,6 +166,12 @@ class GeometryPanel(QDialog):
         self._build()
 
     def _keys(self):
+        if self.kind == "Extract":
+            return ["surface"] if self.method.currentData() == "single" else ["elements", "propagation"]
+        if self.kind == "Projection" and self.method.currentData() == "direction":
+            return ["projected", "support", "direction", "nearest"]
+        if self.kind in _OPERATIONS:
+            return _OPERATIONS[self.kind].split()
         if self.kind in _SINGLE:
             return _SINGLE[self.kind].split()
         keys = METHODS[self.kind][self.method.currentData()][1].split()
@@ -125,8 +186,10 @@ class GeometryPanel(QDialog):
                                     and self.method.currentData() == "normal")
 
     def _count(self, key):
-        if key == "profile":
+        if key in ("profile", "projected"):
             return 1, None
+        if key == "elements":
+            return (2 if self.kind == "Join" else 1), None
         if key == "points":
             if self.kind == "Spline":
                 return 3, None
@@ -141,6 +204,11 @@ class GeometryPanel(QDialog):
         # For example, a point-axis definition must not retain a plane support.
         old = self.params.copy()
         self.params.clear()
+        if self.kind == "Extract" and "surface" in old:
+            first = deepcopy(old["surface"])
+            if "face" in old:
+                first["face"] = old["face"]
+            old["elements"] = [first]
         for key in self._keys():
             if key not in old or key == "v" or (key == "end" and self.method.currentData() == "two_points"):
                 continue
@@ -158,7 +226,7 @@ class GeometryPanel(QDialog):
             self.body.hide()
             self.body.deleteLater()
         self.body = QWidget()
-        self.rows.addWidget(self.body)
+        self.rows.insertWidget(self.rows.count() - int(self.results is not None), self.body)
         self.form = QFormLayout(self.body)
         self.form.setContentsMargins(0, 0, 0, 0)
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -167,7 +235,7 @@ class GeometryPanel(QDialog):
         self._insert_row = None
         self.repeat = self.quantity = self.end_limit = self.face_number = None
         method = self.method.currentData()
-        if method:
+        if method and self.kind not in ("Projection", "Extract"):
             self.params["method"] = method
         for key in self._keys():
             if key in _TYPES:
@@ -176,9 +244,17 @@ class GeometryPanel(QDialog):
                     self._list(key)
                 else:
                     self._field(key)
-            elif key in ("reverse", "closed", "symmetric", "project"):
+            elif key in _OPTIONS:
+                box = QComboBox()
+                for value, title in _OPTIONS[key]:
+                    box.addItem(title, value)
+                box.setCurrentIndex(box.findData(self.params.setdefault(key, _OPTIONS[key][0][0])))
+                box.currentIndexChanged.connect(lambda _, k=key, b=box: self._set(k, b.currentData()))
+                self.fields[key] = box
+                self.form.addRow(_label(key), box)
+            elif key in _BOOL:
                 check = QCheckBox(_label(key))
-                check.setChecked(self.params.setdefault(key, False))
+                check.setChecked(self.params.setdefault(key, key in ("connectivity", "manifold")))
                 check.toggled.connect(lambda checked, k=key: self._set(k, checked))
                 self.fields[key] = check
                 self.form.addRow("", check)
@@ -214,7 +290,8 @@ class GeometryPanel(QDialog):
             self.use_pick.setEnabled(self.use_pick.isChecked())
             self.use_pick.toggled.connect(self._pick_position)
             self.form.addRow("", self.use_pick)
-        self.set_target(self._next() or next(iter(self.references), ""))
+        # A complete operation opens in result-picking mode on re-edit.
+        self.set_target(self._next() or ("" if self.results else next(iter(self.references), "")))
         self._sync()
         self.adjustSize()
 
@@ -233,7 +310,7 @@ class GeometryPanel(QDialog):
             default = 90.
         if uv:
             default = .5
-        widget = number(self.params.get(actual, default), positive=key in ("radius", "length"))
+        widget = number(self.params.get(actual, default), positive=key in ("radius", "length", "tolerance"))
         widget.setAccessibleName(label)
         if uv:
             widget.setRange(0., 1.)
@@ -296,7 +373,19 @@ class GeometryPanel(QDialog):
                              if item["id"] == ref[key]), f"{key.title()} #{ref[key]}")
                 if "entity" in ref:
                     return f"{name} · Entity.{ref['entity']}"
+                if "component" in ref:
+                    from .geometryview import subpart_label
+                    viewport = getattr(self.parent(), "viewport", None)
+                    value = viewport.geometry_layer.values.get(ref["geometry"]) if viewport else None
+                    return name + " · " + subpart_label(("component", ref["component"]), value)
+                if "edge" in ref:
+                    name += f" · Edge {ref['edge']+1}"
+                if "face" in ref:
+                    name += f" · Face {ref['face']+1}"
                 return name + (" · " + ref["role"].title() if isinstance(ref.get("role"), str) else "")
+        if "solid" in ref:
+            return next((b["name"] for b in getattr(self.document, "bodies", ())
+                         if b["id"] == ref["solid"]), "Solid")
         if "picked_xyz" in ref:
             return self._name(ref["picked_xyz"])
         if "surface" in ref and "u" in ref and "v" in ref:
@@ -337,7 +426,7 @@ class GeometryPanel(QDialog):
             if name.lower() in options:
                 menu.addAction(geometry_icon(name), "Create " + name,
                                lambda k=name: self.create_requested.emit(k))
-        if ("point" in options and key != "upto") or key == "direction":
+        if ("point" in options and key not in ("upto", "elements", "projected", "cutter")) or key == "direction":
             menu.addAction("Enter XYZ…", lambda: self._xyz(key))
         menu.addAction("Select in 3D", lambda: self.set_target(key))
         menu.addAction("Clear", lambda: self._set(key, [] if key in _LISTS else None))
@@ -460,6 +549,8 @@ class GeometryPanel(QDialog):
     def hint(self):
         if self._busy:
             return f"Computing {self.kind}…"
+        if self.results and self.results.active:
+            return self.results.hint()
         if self.target == "origin":
             return "Enter XYZ coordinates. Optionally pick a reference point for relative coordinates."
         if not self.target:
@@ -484,6 +575,10 @@ class GeometryPanel(QDialog):
             return kind in ("circle", "arc", "edge", "face", "surface", "sketch")
         if key == "surface" and self.kind == "Extract":
             return kind in ("face", "surface")
+        if key == "elements" and self.kind == "Join" and kind == "point":
+            return False
+        if key == "cutter" and self.kind == "Trim" and kind in ("point", "plane"):
+            return False
         return kind in _TYPES[key].split() or (kind == "sketch" and key == "curve")
 
     def preselect(self, selections):
@@ -496,6 +591,10 @@ class GeometryPanel(QDialog):
         planes = sum(kinds.count(k) for k in ("plane", "face", "surface"))
         circles = any(k in ("arc", "circle") for k in kinds)
         method = None
+        if self.kind == "Extract" and (len(kinds) > 1 or not planes):
+            method = "multiple"
+        elif self.kind == "Projection" and "global" in kinds:
+            method = "direction"
         if self.kind == "Plane":
             if n >= 3:
                 method = "mean" if n > 3 else "three_points"
@@ -549,9 +648,12 @@ class GeometryPanel(QDialog):
             return False
         ref = deepcopy(ref)
         kind = _reference_type(ref, kind, self.document)
+        if self.kind == "Extract" and self.method.currentData() == "single" and kind not in ("face", "surface"):
+            self.method.setCurrentIndex(1)
         if isinstance(ref, dict):
             hit = ref.pop("hit", None)
-            if "geometry" in ref:
+            if ("geometry" in ref and self.kind not in _OPERATIONS
+                    and not (self.kind == "Extract" and self.method.currentData() == "multiple")):
                 face = ref.pop("face", face)
             if xyz is None:
                 xyz = hit
@@ -574,6 +676,11 @@ class GeometryPanel(QDialog):
                 self.params["face"] = int(face)
             with QSignalBlocker(self.face_number):
                 self.face_number.setValue(self.params.get("face", 0) + 1)
+        if key == "source" and isinstance(ref, dict) and ("edge" in ref or ref.get("kind") == "edge"):
+            if self.params["mode"] in ("all", "outer", "inner"):
+                self.fields["mode"].setCurrentIndex(self.fields["mode"].findData("complete"))
+        elif key == "source" and self.params["mode"] in ("complete", "point", "tangent", "none"):
+            self.fields["mode"].setCurrentIndex(0)
         if label:
             self._names[repr(ref)] = label
         row = None
@@ -590,6 +697,8 @@ class GeometryPanel(QDialog):
                     return False
                 else:
                     refs.insert(row, ref)
+            elif key in ("projected", "elements") and (existing := _matching_row(refs, ref)) is not None:
+                refs.pop(existing)
             elif limit is not None and len(refs) == limit:
                 row = self.fields[key].currentRow()
                 if row < 0:
@@ -608,13 +717,18 @@ class GeometryPanel(QDialog):
             with QSignalBlocker(self.use_pick):
                 self.use_pick.setChecked(xyz is not None)
                 self.use_pick.setEnabled(xyz is not None)
-        self.set_target(key if multi and limit is None and key != "profile" else self._next())
+        self.set_target(key if multi and limit is None and key not in ("profile", "projected") else self._next())
         self._changed()
         if row is not None:
             self.fields[key].setCurrentRow(row)
         return True
 
     def _set(self, key, value):
+        if self.kind == "Projection" and key == "nearest":
+            self.params.pop("selected", None)
+        if key in ("other", "other2", "both"):
+            for name in ("keep", "remove"):
+                self.params.pop(name, None)
         if value is None:
             self.params.pop(key, None)
             if key == "surface":
@@ -628,9 +742,11 @@ class GeometryPanel(QDialog):
             self.params[key] = value
         if key in self.references:
             self.set_target(key)
-        self._changed()
+        self._changed(results_changed=key == "keep_inputs")
 
-    def _changed(self):
+    def _changed(self, *, results_changed=False):
+        if self.results and not results_changed:
+            self.results.clear()
         self.set_error("")
         self._sync()
         self.parameters_changed.emit()
@@ -665,6 +781,8 @@ class GeometryPanel(QDialog):
             if self.end_limit is not None:
                 self.end_limit.setEnabled("upto" not in self.params)
             self.fields["end"].setEnabled("upto" not in self.params and "end" in self.params)
+        if self.kind == "Split":
+            self.fields["other"].setEnabled(not self.params["both"])
         if self.kind == "Plane" and self.method.currentData() == "normal":
             self.fields["ratio"].setEnabled("point" not in self.params)
             self.form.labelForField(self.fields["ratio"]).setEnabled("point" not in self.params)

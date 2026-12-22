@@ -22,6 +22,36 @@ def _keep(draft):
     return draft.add_measure("between", targets, result, modes=["pick", "pick"], fixed=True)
 
 
+def test_kept_sheet_face_area_and_trimmed_distances(tmp_path):
+    doc = PartDocument()
+    profiles = [{"geometry": doc.add_geometry("Line", method="two_points", points=[a, b])["id"]}
+                for a, b in (([-6, 0, 0], [6, 0, 0]), ([6, 0, 0], [6, 5, 0]))]
+    sheet = doc.add_geometry("Extrude", profile=profiles, direction="Z", length=20)
+    probe = doc.add_geometry("Point", x=-3, y=0, z=10)
+    snap = evaluate(doc)
+    faces = snap["geometries"][sheet["id"]]["faces"]
+    target = dict(kind="geometry", id=sheet["id"],
+                  face=next(i for i, f in enumerate(faces) if f["area"] == pytest.approx(100)))
+    item = doc.add_measure("item", [target], {}, exact=True)
+    item["result"] = direct(doc, snap, item)
+    assert item["result"]["area"] == pytest.approx(100.)
+    assert item["result"]["centroid"] == pytest.approx([6., 2.5, 10.])
+    assert item["result"]["perimeter"] == pytest.approx(50.)
+    # The probe lies on the other face. Measuring the whole mesh would return zero.
+    distance = doc.add_measure("between", [target, dict(kind="geometry", id=probe["id"])], {})
+    history = History(doc, evaluate(doc))
+    assert history.document.measure(distance["id"])["result"]["distance"] == pytest.approx(9.)
+    path = tmp_path / "sheet-face.watPart"
+    record, _ = save_candidate(history, path, VIEW, None)
+    assert record["metadata"]["schema_version"] == 7
+    loaded, _ = load_history(path)
+    saved, = loaded.document.measures[0]["targets"]
+    assert saved["signature"]
+    assert saved == dict(target, signature=saved["signature"])
+    assert loaded.document.measures[0]["result"]["area"] == pytest.approx(100.)
+    assert loaded.document.measures[1]["result"]["distance"] == pytest.approx(9.)
+
+
 def test_measure_save_as_reopen_undo_and_revision(tmp_path):
     doc = sample_document()
     order = doc.step_ids()

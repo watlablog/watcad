@@ -193,12 +193,47 @@ class PartDocument:
             g["parent_id"] = None
             g.pop("body_id", None)
         self._set_tree_order(order)
+        self._retain_child_orders()
 
     def group(self, identifier):
         return next(g for g in self.geometry_groups if g["id"] == identifier)
 
     def geometry(self, identifier):
         return next(g for g in self.geometry_features if g["id"] == identifier)
+
+    def _children(self, identifier):
+        # Legacy parts show the groups first, then the construction elements.
+        children = {g["id"]: "group" for g in self.geometry_groups if g["parent_id"] == identifier}
+        children.update((g["id"], "geometry") for g in self.geometry_features if g["group_id"] == identifier)
+        return children
+
+    def group_children(self, identifier):
+        """Return mixed ShapeSet children in display order, independent of replay."""
+        members = self._children(identifier)
+        order = self.group(identifier).get("child_order", members)
+        if len(order) != len(members) or set(order) != members.keys():
+            raise ValueError("ShapeSet order must list each direct child exactly once.")
+        return [(members[i], i) for i in order]
+
+    def set_group_order(self, identifier, ids):
+        group = self.group(identifier)
+        members = self._children(identifier)
+        ids = list(ids)
+        if (any(type(i) is not int for i in ids) or len(ids) != len(members)
+                or set(ids) != members.keys()):
+            raise ValueError("ShapeSet order must list each direct child exactly once.")
+        if ids == list(members):
+            group.pop("child_order", None)
+        else:
+            group["child_order"] = ids
+
+    def _retain_child_orders(self):
+        """Retain mixed sibling order on deletion, reparenting and prefix evaluation."""
+        for g in self.geometry_groups:
+            if "child_order" in g:
+                members = self._children(g["id"])
+                kept = [i for i in g["child_order"] if i in members]
+                self.set_group_order(g["id"], dict.fromkeys([*kept, *members]))
 
     def _group_name(self, name, *, exclude=None):
         name = name.strip() if isinstance(name, str) else ""
@@ -212,6 +247,13 @@ class PartDocument:
             raise ValueError("Select an existing ShapeSet.")
         group["name"] = self._group_name(name, exclude=identifier)
 
+    def rename_geometry(self, identifier, name):
+        name = name.strip() if isinstance(name, str) else ""
+        if not name or "\0" in name or any(
+                g["id"] != identifier and g["name"] == name for g in self.geometry_features):
+            raise ValueError("Choose a unique, non-empty geometry name.")
+        self.geometry(identifier)["name"] = name
+
     def add_group(self, name=None, parent_id=None, *, body_id=None):
         from .geohistory import check_destination
         check_destination(self, parent_id, body_id)
@@ -222,6 +264,8 @@ class PartDocument:
         elif parent_id is None and self.tree_order:
             self.tree_order.append(group["id"])
         self.geometry_groups.append(group)
+        if parent_id is not None and "child_order" in (parent := self.group(parent_id)):
+            parent["child_order"].append(group["id"])
         self.active_geometry_group_id = group["id"]
         return group
 
@@ -246,6 +290,7 @@ class PartDocument:
                 group["body_id"] = body_id
         if self.tree_order:
             self._set_tree_order([i for i in self.tree_order if i not in roots])
+        self._retain_child_orders()
 
     def reorder_nested_groups(self, ids, *, parent_id=None, body_id=None, before_group=None):
         """Place selected ShapeSet subtrees at a gap under a Body or ShapeSet."""
@@ -259,12 +304,18 @@ class PartDocument:
             if (type(before_group) is not int or not sibling or before_group in roots
                     or sibling["parent_id"] != parent_id or sibling.get("body_id") != body_id):
                 raise ValueError("Choose an unselected ShapeSet at the destination.")
+        if parent_id is not None:
+            order = [i for _, i in self.group_children(parent_id) if i not in roots]
+            at = len(order) if before_group is None else order.index(before_group)
+            order[at:at] = roots
         self.move_groups(roots, parent_id=parent_id, body_id=body_id)
         moving = set(roots)
         others = [g for g in self.geometry_groups if g["id"] not in moving]
         position = len(others) if before_group is None else others.index(groups[before_group])
         others[position:position] = [groups[i] for i in roots]
         self.geometry_groups = others
+        if parent_id is not None:
+            self.set_group_order(parent_id, order)
 
     def group_sets(self, ids, name=None):
         """Wrap the selected roots under the first root's current parent."""
@@ -298,6 +349,8 @@ class PartDocument:
         elif self.order:
             self.order.append(item["id"])
         self.geometry_features.append(item)
+        if "child_order" in (parent := self.group(group_id)):
+            parent["child_order"].append(item["id"])
         return item
 
     def clone(self):
@@ -338,6 +391,7 @@ class PartDocument:
 
     def retain_order(self):
         """Keep surviving positions when filtering members or appending a paste."""
+        self._retain_child_orders()
         if self.order:
             present = {s["id"] for s in (*self.sketches, *self.features, *self.geometry_features)}
             self.set_order([i for i in self.order if i in present] + sorted(present.difference(self.order)))
@@ -546,6 +600,9 @@ class PartDocument:
         if self.geometry_features or self.geometry_groups:
             from .geohistory import validate
             validate(self)
+            for g in self.geometry_groups:
+                if "child_order" in g:
+                    self.group_children(g["id"])
         seen = set()
         bodies = {b["id"] for b in self.bodies}
         if 0 not in bodies:
@@ -702,14 +759,14 @@ def sample_document():
     return document
 
 
-def evaluate(document, *, recovery_for=None, export_bodies=(), measure_context=None):
+def evaluate(document, *, recovery_for=None, export_bodies=(), measure_context=None, exact_geometry=None):
     """Validate the complete draft, including later consumers of rebuilt faces."""
     from .dependencies import DependencyGraph
     from .rebuild import RebuildFailure, recovery_options, verify_properties
     try:
         if document.geometry_features or document.geometry_groups:
             from .geohistory import replay
-            snapshot = replay(document, export_bodies, measure_context)
+            snapshot = replay(document, export_bodies, measure_context, exact_geometry)
         else:
             snapshot = _evaluate_document(document, export_bodies, measure_context)
         verify_properties(document, snapshot)
@@ -811,6 +868,9 @@ def _resolved_document(document, snapshot):
     if draft.measures:
         from .measurement import update_measures
         update_measures(draft, snapshot)
+    if draft.geometry_features:
+        from .geohistory import bind_sheet_refs
+        bind_sheet_refs(draft, snapshot)
     # Only pasted features need an explicit role map. A replaced tool or a
     # deleted predecessor may have invalidated some of their original sources.
     for feature in draft.features:
@@ -828,6 +888,26 @@ def _resolved_document(document, snapshot):
         from .partcodec import prune_solids
         prune_solids(draft)
     return draft
+
+
+def _consumed_geometry(previous, current):
+    """Only whole ShapeSet inputs of newly created operations are hidden."""
+    existing = {g["id"] for g in previous.geometry_features}
+    for item in current.geometry_features:
+        kind, params = item["kind"], item["params"]
+        if item["id"] in existing or params.get("keep_inputs"):
+            continue
+        if kind == "Join":
+            inputs = params.get("elements", [])
+        elif kind in ("Split", "Trim"):
+            inputs = [params.get("target")]
+            if kind == "Trim":
+                inputs.append(params.get("cutter"))
+        else:
+            continue
+        for ref in inputs:
+            if isinstance(ref, dict) and ref.keys() == {"geometry"}:
+                yield ref["geometry"]
 
 
 class History:
@@ -884,11 +964,14 @@ class History:
             raise ValueError("Select a Body or a ShapeSet.")
         self.geometry_work = kind == "group"
 
-    def _entry(self):
+    def _entry(self, visibility_changes):
+        # Manual Hide/Show is view state. Undo only the visibility changes
+        # belonging to this modeling transaction, leaving other rows alone.
         return (self.document, self.snapshot, self.active_body_id,
-                self.hidden_bodies.copy(), self.session.model_revision, self.geometry_work)
+                self.hidden_bodies.copy(), self.session.model_revision, self.geometry_work,
+                {i: i in self.hidden_geometry for i in visibility_changes})
 
-    def commit(self, document, snapshot, *, activate=None, source=None):
+    def commit(self, document, snapshot, *, activate=None, source=None, hide_geometry=()):
         bodies = {b["id"] for b in document.bodies if "pending" not in b}
         if activate is not None and activate not in bodies:
             raise ValueError("The requested work body does not exist.")
@@ -899,10 +982,14 @@ class History:
         if source is not None:
             from .codehistory import add_version
             add_version(self, resolved, source)
-        entry = self._entry()
+        live = {g["id"] for g in (*resolved.geometry_groups, *resolved.geometry_features)}
+        hidden = self.hidden_geometry.union(hide_geometry, _consumed_geometry(self.document, resolved)) & live
+        entry = self._entry(self.hidden_geometry ^ hidden)
         self.session.record("commit", self.document, resolved)
         self.session.remember_ids(resolved)
         self.undo_stack.append(entry)
+        self.hidden_geometry.clear()
+        self.hidden_geometry.update(hidden)
         # Keep the user's work object across re-edits, reordering and styling.
         # A new construction or solid operation makes its destination current.
         if (len(resolved.geometry_groups) > len(self.document.geometry_groups)
@@ -925,15 +1012,18 @@ class History:
     def _restore(self, action, source, destination):
         if not source:
             return False
-        entry = self._entry()
         old_ids = {b["id"] for b in self.document.bodies if "pending" not in b}
-        document, snapshot, active, hidden, model_revision, geometry_work = source[-1]
+        document, snapshot, active, hidden, model_revision, geometry_work, visibility = source[-1]
+        live = {g["id"] for g in (*document.geometry_groups, *document.geometry_features)}
+        entry = self._entry(visibility.keys() | (self.hidden_geometry - live))
         self.session.record(action, self.document, document, model_revision)
         destination.append(entry)
         source.pop()
         # A Save As changes the name of the entire part, including earlier edits.
         document.name = self.document.name
         self.document, self.snapshot = document, snapshot
+        self.hidden_geometry.intersection_update(live - visibility.keys())
+        self.hidden_geometry.update(i for i, state in visibility.items() if state and i in live)
         new_ids = {b["id"] for b in self.document.bodies if "pending" not in b}
         # A Boolean can also change the work object and reveal a hidden
         # target. Restore those targets without resetting unrelated views.

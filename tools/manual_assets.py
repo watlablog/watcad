@@ -27,7 +27,7 @@ from watcad.viewdata import Selection, VIEW_MODES
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def icons(folder):
+def icons(folder, *, operations_only=False):
     folder.mkdir(parents=True, exist_ok=True)
     names = (
         "Body", "Sketch", "Pad", "Pocket", "Shaft", "Groove", "EdgeFillet", "Chamfer", *BOOLEAN_KINDS,
@@ -36,12 +36,16 @@ def icons(folder):
         *STANDARD_VIEWS.values(), *VIEW_MODES.values(), *(label for label, _ in SETTINGS),
     )
     output = {key.lower().replace(" ", "-"): tool_icon(key) for key in names}
-    for kind in ("ShapeSet", "Plane", "Spline", "Extrude", "Revolve", "Fill", "Extract"):
+    for kind in ("ShapeSet", "Plane", "Spline", "Extrude", "Revolve", "Fill"):
         output[kind.lower().replace(" ", "-")] = geometry_icon(kind)
     for kind in MEASURE_TITLES:
         output[f"measure-{kind}"] = measure_icon(kind)
     for layout in ("tile", "horizontal", "vertical"):
         output[layout] = _layout_icon(layout)
+    if operations_only:
+        output.clear()
+    for kind in ("Projection", "Intersection", "Boundary", "Extract", "Join", "Split", "Trim"):
+        output["trim3d" if kind == "Trim" else kind.lower()] = geometry_icon(kind)
     for key, icon in output.items():
         size = max(icon.availableSizes(), key=QSize.width)
         if not icon.pixmap(size, 1.0).save(str(folder / f"{key}.png")):
@@ -108,6 +112,86 @@ def shapeset_tree(w, folder):
     rect = QRect(w.tree.mapTo(w, QPoint()), QSize(w.tree.width(), last.bottom() + 10))
     folder.mkdir(parents=True, exist_ok=True)
     assert w.grab(rect).save(str(folder / "shapeset-tree.png"))
+
+
+def shape_operations(w, folder):
+    """Replay the GUI test examples using the native modeling kernel and VTK."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_boolean_gui import install
+    from test_geometry_workbench import commit
+    from test_shape_operations_gui import line, preview
+    from watcad.document import PartDocument, sample_document
+
+    planes = [("plane", plane) for plane in ("XY", "YZ", "ZX")]
+
+    def shot(name, center, position, scale):
+        view, panel = w.viewport, w.panel
+        panel.adjustSize()
+        offset = QPoint(view.width() - panel.width() - 16, max(12, (view.height() - panel.height()) // 2))
+        panel.move(view.mapToGlobal(offset))
+        panel.activateWindow()
+        view.camera.position = position
+        view.camera.focal_point = center
+        view.camera.up = (0, 1, 0) if name == "section" else (0, 0, 1)
+        view.camera.parallel_scale = scale
+        view.pan(-130, 0)
+        capture(w, folder / f"shape-{name}.png", panel)
+
+    doc = sample_document()
+    plane = doc.add_geometry("Plane", plane="XY", method="offset", offset=5)
+    install(w, doc)
+    w.part_tree.set_visibility([*planes, ("geometry", plane["id"])], False)
+    w.geometry_actions["Intersection"].trigger()
+    w.geometry_command.pick(("body", 0))
+    w.geometry_command.pick(("geometry", plane["id"]))
+    assert len(preview(w)["components"]) == 5
+    shot("section", (50, 30, 5), (50, 30, 205), 63)
+    w.escape()
+
+    doc = PartDocument()
+    rim = doc.add_geometry("Circle", method="center_radius", center=[0, 0, 0], plane="XY", radius=10)
+    cylinder = doc.add_geometry("Extrude", profile=[{"geometry": rim["id"]}], direction="Z", length=20)
+    pts = [[-3, -20, 5], [3, -20, 5], [3, -20, 15], [-3, -20, 15]]
+    rectangle = [line(doc, a, b)["geometry"] for a, b in zip(pts, pts[1:] + pts[:1])]
+    install(w, doc)
+    w.part_tree.set_visibility([*planes, ("geometry", rim["id"])], False)
+    for index in rectangle:
+        w.part_selection.pick(("geometry", index), toggle=True)
+    w.geometry_actions["Join"].trigger()
+    joined = commit(w)
+    w.geometry_actions["Projection"].trigger()
+    w.panel.method.setCurrentIndex(w.panel.method.findData("direction"))
+    w.geometry_command.pick(("geometry", joined))
+    w.geometry_command.pick(("geometry", cylinder["id"]))
+    w.panel.pick({"global": "Y"})
+    assert len(preview(w)["components"]) == 2
+    shot("projection", (0, -5, 10), (90, -75, 58), 19)
+    w.panel.fields["nearest"].setChecked(True)
+    assert len(preview(w)["components"]) == 1
+    projected = commit(w)
+    w.part_tree.set_visibility([("geometry", joined)], False)
+    w.geometry_actions["Split"].trigger()
+    w.geometry_command.pick(("geometry", cylinder["id"]))
+    w.geometry_command.pick(("geometry", projected))
+    split = preview(w)
+    assert len(split["regions"]) == 2
+    if split["area"] < 1000:
+        w.panel.fields["other"].toggle()
+        assert preview(w)["area"] > 1000
+    shot("split", (0, 0, 10), (40, -103, 50), 17)
+    w.escape()
+
+    doc = PartDocument()
+    profiles = [line(doc, [-5, 0, 0], [5, 0, 0]), line(doc, [0, -4, 0], [0, 4, 0])]
+    surfaces = [doc.add_geometry("Extrude", profile=[c], direction="Z", length=20) for c in profiles]
+    install(w, doc)
+    w.part_tree.set_visibility([*planes, *(("geometry", p["geometry"]) for p in profiles)], False)
+    w.geometry_actions["Trim"].trigger()
+    for sheet in surfaces:
+        w.geometry_command.pick(("geometry", sheet["id"]))
+    assert len(preview(w)["regions"]) == 4
+    shot("trim", (0, 0, 10), (70, -90, 80), 14)
+    w.escape()
 
 
 def check_plate(w, thickness):
@@ -338,14 +422,15 @@ def main():
     mode.add_argument("--measures-only", action="store_true")
     mode.add_argument("--geometry-only", action="store_true")
     mode.add_argument("--shapeset-only", action="store_true")
+    mode.add_argument("--operations-only", action="store_true")
     args = parser.parse_args()
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(["WATCAD"])
     app.setApplicationName("WATCAD")
-    icons(args.output / "icons")
+    icons(args.output / "icons", operations_only=args.operations_only)
     if args.icons_only:
         return
-    if not args.measures_only and not args.shapeset_only:
+    if not args.measures_only and not args.shapeset_only and not args.operations_only:
         geometry_panels(args.output / "screenshots")
     if args.geometry_only:
         return
@@ -354,6 +439,9 @@ def main():
         window.resize(1160, 750)
         window.show()
         try:
+            if args.operations_only:
+                shape_operations(window, args.output / "screenshots")
+                return
             if args.shapeset_only:
                 shapeset_tree(window, args.output / "screenshots")
                 return
@@ -363,6 +451,7 @@ def main():
             measures(window, args.output, Path(tmp) / "Measures.watPart")
             if not args.measures_only:
                 shapeset_tree(window, args.output / "screenshots")
+                shape_operations(window, args.output / "screenshots")
         finally:
             window.confirm_discard = lambda: True
             window.files.confirm_modified = lambda keys: []

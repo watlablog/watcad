@@ -9,6 +9,13 @@ CREATE = {
     "point3d": "Point", "plane": "Plane", "line3d": "Line", "circle3d": "Circle",
     "arc3d": "Arc", "spline3d": "Spline", "extrude_surface": "Extrude",
     "revolve_surface": "Revolve", "fill_surface": "Fill", "extract_surface": "Extract",
+    "plane3d": "Plane", "projection": "Projection", "intersection": "Intersection",
+    "boundary": "Boundary", "extract": "Extract", "join": "Join", "split": "Split", "trim3d": "Trim",
+}
+_REQUIRED = {
+    "projection": ("projected", "support"), "intersection": ("first", "second"),
+    "boundary": ("source",), "extract": ("elements",), "join": ("elements",),
+    "split": ("target", "cutter"), "trim3d": ("target", "cutter"),
 }
 ASSIGNABLE = {*CREATE, "new_group"}
 EXAMPLE = """group = new_group("Construction")
@@ -34,32 +41,50 @@ def commands(cmd):
         "Extrude": "Uncapped sheet. Enter positive length and a direction such as 'Z'.",
         "Revolve": "Revolve around a line or X/Y/Z. Angle defaults to 360.",
         "Fill": "Closed planar loop(s), including holes.",
-        "Extract": "Selected face or a surface and zero-based face number.",
+        "Extract": "Select points, edges or faces of one type. Face propagation: none or tangent.",
+        "Projection": "Project points or curves onto a plane or surface. Omit direction for normal projection.",
+        "Intersection": "Intersect curves, surfaces or planes. Use a Body ID and plane for a section.",
+        "Boundary": "Modes: all, outer, inner, complete, point, tangent, none. Use an edge for none.",
+        "Join": "Join curves or sheets. Default tolerance 0.001 mm, connectivity and manifold checked.",
+        "Split": "Cut a curve or sheet only. other=True reverses the retained side, both=True keeps both.",
+        "Trim": "Mutually trim two curves or two sheets. other and other2 reverse the retained sides.",
     }
     for name, kind in CREATE.items():
-        if kind in METHODS:
+        if name == "extract_surface":
+            # Keep the original positional arguments for programs stored in .watPart files.
+            keys, defaults = ["surface", "face"], {}
+            summary = "Selected face or a surface and zero-based face number."
+        elif kind in METHODS:
             methods = METHODS[kind]
             first = next(iter(methods))
             keys = list(dict.fromkeys(key for m in methods for key in _fields(kind, m)))
             keys.insert(3 if kind == "Point" else 0, "method")
             summary = "Methods: " + ", ".join(m + "(" + fields + ")" for m, (_, fields) in methods.items())
+            if name == "plane3d":
+                summary = "Alias of plane."
             defaults = {"method": first}
         else:
             keys = _fields(kind, None)
+            if name == "extract":
+                keys = [k for k in keys if k not in ("surface", "face")]
             summary = descriptions[kind]
             defaults = {}
-        entries[name] = cmd(" ".join([*keys, "alias"]), summary,
-                            **({k: None for k in (*keys, "alias")} | defaults))
+        optional = {k: None for k in (*keys, "alias") if k not in _REQUIRED.get(name, ())}
+        entries[name] = cmd(" ".join([*keys, "alias"]), summary, **(optional | defaults))
     return entries
 
 
 _POINT = {"origin", "center", "point"}
 _VECTOR = {"direction", "start_tangent", "end_tangent"}
-_REF = {"plane", "surface", "line", "axis", "curve", "upto"}
-_LIST = {"planes", "points", "lines", "profile"}
-_FLAG = {"reverse", "project", "closed", "symmetric"}
+_REF = {"plane", "surface", "line", "axis", "curve", "upto", "support", "source",
+        "first", "second", "target", "cutter"}
+_LIST = {"planes", "points", "lines", "profile", "elements", "projected"}
+_FLAG = {"reverse", "project", "closed", "symmetric", "nearest", "connectivity", "manifold",
+         "tangency", "keep_inputs", "other", "other2", "both"}
+_CHOICES = {"mode": ("all", "outer", "inner", "complete", "point", "tangent", "none"),
+            "propagation": ("none", "tangent")}
 DRIVING_FIELDS = {"a", "b", "c", "d", "h", "u", "v", "x", "y", "z", "angle", "start", "end", "offset",
-                  "length", "ratio", "distance", "radius", "start_strength", "end_strength"}
+                  "length", "ratio", "distance", "radius", "start_strength", "end_strength", "tolerance"}
 
 
 def _xyz(value):
@@ -87,13 +112,16 @@ def check(name, args):
         return
     kind, method = CREATE[name], args.get("method")
     allowed = _fields(kind, method)
+    for key in _REQUIRED.get(name, ()):
+        if args[key] is None:
+            raise ValueError(f"Choose the {key} reference.")
     for key, value in args.items():
         if value is None or key in ("method", "alias"):
             continue
         if key not in allowed:
             raise ValueError(f"{key} is not used by this creation method.")
         if key in _LIST:
-            if key == "profile" and isinstance(value, str):
+            if key in ("profile", "elements", "projected") and isinstance(value, str):
                 value = args[key] = (value,)
             if not isinstance(value, tuple) or not all(
                     isinstance(x, str) or key == "points" and _xyz(x) for x in value):
@@ -104,6 +132,18 @@ def check(name, args):
         elif key in _FLAG:
             if type(value) is not bool:
                 raise ValueError(f"{key} needs True or False.")
+        elif key in _CHOICES:
+            if value not in _CHOICES[key]:
+                raise ValueError(f"Choose a valid {key}.")
+        elif key == "selected":
+            if (not isinstance(value, tuple) or not all(isinstance(v, str) for v in value)
+                    or len(set(value)) != len(value)):
+                raise ValueError("List the distinct result keys to retain.")
+        elif key in ("keep", "remove"):
+            if _xyz(value):
+                value = args[key] = (value,)
+            if not isinstance(value, tuple) or not all(map(_xyz, value)):
+                raise ValueError(f"Use XYZ points inside the regions to {key}.")
         elif key in ("solution", "face"):
             if type(value) is not int or value < int(key == "solution"):
                 raise ValueError(f"Choose a valid {key} number.")
@@ -113,9 +153,15 @@ def check(name, args):
         raise ValueError("Use a ratio or a distance along the curve.")
     if args.get("upto") is not None and args.get("end") is not None:
         raise ValueError("Use an end distance or a limiting reference.")
+    if args.get("nearest") and args.get("selected"):
+        raise ValueError("Choose the nearest solution or select specific results.")
+    if sum(bool(args.get(k)) for k in ("keep", "remove", "both")) > 1:
+        raise ValueError("Choose just one of keep, remove and both.")
+    if args.get("tolerance") is not None and args["tolerance"] <= 0:
+        raise ValueError("Use a positive merging distance.")
 
 
-def reference(engine, value):
+def reference(engine, value, *, allow_solid=False):
     if _xyz(value):
         return list(value)
     name, _, role = value.partition(".")
@@ -128,8 +174,16 @@ def reference(engine, value):
         return dict(kind="face", body=engine.body, key=["face", [[support["feature"], support["role"]]]])
     key = engine.object_key(name)
     kind, ident = key[:2]
+    if kind == "body" and not role:
+        if not allow_solid:
+            raise ValueError("Use a Body for Intersection only. Select a face, curve or point instead.")
+        return {"solid": ident}
     if kind in ("geometry", "sketch", "plane"):
         result = {kind: ident}
+        if kind == "geometry":
+            result.update(selected_subpart(engine, name))
+            if "role" in result and role:
+                raise ValueError("This selection already refers to an endpoint.")
         if role:
             result["role"] = role
         return result
@@ -141,6 +195,26 @@ def reference(engine, value):
     raise ValueError(f"{value} is not a supported construction reference.")
 
 
+def subpart(side):
+    """Decode the captured viewport token without importing Qt in the worker."""
+    if not side:
+        return {}
+    if side[0] not in ("component", "edge", "face") or len(side) not in (2, 3):
+        raise ValueError("Choose a valid 3D component, edge or face.")
+    result = {side[0]: side[1]}
+    if len(side) == 3:
+        if side[0] != "edge" or side[2] not in ("start", "end"):
+            raise ValueError("Choose a valid 3D edge endpoint.")
+        result["role"] = side[2]
+    return result
+
+
+def selected_subpart(engine, name):
+    if re.fullmatch(r"s[1-9][0-9]*", name):
+        return subpart(engine.selection[int(name[1:])-1][1])
+    return {}
+
+
 def _params(engine, kind, args):
     params = {}
     for field, value in args.items():
@@ -148,8 +222,12 @@ def _params(engine, kind, args):
             continue
         if field in _LIST:
             params[field] = [reference(engine, v) for v in value]
+        elif field in ("keep", "remove"):
+            params[field] = [list(xyz) for xyz in value]
+        elif field == "selected":
+            params[field] = list(value)
         elif field in _POINT | _VECTOR | _REF:
-            params[field] = reference(engine, value)
+            params[field] = reference(engine, value, allow_solid=kind == "Intersection")
         else:
             params[field] = value
     if kind in ("Circle", "Arc") and "plane" in _fields(kind, args["method"]):

@@ -540,8 +540,9 @@ class SpecificationTree(QTreeWidget):
 
     def _draggable(self, row):
         key = self._key(row)
-        return key and (key[0] == "group" or (key[0] == "body" and key[1] != 0
-                                              and self._key(row.parent()) == ("part", None)))
+        return key and (key[0] in ("group", "geometry")
+                        or (key[0] == "body" and key[1] != 0
+                            and self._key(row.parent()) == ("part", None)))
 
     def mousePressEvent(self, event):
         # Preserve the normal range-selection gesture on all other rows.
@@ -626,7 +627,7 @@ class SpecificationTree(QTreeWidget):
         before = self._key(parent.child(index))
         if before == ("body", 0):
             return None, None
-        if before and before[0] in ("measures", "geometry"):
+        if before and before[0] == "measures":
             before = None
         rect = self.visualItemRect(row)
         y = rect.top()
@@ -660,7 +661,8 @@ class SpecificationTree(QTreeWidget):
         elif row is not root and (above or below):
             # At the end of a subtree, the indentation distinguishes a gap
             # inside the container from the gap after the entire container.
-            if key[0] == "group" and pos.x() >= rect.left() and all(k == "group" for k, _ in self._moving_sets):
+            if (key[0] in ("group", "geometry") and pos.x() >= rect.left()
+                    and all(k in ("group", "geometry") for k, _ in self._moving_sets)):
                 return self._gap(row, below)
             following = self.itemBelow(row)
             if below and (following is None or following.parent() is root):

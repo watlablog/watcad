@@ -87,7 +87,9 @@ def measurement_target(engine, ref):
     key = engine.object_key(ref)
     kind, ident = key[:2]
     if kind == "geometry":
-        return dict(kind=kind, id=ident)
+        from .scriptgeometry import selected_subpart
+        side = selected_subpart(engine, ref)
+        return dict(kind=kind, id=ident, **side)
     if kind == "plane":
         return dict(kind=kind, name=ident)
     if kind == "element":

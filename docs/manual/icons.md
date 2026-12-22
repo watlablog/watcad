@@ -42,7 +42,13 @@
 | [<img src="../assets/icons/extrude.png" alt="Extrude" width="32">](geometry.md) | [Extrude](geometry.md) | 輪郭を押し出して側面を作る |
 | [<img src="../assets/icons/revolve.png" alt="Revolve" width="32">](geometry.md) | [Revolve](geometry.md) | 曲線を軸のまわりに回転して面を作る |
 | [<img src="../assets/icons/fill.png" alt="Fill" width="32">](geometry.md) | [Fill](geometry.md) | 同じ平面にある閉じた輪郭から面を作る |
-| [<img src="../assets/icons/extract.png" alt="Extract" width="32">](geometry.md) | [Extract](geometry.md) | ソリッドやサーフェスの面を取り出す |
+| [<img src="../assets/icons/projection.png" alt="Projection" width="32">](shape-operations.md) | [Projection](shape-operations.md) | 点や曲線を平面や曲面に投影する |
+| [<img src="../assets/icons/intersection.png" alt="Intersection" width="32">](shape-operations.md) | [Intersection](shape-operations.md) | 立体の断面、面の交線、曲線の交点を作る |
+| [<img src="../assets/icons/boundary.png" alt="Boundary" width="32">](shape-operations.md) | [Boundary](shape-operations.md) | 外周や穴の輪郭、曲線の端点を取り出す |
+| [<img src="../assets/icons/extract.png" alt="Extract" width="32">](shape-operations.md) | [Extract](shape-operations.md) | 面、辺、点を取り出す。接線が連続する隣の面も指定可能 |
+| [<img src="../assets/icons/join.png" alt="Join" width="32">](shape-operations.md) | [Join](shape-operations.md) | 複数の曲線や面をつなぐ |
+| [<img src="../assets/icons/split.png" alt="Split" width="32">](shape-operations.md) | [Split](shape-operations.md) | 曲線やサーフェスを分割し、残す部分を選ぶ |
+| [<img src="../assets/icons/trim3d.png" alt="Trim" width="32">](shape-operations.md) | [Trim](shape-operations.md) | 交差する 2 本の曲線や 2 枚の面を互いに切り詰めてつなぐ |
 
 ## スケッチを描く · Sketcher
 

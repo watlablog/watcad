@@ -93,11 +93,12 @@ def test_point_point_from_solid_corners_never_rebuilds_the_solid(window, monkeyp
 
 
 def test_ok_reuses_pending_or_finished_preview_and_recovers_from_errors(window, monkeypatch):
-    from watcad.document import evaluate
+    from watcad.measurecache import MeasureCache
 
     w = window
     jobs = []
-    monkeypatch.setattr(w.kernel, "submit", lambda draft, callback, **kw: jobs.append((draft, callback)))
+    evaluate = MeasureCache().evaluate
+    monkeypatch.setattr(w.kernel, "extend_geometry", lambda draft, base, callback: jobs.append((draft, callback)))
     w.start_geometry("Point")
     command, panel = w.geometry_command, w.panel
     command.evaluate(automatic=True)
@@ -221,6 +222,13 @@ def test_open_surface_preview_groups_and_visibility(window):
     assert not w.viewport.geometry_layer.actors
     w.part_tree.set_visibility([("group",first)], True)
     assert set(w.viewport.geometry_layer.actors) == {sheet}
+    surface = w.viewport.geometry_layer.actors[sheet][0].prop
+    assert surface.color.hex_rgb == "#f5deb3"
+    assert surface.opacity == pytest.approx(.65)
+    w.appearance.apply({"color": "#4488cc"}, keys=[("geometry", sheet)])
+    assert surface.color.hex_rgb == "#4488cc"
+    w.appearance.apply(None, keys=[("geometry", sheet)])
+    assert surface.color.hex_rgb == "#f5deb3"
     w.appearance.apply({"transparency":45}, keys=[("group",first)])
     assert w.viewport.geometry_layer.actors[sheet][0].prop.opacity == pytest.approx(.55)
     edit_group(w, "move", ("geometry",sheet), first)

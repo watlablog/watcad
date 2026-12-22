@@ -43,6 +43,28 @@ uv run --locked --extra gui pytest -q tests/test_mdi.py tests/test_documents_gui
 画面での確認には [4穴プレートの作例](../manual/tutorial.md) を使います。
 10 mm の板を保存し、閉じて開き直してから板厚を 12 mm に変更します。貫通穴が残り、体積が約 70,642.832 mm³、重心が (50, 30, 6) mm になれば期待どおりです。
 
+## Extract・Join・Fill の応答時間を測る
+
+Mac のデスクトップで次のコマンドを実行します。標準の 4 穴プレートと、フィレットを 4 回加えた [Plate R1](../m24/Plate%20R1.watPart) を使います。元ファイルには書き込みません。
+
+```sh
+uv run --locked --extra gui python tools/benchmark_shapes.py
+```
+
+各プレートの上面を **Extract** で取り出し、面積が元のソリッドの上面と一致することを確認します。Plate R1 では `Tangent continuity` で 35 面を抽出し、元の表面積とも照合します。抽出を取り消した後、100 × 60 mm の矩形の 4 辺を **Join** で結合し、**Fill** で面を作ります。周長の期待値は 320 mm、面積は 6,000 mm² です。
+
+パネルが開いてから自動プレビューが出るまでと、`OK` を押してから確定するまでの時間を各 5 回の中央値で表示します。部品の読込時間と選択時間は含みません。
+
+### 再計算の範囲を確認する
+
+```sh
+uv run --locked --extra gui pytest -q tests/test_shapeset_fast_paths.py tests/test_geometry_incremental.py tests/test_shape_operations_gui.py tests/test_feature_preview_gui.py
+```
+
+ShapeSet の 16 コマンドで既存ソリッドを再利用し、全履歴を再計算した場合と結果が一致するかを調べます。形状の編集時は、その要素と依存先を更新します。後続のソリッドやスケッチに影響し得る変更や、計算済みの形状がメモリに残っていない場合は全履歴を再計算します。古いネイティブ拡張を使っている場合は[再ビルド](build.md#ネイティブ拡張を再ビルドする)が必要です。
+
+Pad・Pocket・Shaft・Groove・Edge Fillet・Chamfer のテストでは、入力を変えずに `Preview` から `OK` に進んだときの形状計算が 1 回で済むことも確認します。
+
 ## Measure Between の応答時間を測る
 
 Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R1.watPart) の上下面を各10回選びます。次のスクリプトは板厚が正確に 10 mm になることを確認し、2面目を選んでから結果欄を描画するまでの中央値と範囲を出力します。
@@ -79,6 +101,7 @@ uv run --locked --extra gui python tools/manual_assets.py --output .local/manual
 - `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、基準要素用の `geometryicons.geometry_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
 - `--geometry-only` を付けるとアイコンと[Plane、Spline、Extrude の設定画面](../manual/geometry.md)を出力します。
 - `--shapeset-only` ではアイコンと [PartBody 内にまとめた ShapeSet のツリー](../manual/geometry.md#shapeset-で整理する)を出力します。ツリーの親子関係を確認してから撮影します。
+- `--operations-only` では [ShapeSet での投影・交線・分割・トリム](../manual/shape-operations.md)の作例 4 枚とアイコンを出力します。
 - `--measures-only` を付けるとアイコンと[計測の画面](../manual/measure.md)を出力します。4穴プレートで距離、半径、面積、質量を検算し、保存して開き直した後も3件の計測が残ることを確認します。出力先に `Measures.watPart` がなければ、この作例も出力します。
 - 通常実行では新規 Part を作り、実際のスケッチ、加工、保存、再読込、板厚変更、Undo を実行します。保存ダイアログの返り値を一時ファイル名に置き換え、再読込にはそのパスを渡します。穴の中心と半径、外形、体積、重心、支持面の高さを照合します。最後に [Plate R1.watPart](../m24/Plate%20R1.watPart) を開き、黄色い通知を閉じて撮影します。
 - 出力した `icons/`、`tutorials/`、`screenshots/plate.png` を見比べ、変更が必要なファイルを [docs/assets](../assets/) の同じ相対位置に反映します。数値欄・ポップアップが欠けていないか、個人のパスが映り込んでいないか確認してください。

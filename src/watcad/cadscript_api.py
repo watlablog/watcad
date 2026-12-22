@@ -43,6 +43,15 @@ class Command:
                 if not re.fullmatch(r"[\w .-]{1,64}", label):
                     raise ValueError("Use 1–64 letters, digits, spaces, underscores, periods or hyphens.")
                 return label
+            if (key == "selected" and node.func.id in ("projection", "intersection", "boundary")
+                    and isinstance(node_value, (ast.List, ast.Tuple))):
+                # Repeated curve types have a coordinate suffix such as
+                # Point@1.000000,0.000000,0.000000. Never widen ordinary references.
+                if not 1 <= len(node_value.elts) <= MAX_ITEMS or not all(
+                        isinstance(v, ast.Constant) and type(v.value) is str
+                        and re.fullmatch(r"[a-zA-Z0-9_.@,-]{1,512}", v.value) for v in node_value.elts):
+                    raise ValueError("Use a list of result keys.")
+                return tuple(v.value for v in node_value.elts)
             return _literal(node_value, aliases=aliases)
 
         for name, value in zip(names, node.args):
@@ -115,6 +124,7 @@ COMMANDS = {
 MODULES = {
     "3D Geometry": (scriptgeometry, "平面|3D|基準|サーフェス|曲面|曲線|直線|空間|スプライン|円弧|接線|法線|点|幾何|グループ|"
                    "押し出し面|押出面|回転面|面の抽出|面を抽出|円周|円筒面|フィル|ワイヤ|"
+                   "投影|交線|交点|断面|境界|抽出|結合|分割|トリム|projection|intersection|boundary|extract|join|split|trim3d|"
                    "plane|surface|spline|curve|point3d|line3d|circle3d|arc3d|geometr|group|shapeset|シェイプセット"),
     "History": (scripthistory, "参照|親子|依存|複製|コピー|修復|削除|貼|消し|タブ|copy|paste|repair|replace|delete|parent|children"),
     "Sketch editing": (scriptsketch, "スケッチ|寸法|拘束|削除|補助|点|折れ線|トリム|移動|軸|sketch|trim|point|profile|edit|move|constraint"),
@@ -175,7 +185,11 @@ def reference(query=None):
                 lines.append("Use name = point3d(0,0,0) style only for new_group and 3D creation commands. "
                              "Use assigned names, sN, gID, tID, kID, XYZ triples or 'X','Y','Z','XY','YZ','ZX'. "
                              "Example: p1 = point3d(0,0,0) then l = line3d(method='point_direction',point=p1,"
-                             "direction='X',end=30). A profile is a curve, sketch ID, list, or omit for current sketch.")
+                             "direction='X',end=30). A profile is a curve, sketch ID, list, or omit for current sketch. "
+                             "Use sN for a picked component, edge or face. Omit selected for all results. "
+                             "For split/trim3d use keep or remove = list of XYZ points inside the regions. "
+                             "join/split/trim3d hide processed inputs unless keep_inputs=True. "
+                             "Example: sec = intersection('b0','XY') then rim = boundary(sec,mode='outer').")
             if title == "Sketcher":
                 lines.append(REFS)
             for name in names.split():

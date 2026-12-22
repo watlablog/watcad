@@ -162,6 +162,39 @@ def _requires_v2(model, operations):
                    for side in ("before", "after")))
 
 
+def _requires_v7(model, operations):
+    """Mixed ShapeSet ordering, derived curves and references to partial results."""
+    from .geohistory import OPERATIONS
+
+    def new_reference(value):
+        if isinstance(value, dict):
+            geometry = "geometry" in value or value.get("kind") == "geometry"
+            if geometry and value.keys() & {"component", "edge", "signature"}:
+                return True
+            if value.get("kind") == "geometry" and "face" in value:
+                return True
+            return "solid" in value or any(new_reference(v) for v in value.values())
+        return isinstance(value, list) and any(new_reference(v) for v in value)
+
+    def extended(item):
+        if not item:
+            return False
+        params = item.get("params", {})
+        return ("child_order" in item or item.get("kind") in OPERATIONS
+                or "elements" in params or "propagation" in params
+                or new_reference(params) or new_reference(item.get("targets")))
+
+    def expanded(definition):
+        return (bool(definition["name_counters"].keys() & OPERATIONS)
+                or any(extended(item) for collection in ("measures", "geometry_groups", "geometry_features")
+                       for item in definition.get(collection, ())))
+
+    return (expanded(model)
+            or any(expanded(b["pending"]["model"]) for b in model["bodies"] if "pending" in b)
+            or any(extended(t["before"]) or extended(t["after"])
+                   for op in operations for t in op["targets"] if t["kind"] in ("group", "geometry", "measure")))
+
+
 def _schema_version(model, operations, validation):
     """Old readers may only rebuild single connected, positive bodies in ID order."""
     from .document import BOOLEAN_KINDS, MEASURE_NAMES
@@ -176,6 +209,8 @@ def _schema_version(model, operations, validation):
                 or any((f.get(key) or {}).get("kind") == "geometry" for f in definition["features"]
                        for key in ("direction_ref", "axis_ref")))
 
+    if _requires_v7(model, operations):
+        return 7
     if (construction(model)
             or any(construction(b["pending"]["model"]) for b in model["bodies"] if "pending" in b)
             or any(t["kind"] in ("geometry", "group", "tree") for op in operations for t in op["targets"])):

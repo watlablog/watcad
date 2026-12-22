@@ -62,7 +62,7 @@ class _DocumentArea(QMdiArea):
         if self.subWindowList():
             return
         view = self.viewport()
-        bounds = QSize(min(480, round(view.width() * .30)), view.height())
+        bounds = QSize(min(960, round(view.width() * .60)), view.height())
         # Apply opacity once to the complete logo, including the overlapping letters.
         image = self._logo.pixmap(bounds, view.devicePixelRatioF())
         size = image.deviceIndependentSize()

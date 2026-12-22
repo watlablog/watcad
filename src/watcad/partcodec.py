@@ -164,7 +164,19 @@ def _measure_target(target, fixed, limit):
     if "hit" in target:
         _vector(target["hit"], 3)
     if kind == "geometry":
-        _fields(target, "kind id", "hit")
+        _fields(target, "kind id", "hit component edge face role signature")
+        if "signature" in target:
+            _require("edge" in target or "face" in target)
+            _name(target["signature"])
+        _require(len({"component", "edge", "face"}.intersection(target)) <= 1)
+        if "component" in target:
+            _name(target["component"])
+        if "edge" in target:
+            _integer(target["edge"], 0)
+        if "face" in target:
+            _integer(target["face"], 0)
+        if "role" in target:
+            _require("edge" in target and target["role"] in ("start", "end"))
         _require(_integer(target["id"]) < limit)
     elif kind == "sketch":
         _fields(target, "kind id ref", "hit")
@@ -650,19 +662,40 @@ def _construction(item):
         if method == "on_surface":
             allowed.add("point")
     _require(params.keys() <= allowed, "Unsupported construction parameters.")
+    from .geohistory import sheet_refs
+    for ref in sheet_refs(params):
+        _integer(ref["geometry"])
+        _require(len(ref.keys() & {"edge", "face", "component"}) == 1)
+        _integer(ref["face"] if "face" in ref else ref["edge"], 0)
+        if "signature" in ref:
+            _name(ref["signature"])
     for key, value in params.items():
         if key == "basis_hint":
             _frame(value)
         elif key == "picked_xyz":
             _vector(value, 3)
-        elif key in ("symmetric", "reverse", "project", "closed"):
+        elif key in ("symmetric", "reverse", "project", "closed", "other", "other2", "both", "keep_inputs",
+                     "connectivity", "manifold", "tangency", "nearest"):
             _require(type(value) is bool)
         elif key in ("face", "solution"):
             _integer(value, 0 if key == "face" else 1)
+        elif key == "mode":
+            _require(value in ("all", "inner", "outer", "complete", "none", "point", "tangent"))
+        elif key == "propagation":
+            _require(value in ("none", "tangent"))
+        elif key in ("keep", "remove"):
+            for point in _array(value):
+                _vector(point, 3)
+        elif key == "selected":
+            for choice in _array(value):
+                _name(choice)
+        elif key in ("elements", "projected"):
+            _require(_array(value) and all(isinstance(v, (str, dict)) for v in value))
         elif key in ("points", "lines", "planes"):
             _array(value)
         elif key in ("profile", "center", "point", "origin", "plane", "line", "direction", "axis",
-                     "curve", "surface", "start_tangent", "end_tangent", "upto"):
+                     "curve", "surface", "start_tangent", "end_tangent", "upto", "target", "cutter",
+                     "support", "first", "second", "source"):
             _require(isinstance(value, (str, dict, list)))
         elif key != "method":
             _number(value)
@@ -714,7 +747,7 @@ def _decode_definition(name, model, appearance, solids, *, pending):
             items = document.geometry_groups if groups else document.geometry_features
             for obj in _array(items):
                 _fields(obj, "id name parent_id" if groups else "id name kind group_id params",
-                        "body_id" if groups else "")
+                        "body_id child_order" if groups else "")
                 ids.append(_integer(obj["id"]))
                 _name(obj["name"])
                 if groups:
@@ -722,6 +755,11 @@ def _decode_definition(name, model, appearance, solids, *, pending):
                         _integer(obj["parent_id"])
                     if "body_id" in obj:
                         _integer(obj["body_id"], 0)
+                    if "child_order" in obj:
+                        _require(_array(obj["child_order"]), "Invalid ShapeSet order.")
+                        for identifier in obj["child_order"]:
+                            _integer(identifier)
+                        document.group_children(obj["id"])
                 else:
                     _integer(obj["group_id"])
                     _construction(obj)
@@ -839,6 +877,16 @@ def _geometry_signature(snapshot):
             path = g["points"]
             for idx in (0, len(path)//2, -1):
                 values.extend(path[idx])
+        if "components" in g:
+            values.append(len(g["components"]))
+            for component in g["components"]:
+                segments = component.get("parts", [component])
+                values.append(len(segments))
+                for piece in segments:
+                    values.append(piece.get("length", 0.))
+                    path = piece.get("points", [piece.get("point")])
+                    for point in (path[0], path[len(path)//2], path[-1]):
+                        values.extend(point)
         if "mesh" in g:
             p = np.asarray(g["mesh"]["points"])
             values.extend(p.min(axis=0))

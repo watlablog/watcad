@@ -90,6 +90,10 @@ def keep_frame(frame, basis_hint):
 def isolate(value):
     """Recover independent, editable inputs without using display samples."""
     kind = value["kind"]
+    if "components" in value:
+        # A derived feature has its own defining command. Replacing just its
+        # parameters with a primitive would leave a mismatched history entry.
+        return None
     if kind == "Point":
         return dict(method="coordinates", **dict(zip("xyz", value["point"])))
     if kind == "Plane":
@@ -199,6 +203,13 @@ def _fraction(t):
 def _sample(g, t):
     """Return position and unit tangent at normalized arc length t."""
     t = _fraction(t)
+    if g["kind"] == "Composite":
+        remaining = t * g["length"]
+        for section in g["parts"]:
+            if remaining <= section["length"]:
+                return _sample(section, remaining / section["length"])
+            remaining -= section["length"]
+        return _sample(g["parts"][-1], 1.)
     if g["kind"] == "Line":
         a, b = map(_xyz, g["points"])
         return a + t * (b-a), _unit(b-a)
@@ -315,6 +326,11 @@ def _solid(snapshot, ref):
         o, u, v, stop = _basis(g)
         return _circular(kind.title(), _frame(o, np.cross(u, v), u), g["radius"], 0.,
                          min(360., math.degrees(stop)))
+    if ref["kind"] == "edge" and ref["body"] in snapshot.get("exports", {}):
+        from .shapeops import _solid_edge, _edge_curve
+        resolver = _Resolver({}, snapshot)
+        source, edge = _solid_edge(resolver, ref)
+        return _edge_curve(resolver, source, edge)
     raise ValueError("Select a straight or circular edge.")
 
 
@@ -362,6 +378,9 @@ class _Resolver:
             if key not in self.geometries:
                 raise ValueError("The referenced geometry is missing or occurs later in history.")
             g = self.geometries[key]
+            if "component" in ref or "edge" in ref:
+                from .shapeops import subelement
+                g = subelement(self, g, ref)
             if g["kind"] in SURFACES:
                 index = ref.get("face", 0)
                 if type(index) is not int or not 0 <= index < len(g["faces"]):
@@ -373,6 +392,9 @@ class _Resolver:
                         if field in patch:
                             g[field] = patch[field]
             return g
+        if "solid" in ref:
+            return dict(kind="Solid", body=ref["solid"],
+                        spec=dict(kind="Solid", solid=self.snapshot["exports"][ref["solid"]]["data"]))
         if "global" in ref:
             name = ref["global"]
             if name not in ("X", "Y", "Z"):
@@ -423,6 +445,11 @@ class _Resolver:
 
     def curve(self, ref):
         g = self.get(ref)
+        if g["kind"] == "Composite":
+            from .shapeops import _curves
+            if len(g.get("components", ())) > 1:
+                raise ValueError("Select one continuous contour in the 3D view.")
+            return dict(g, points=[x for c in _curves(g) for x in c["points"]])
         if g["kind"] not in CURVES:
             raise ValueError("Select a line, circle, arc or spline.")
         return g
@@ -734,10 +761,13 @@ class _Resolver:
             if isinstance(ref, dict) and "sketch" in ref:
                 curves.extend(_sketch_curves(self.snapshot, ref))
             else:
-                curves.append(self.curve(ref))
+                from .shapeops import parts
+                curves.extend(parts(self.get(ref)))
         if not curves:
             raise ValueError("Select at least one profile curve.")
         for g in curves:
+            if g["kind"] not in CURVES:
+                raise ValueError("Select a profile curve.")
             if g["kind"] == "Spline":
                 yield g["spec"]
             elif g["kind"] == "Line":
@@ -745,13 +775,25 @@ class _Resolver:
             else:
                 yield {k: g[k] for k in ("kind", "frame", "radius", "start", "end")}
 
-    def make_surface(self, kind, p):
+    def surface_data(self, spec, source_body=None):
+        """Supply exact integrals only for uncut faces of one source solid."""
         from . import _watcad_native
+        if source_body is not None:
+            body = self.snapshot["bodies"][source_body]
+            faces = body["measure_items"]["face"]
+            indices = (s["face"] for s in spec.get("surfaces", (spec,)))
+            # Keep the hints out of stored definitions and nested operations.
+            spec = dict(spec, source_faces={i: faces[i] for i in indices})
+        return _watcad_native.surface3d(spec)
+
+    def make_surface(self, kind, p):
+        source_body = None
         spec = dict(kind=kind)
         if kind == "Extract":
             g = self.get(p["surface"])
             source = self._sheet_spec(g)
             if g["kind"] == "Face":
+                source_body = g["body"]
                 spec = source
             else:
                 spec.update(source=source, face=p.get("face", g.get("patch", 0)))
@@ -769,14 +811,14 @@ class _Resolver:
                 if not ANGLE_TOL < abs(angle) <= 360.:
                     raise ValueError("Enter a sweep of up to 360 degrees.")
                 spec.update(axis=dict(o=o.tolist(), d=d.tolist()), angle=angle)
-        result = _watcad_native.surface3d(spec)
+        result = self.surface_data(spec, source_body)
         if _number(result["area"]) <= 0:
             raise ValueError("The resulting surface has no area.")
         faces = result["faces"]
         if faces and all("centroid" in f for f in faces):
             result["centroid"] = np.average([f["centroid"] for f in faces], axis=0,
                                             weights=[f["area"] for f in faces]).tolist()
-        if kind != "Extract":
+        if kind != "Extract" and not any("resolved" in c for c in spec["curves"]):
             result["definition"] = spec
         return dict(result, kind=kind, spec=spec)
 
@@ -819,6 +861,10 @@ def resolve(item, geometries, snapshot):
             return r.make_circle(kind, p)
         if kind == "Spline":
             return r.make_spline(p)
+        from .geohistory import OPERATIONS
+        if kind in OPERATIONS or kind == "Extract" and "elements" in p:
+            from .shapeops import compute
+            return compute(r, kind, p)
         if kind in SURFACES:
             return r.make_surface(kind, p)
         raise ValueError("Unknown geometry type.")

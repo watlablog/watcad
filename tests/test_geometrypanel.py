@@ -39,7 +39,8 @@ def test_all_construction_modes_and_icons(create):
             panel.method.setCurrentIndex(i)
             assert panel.params["method"] == method
             assert panel.minimumSizeHint().width() <= panel.width()
-    for kind in (*METHODS, "ShapeSet", "Spline", "Extrude", "Revolve", "Fill", "Extract"):
+    for kind in (*METHODS, "ShapeSet", "Spline", "Extrude", "Revolve", "Fill", "Extract",
+                 "Projection", "Intersection", "Boundary", "Join", "Split", "Trim"):
         assert not geometry_icon(kind).isNull()
 
 
@@ -167,3 +168,12 @@ def test_edit_single_profile_references(create, kind):
     assert panel.params["profile"] == [{"geometry": 6}]
     assert panel.pick({"geometry": 12}, "Arc", "Arc.2")
     assert panel.params["profile"] == [{"geometry": 6}, {"geometry": 12}]
+
+
+
+def test_reselecting_a_saved_edge_toggles_it_off(create):
+    panel = create("Extract", {"elements": [{"geometry": 3, "edge": 0, "signature": "1/4/line/"}]},
+                   editing=True)
+    assert panel.pick({"geometry": 3, "edge": 0}, "edge")
+    assert not panel.params["elements"]
+    assert not panel.ok.isEnabled()

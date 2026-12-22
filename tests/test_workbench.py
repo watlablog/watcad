@@ -51,11 +51,12 @@ def test_english_sample_tree_and_transparent_overlay(window):
     insert = next(action.menu() for action in window.menuBar().actions() if action.text() == "Insert")
     assert insert.actions() == [window.body_action, window.group_action]
     tools = window.part_toolbar.actions()
-    assert len(tools) == 8 and tools[0] == window.sketch_action
+    assert len(tools) == 10 and tools[0] == window.sketch_action
     assert tools[4].isSeparator()
     assert [window.part_toolbar.widgetForAction(t) for t in tools[5:]] == [
         palette.opener for palette in window.geometry_palettes]
-    assert [p.opener.toolTip() for p in window.geometry_palettes] == ["Plane", "Circle", "Extrude"]
+    assert [p.opener.toolTip() for p in window.geometry_palettes] == [
+        "Plane", "Circle", "Projection", "Extrude", "Join"]
     assert window.part_toolbar.widgetForAction(tools[3]) is window.boolean_palette.opener
     assert window.boolean_palette.opener.toolTip() == "Add"
     assert window.part_toolbar.widgetForAction(tools[2]) is window.dressup_palette.opener

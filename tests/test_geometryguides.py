@@ -105,7 +105,7 @@ def test_nested_preview_restores_the_last_accepted_draft(window):
 
     w = window
     w.history = SimpleNamespace(document=PartDocument())
-    w.visible_snapshot = evaluate(w.history.document)
+    w.history.snapshot = w.visible_snapshot = evaluate(w.history.document)
     layer = w.viewport.geometry_layer
 
     def show_layer(doc, snapshot, *args, **kwargs):

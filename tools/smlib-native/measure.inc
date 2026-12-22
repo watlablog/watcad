@@ -101,13 +101,36 @@ void curved_face(SmSurface* surface, py::dict& item)
 }
 
 py::dict face_item(SmFace* face, const py::dict& metadata,
-                   const std::unordered_map<SmEdge*, double>& lengths)
+                   const std::unordered_map<SmEdge*, double>& lengths,
+                   const py::dict& source = py::dict())
 {
     py::dict item;
+    SmTArray<SmEdge*> boundary;
+    face->GetEdges(boundary);
+    double perimeter = 0.;
+    bool complete = true;
+    for (auto* edge : boundary)
+    {
+        if (edge->IsSeam()) continue;
+        const auto it = lengths.find(edge);
+        if (it == lengths.end()) { complete = false; break; }
+        perimeter += it->second;
+    }
+    if (complete) item["perimeter"] = perimeter;
+
+    // Integration of trimmed cylindrical faces can dominate the whole
+    // preview. Reuse the confirmed integral only on an unchanged boundary.
     double area;
     SmPoint3d centroid;
-    if (SmApiFaceComputeCentroid(face, 1e-7, area, centroid) == SM_SUCCESS
-        && std::isfinite(area) && finite(xyz(centroid)))
+    if (complete && source.contains("centroid") && source.contains("area") && source.contains("perimeter")
+        && std::abs(perimeter - source["perimeter"].cast<double>()) <= 1.e-8
+        && metadata["planar"].cast<bool>() == (source["kind"].cast<std::string>() == "plane"))
+    {
+        item["area"] = source["area"].cast<double>();
+        item["centroid"] = source["centroid"].cast<Point>();
+    }
+    else if (SmApiFaceComputeCentroid(face, 1e-7, area, centroid) == SM_SUCCESS
+             && std::isfinite(area) && finite(xyz(centroid)))
     {
         item["area"] = area;
         item["centroid"] = xyz(centroid);
@@ -120,17 +143,6 @@ py::dict face_item(SmFace* face, const py::dict& metadata,
         item["origin"] = frame.o;
     }
     else curved_face(face->GetSurface(), item);
-    SmTArray<SmEdge*> boundary;
-    face->GetEdges(boundary);
-    double perimeter = 0;
-    for (auto* edge : boundary)
-    {
-        if (edge->IsSeam()) continue;
-        const auto it = lengths.find(edge);
-        if (it == lengths.end()) return item;
-        perimeter += it->second;
-    }
-    item["perimeter"] = perimeter;
     return item;
 }
 

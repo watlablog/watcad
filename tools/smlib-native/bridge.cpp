@@ -347,20 +347,28 @@ BrepOwner read_brep(const std::string& path)
 
 #include "modeler.inc"
 #include "sheets.inc"
+#include "wire.inc"
 } // namespace
 
 PYBIND11_MODULE(_watcad_native, m)
 {
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
+    py::class_<sheets::ResolvedCurve>(m, "_ResolvedCurve");
+    m.def("wire_boundaries", &sheets::boundaries);
+    m.def("wire_piece", &sheets::curve_piece);
+    m.def("wire_intersect", &sheets::intersect_shapes);
+    m.def("wire_project", &sheets::project_wire);
     m.def("spline3d", &sheets::spline3d, py::arg("spec"));
     m.def("spline_sample", &sheets::spline_sample, py::arg("spec"), py::arg("ratio"));
+    m.def("surface_regions", &sheets::surface_regions, py::arg("spec"));
     m.def("surface3d", &sheets::surface3d, py::arg("spec"));
     m.def("surface_sample", &sheets::surface_sample, py::arg("spec"), py::arg("uv") = py::none(),
           py::arg("point") = py::none(), py::arg("face") = 0);
     py::class_<MeasureContext>(m, "MeasureContext")
         .def(py::init<>())
         .def_property_readonly("ready", &MeasureContext::ready)
+        .def("sheet_support", &MeasureContext::sheet_support, py::arg("owner"))
         .def("solve_pairs", &MeasureContext::solve_pairs, py::arg("requests"));
     m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"),
           py::arg("resolve_dressup") = py::none(), py::arg("export_bodies") = py::tuple(),

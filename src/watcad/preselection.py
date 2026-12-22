@@ -29,6 +29,7 @@ class Preselection(QObject):
         self.tree = window.tree
         self.sketches = window.sketch_display
         self.hovered = self.cells = self.actor = self.plane = None
+        self.hover_part = None
         self.error = ""
         for widget in (self.view.interactor, self.tree.viewport()):
             widget.installEventFilter(self)
@@ -41,6 +42,8 @@ class Preselection(QObject):
 
     def _side(self, key, x, y):
         """An adjacent face under the pointer defines Length 1, when available."""
+        if key[0] == "geometry":
+            return self.view.geometry_layer.last_part
         if key[0] != "edge":
             return None
         boundary = self.view.snapshot["boundary_refs"][key[1]]
@@ -62,7 +65,9 @@ class Preselection(QObject):
                 return ("sketch", sid)
         layer = getattr(self.view, "geometry_layer", None)
         candidate = layer.pick(x, y, mode) if layer else None
-        if candidate and layer.values[candidate[0]]["kind"] in ("Point", "Line", "Circle", "Arc", "Spline"):
+        if candidate and (layer.values[candidate[0]]["kind"] in (
+                "Point", "Line", "Circle", "Arc", "Spline", "Composite")
+                or layer.last_part and layer.last_part[0] == "edge"):
             return ("geometry", candidate[0])
         hit = self.view.pick(x, y, mode)
         if candidate and (hit is None or hit.kind == "face"):
@@ -106,6 +111,9 @@ class Preselection(QObject):
             label = self.window.point_label(index)
         elif kind in ("plane", "geometry"):
             label = row.text(0) if row else "Geometry"
+            if self.hover_part:
+                from .geometryview import subpart_label
+                label += " · " + subpart_label(self.hover_part, self.view.geometry_layer.values.get(index))
         elif kind == "body":
             if "pending" in self.window.history.document.body(index):
                 return row.text(0) + "  —  Double-click to review the errors and repair references."
@@ -127,10 +135,10 @@ class Preselection(QObject):
     def _highlight(self, key, color):
         kind, index = key
         view = self.view
-        if self.window.part_selection.contains(key):
+        if self.window.part_selection.contains(key, self.hover_part):
             return
         if kind == "geometry":
-            view.geometry_layer.hover(index)
+            view.geometry_layer.hover(index, self.hover_part)
         elif kind == "sketch":
             self.sketches.hover(index, render=False)
         elif kind == "plane" and self.window.selected_key != key and view.datums[index].visibility:
@@ -159,6 +167,8 @@ class Preselection(QObject):
         command = self.window.dressup_command
         if command:
             command.overlay.clear_hover()
+        if self.window.geometry_command and self.view.geometry_layer:
+            self.view.geometry_layer.hover_result(None)
         if self.hovered is None:
             return
         kind, index = self.hovered
@@ -179,18 +189,20 @@ class Preselection(QObject):
             view.set_tool_cursor(None)
         self.error = ""
         self.hovered = self.cells = self.actor = self.plane = None
+        self.hover_part = None
         self.tree.set_preselection(None)
         self.window.hint(self, None)
         if render:
             view.render()
 
-    def _hover(self, key):
-        if self.hovered == key:
+    def _hover(self, key, part=None):
+        if self.hovered == key and part == self.hover_part:
             return
         self.clear(render=key is None)
         if key is None:
             return
         self.hovered = key
+        self.hover_part = part
         self.generation = self.view.generation
         message = ""
         if self.window.dressup_command:
@@ -223,6 +235,10 @@ class Preselection(QObject):
             return True
         geometry = getattr(self.window, "geometry_command", None)
         if geometry and getattr(geometry, "guides", None) and geometry.guides.click(x, y):
+            return True
+        if geometry and (index := geometry.result_at(x, y)) is not None:
+            self.clear()
+            self.window.panel.results.toggle(index)
             return True
         key = self._pick(x, y)
         self.clear()
@@ -271,7 +287,7 @@ class Preselection(QObject):
                     and self.window.state == "Idle" and self._active()):
                 key = self._pick(event.position().x(), event.position().y())
                 if key and key[0] == "geometry":
-                    self.window.start_geometry(self.view.geometry_layer.values[key[1]]["kind"], key[1])
+                    self.window.start_geometry(self.window.history.document.geometry(key[1])["kind"], key[1])
                     return True
                 if key and key[0] == "sketch":
                     self.window._open_sketch(None, key[1])
@@ -292,6 +308,14 @@ class Preselection(QObject):
                 self._hover(self._tree_pick(event.position().toPoint()))
             else:
                 x, y = event.position().x(), event.position().y()
+                geometry = self.window.geometry_command
+                if geometry:
+                    index = geometry.result_at(x, y)
+                    if index is not None and self.hovered:
+                        self.clear()
+                    self.view.geometry_layer.hover_result(index)
+                    if index is not None:
+                        return False
                 if command and command.overlay.hit(x, y) is not None:
                     if self.hovered:
                         self.clear()
@@ -299,5 +323,7 @@ class Preselection(QObject):
                 else:
                     if command:
                         command.overlay.clear_hover()
-                    self._hover(self._pick(x, y))
+                    key = self._pick(x, y)
+                    part = self.view.geometry_layer.last_part if key and key[0] == "geometry" else None
+                    self._hover(key, part)
         return False

@@ -501,7 +501,8 @@ class ModelBridge(QObject):
             task.running = True
             self.timeout.start()
             w.statusBar().showMessage("Building and verifying geometry…")
-            generation = part.history.snapshot.get("_measure_token") if part else None
+            snapshot = part.history.snapshot if part else {}
+            generation = snapshot.get("_measure_token") or snapshot.get("_solid_token")
             w.kernel.script(task.document, code, lambda value, error: self._result(task, code, defaults, value, error),
                             new=not part, body_id=task.owner, selection=task.selection, rebuild=rebuild,
                             intent=intent, documents=documents, overrides=task.overrides, generation=generation)
