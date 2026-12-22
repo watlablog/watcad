@@ -5,9 +5,10 @@ import math
 from .cadscript_api import _cmd, parse
 from .document import KINDS, DRESS_UP_KINDS, BOOLEAN_KINDS
 from .viewdata import VIEW_MODES
+from .geohistory import KINDS as GEOMETRY_KINDS
 
 
-PANELS = (*KINDS, *DRESS_UP_KINDS, *BOOLEAN_KINDS, "Sketch", "MeasureBetween", "MeasureItem",
+PANELS = (*KINDS, *GEOMETRY_KINDS, *DRESS_UP_KINDS, *BOOLEAN_KINDS, "Sketch", "MeasureBetween", "MeasureItem",
           "MeasureInertia", "Properties", "Parents", "Edit", "Repair", "RebuildDetails", "Console")
 CAMERAS = ("iso", "top", "bottom", "left", "right", "front", "back", "fit", "normal")
 LAYOUTS = ("tabs", "windowed", "horizontal", "vertical", "tile", "minimize", "maximize", "restore")
@@ -20,7 +21,7 @@ COMMANDS = {
     "view": _cmd("name", ", ".join(CAMERAS)),
     "style": _cmd("name", ", ".join(VIEW_MODES)),
     "select": _cmd("refs", "Select ordered sN or tree references. None clears.", refs=None),
-    "visibility": _cmd("refs visible", "Show/hide Body, sketch, datum plane or tree."),
+    "visibility": _cmd("refs visible", "Show/hide Body, sketch, datum plane, geometry, ShapeSet or tree."),
     "selection_mode": _cmd("name", "all, face, edge, point"),
     "layout": _cmd("name", ", ".join(LAYOUTS)),
     "activate": _cmd("", "Activate the target Part."),
@@ -112,9 +113,10 @@ def resolve(calls, doc, owner, aliases, selection, snapshot):
         kind, ident = key[:2]
         if kind in ("face", "edge", "point") and key not in snapshot["topology_keys"][kind]:
             raise ValueError("A selected element no longer exists.")
-        if kind in ("body", "feature", "sketch", "measure", "element"):
+        if kind in ("body", "feature", "sketch", "measure", "element", "geometry", "group"):
             table = {"body": doc.bodies, "feature": doc.features, "sketch": doc.sketches,
-                     "measure": doc.measures, "element": doc.sketches}[kind]
+                     "measure": doc.measures, "element": doc.sketches,
+                     "geometry": doc.geometry_features, "group": doc.geometry_groups}[kind]
             if not any(item["id"] == ident for item in table):
                 raise ValueError(f"Target {ref} no longer exists.")
         return key
@@ -126,14 +128,14 @@ def resolve(calls, doc, owner, aliases, selection, snapshot):
                 continue
             a["keys"] = [key_for(n) for n in a["refs"]]
             for key in a["keys"]:
-                if c.name == "visibility" and key[0] not in ("body", "sketch", "plane"):
+                if c.name == "visibility" and key[0] not in ("body", "sketch", "plane", "group", "geometry"):
                     raise ValueError("Show or hide a body, sketch, plane or tree. Use edit_measure for a saved measure.")
         if c.name == "panel":
             key = key_for(a["target"]) if a["target"] else None
-            kinds = {"Edit": ("sketch", "feature", "measure", "body", "part"),
+            kinds = {"Edit": ("sketch", "feature", "measure", "body", "part", "geometry"),
                      "Repair": ("body",), "RebuildDetails": ("feature",),
-                     "Parents": ("body", "sketch", "feature", "plane", "measure"),
-                     "Properties": ("part", "body", "sketch", "feature", "measure")}
+                     "Parents": ("body", "sketch", "feature", "plane", "measure", "geometry", "group"),
+                     "Properties": ("part", "body", "sketch", "feature", "measure", "geometry", "group")}
             if a["name"] in kinds:
                 if a["name"] == "Properties" and not key:
                     key = ("part", None)
@@ -169,6 +171,8 @@ def panel(w, name, key, detail=None):
         select(w, [key])
     if name == "Sketch":
         w.start_sketch()
+    elif name in GEOMETRY_KINDS:
+        w.start_geometry(name)
     elif name == "Edit":
         w._edit_item(w.items[key])
     elif name == "Parents":
@@ -178,7 +182,7 @@ def panel(w, name, key, detail=None):
     elif name == "Repair":
         w.body_commands.repair(key[1])
     elif name == "Properties":
-        if key and key[0] in ("feature", "sketch", "measure"):
+        if key and key[0] in ("feature", "sketch", "measure", "geometry", "group"):
             from .codeconsole import element_properties
             element_properties(w, key)
         else:

@@ -17,12 +17,14 @@ MAX_CODE_BYTES = 16_384
 _ROLE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_.:-]{0,95}")
 _DIGEST = re.compile(r"#[0-9a-f]{64}")
 _KINDS = {1: ("sketch", "feature"), 2: ("sketch", "feature", "body", "measure")}
+_KINDS[3] = (*_KINDS[2], "geometry", "group")
 
 
 def _objects(document):
     return {(kind, item["id"]): item
             for kind, group in (("sketch", document.sketches), ("feature", document.features),
-                                ("body", document.bodies), ("measure", document.measures))
+                                ("body", document.bodies), ("measure", document.measures),
+                                ("geometry", document.geometry_features), ("group", document.geometry_groups))
             for item in group}
 
 
@@ -33,7 +35,7 @@ def _key(binding):
 def _owner(kind, item):
     # A Body is its own copy unit. Measurements belong to the Part, never a
     # single Body, even when all their targets happen to be on that Body.
-    if kind == "measure":
+    if kind in ("measure", "geometry", "group"):
         return 0
     return item["id"] if kind == "body" else item.get("body_id", 0)
 
@@ -48,6 +50,10 @@ def _fingerprint(value):
 
 def _values(kind, item):
     from .partcodec import _plain
+    if kind == "geometry":
+        return {k: _fingerprint(_plain(v)) for k, v in {"kind": item["kind"], **item["params"]}.items()}
+    if kind == "group":
+        return {"parent_id": item["parent_id"], "body_id": item.get("body_id")}
     if kind == "body":
         # Do not include a pending body's nested source text in its fingerprint.
         return {"pending": "pending" in item}
@@ -108,13 +114,13 @@ def _check_version(source, document, objects, *, live=False):
         _require(type(output["id"]) is int and key in keys and type(output["body_id"]) is int
                  and 0 <= output["body_id"] < document.next_id)
         keys.remove(key)
-        if key[0] in ("body", "measure"):
+        if key[0] in ("body", "measure", "geometry", "group"):
             _require(output["body_id"] == _owner(key[0], output))
         # Deleted outputs are retained for provenance, never rebound by name.
         if key in objects:
             _require(_owner(key[0], objects[key]) == output["body_id"])
         else:
-            _require(not live and all((kind, key[1]) not in objects for kind in _KINDS[2]))
+            _require(not live and all((kind, key[1]) not in objects for kind in _KINDS[3]))
         _require(isinstance(output["values"], dict) and output["values"])
         for name, value in output["values"].items():
             _require(isinstance(name, str) and _ROLE.fullmatch(name)
@@ -137,7 +143,7 @@ def validate(document):
 
 def _retain_manual(baseline, before, after, key, changed):
     """Carry hand edits through a script edit that leaves those fields alone."""
-    prefix = ("k" if key[0] == "sketch" else "f") + str(key[1]) + "."
+    prefix = {"sketch": "k", "geometry": "g"}.get(key[0], "f") + str(key[1]) + "."
     for field in before.keys() | baseline.keys():
         if prefix + field in changed or before.get(field) != after.get(field):
             continue
@@ -184,7 +190,8 @@ def add_version(history, document, source):
         if previous:
             _retain_manual(baseline[key], _values(key[0], old[key]), values, key, changed)
         outputs.append(dict(kind=key[0], id=key[1], body_id=_owner(key[0], item), values=values))
-    record = dict(source_id=ident, version=number + 1, api_version=2, code=source["code"],
+    api = 3 if any(k[0] in ("geometry", "group") for k in keys) else 2
+    record = dict(source_id=ident, version=number + 1, api_version=api, code=source["code"],
                   origin=source["origin"], bindings=bindings, outputs=outputs, partial=False)
     _check_version(record, document, objects, live=True)
     document.source_versions.append(record)
@@ -228,7 +235,7 @@ def sources(history, key=None):
     for source, *previous in versions.values():
         outputs = source["outputs"]
         if key and key[0] != "part" and not any(
-                key == _key(o) or (o["kind"] != "measure" and key == ("body", o["body_id"]))
+                key == _key(o) or (o["kind"] in ("feature", "sketch") and key == ("body", o["body_id"]))
                 for o in outputs):
             continue
         missing, mixed, changes = source["partial"], False, []

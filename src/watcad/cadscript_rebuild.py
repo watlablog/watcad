@@ -6,7 +6,7 @@ stores both the document ID and, where needed, the sketch-local ID.
 
 import math
 
-from . import sketch as sk
+from . import sketch as sk, scriptgeometry
 from .cadscript import _driving, _edit_field, _SWEEPS
 from .codehistory import _objects, _owner
 
@@ -75,7 +75,7 @@ def _bindings(engine, line, records, objects, *, editable):
         item = objects.get((kind, ident))
         if item is None or "pending" in item:
             raise ValueError("A source output is missing or unresolved.")
-        if kind != "measure":
+        if kind not in ("measure", "geometry", "group"):
             engine.activate(_owner(kind, item))
         role, _, suffix = binding["role"].partition(":")
         if editable and role == "removed":
@@ -144,6 +144,11 @@ def update(engine, old_calls, new_calls, records):
         if old.name != name:
             raise ValueError("Cannot replace a call in Rebuild.")
         edits = {key: v for key, v in args.items() if v != old.args[key]}
+        if name in scriptgeometry.CREATE or name == "set_geometry":
+            roles = _bindings(engine, old.line, records, objects, editable=bool(edits))
+            if edits:
+                scriptgeometry.rebuild(engine, old, new, roles, edits)
+            continue
         if any(not _numeric_change(name, k, old.args[k], v) for k, v in edits.items()):
             raise ValueError("Rebuild only changes numeric dimensions. Keep the references and modes.")
         # Steps such as use_body() and transient queries produce no persisted

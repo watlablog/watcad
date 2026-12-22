@@ -45,6 +45,9 @@ def topology_key(snapshot, kind, index):
 
 def source_geometry(snapshot, kind, index):
     """World geometry of one real 3D boundary or corner, never mesh samples."""
+    if kind == "geometry":
+        from .geohistory import projection
+        return projection(snapshot["geometries"][index])
     if kind not in ("edge", "point") or topology_key(snapshot, kind, index) is None:
         raise ValueError("This element has no unique 3D reference.")
     if kind == "point":
@@ -93,6 +96,8 @@ def _project(frame, source, center):
 
 def external_candidate(snapshot, frame, kind, index, *, center=False):
     source = source_geometry(snapshot, kind, index)
+    if kind == "geometry":
+        return {"key": ("geometry", index), "center": center, "geometry": _project(frame, source, center)}
     return {"key": topology_key(snapshot, kind, index), "center": center,
             "geometry": _project(frame, source, center)}
 
@@ -127,12 +132,18 @@ def prune(sketch):
 
 def feature_ids(record):
     """A single edge or vertex may have parents in several operations."""
+    if record.get("key") and record["key"][0] == "geometry":
+        return set()
     return {fid for fid, role in record["key"][3]} if record.get("key") else set()
 
 
 def validate_sources(sketch, owners, ranks):
     for identifier, record in sketch.get("external_refs", {}).items():
         if record.get("isolated"):
+            continue
+        if record.get("key") and record["key"][0] == "geometry":
+            if ranks.get(record["key"][1], len(ranks)) >= ranks[sketch["id"]]:
+                raise ValueError("Choose an earlier construction element for projection.")
             continue
         ids = feature_ids(record)
         if (not ids or any(fid not in owners or ranks[fid] >= ranks[sketch["id"]]
@@ -142,6 +153,9 @@ def validate_sources(sketch, owners, ranks):
 
 
 def support_frame(snapshot, support):
+    if "geometry" in support:
+        from .geohistory import plane_frame
+        return plane_frame(snapshot.get("geometries", {}), support)
     fixed = fixed_frame(support)
     if fixed is not None:
         return fixed
@@ -162,6 +176,10 @@ def resolve(sketch, snapshot):
                 continue
             key = record["key"]
             kind = key[0]
+            if kind == "geometry":
+                source = source_geometry(snapshot, kind, key[1])
+                record["geometry"] = _project(frame, source, record["center"])
+                continue
             keys = snapshot["topology_keys"][kind]
             if key not in keys:
                 raise ValueError(f"External {identifier} is missing or ambiguous. Select it again.")

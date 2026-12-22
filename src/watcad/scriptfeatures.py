@@ -119,6 +119,8 @@ def _reference(engine, text, profile, linear):
             index = sketch["entities"][index - 1]["id"]
         return {"kind": "line", "sketch_id": sketch["id"], "entity_id": index}
     key = engine.object_key(text)
+    if key[0] == "geometry":
+        return {"kind": "geometry", "geometry": key[1]}
     if key[0] == "element" and key[2][0] == "e":
         return {"kind": "line", "sketch_id": key[1], "entity_id": key[2][1]}
     if key[0] == "sketch":

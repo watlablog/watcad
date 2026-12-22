@@ -7,13 +7,16 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QLocale, QPoint, QSize, Qt
+from PySide6.QtCore import QLocale, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
 from watcad.chrome import STANDARD_VIEWS, tool_icon
 from watcad.document import BOOLEAN_KINDS
+from watcad.geometryicons import geometry_icon
+from watcad.geometrypanel import GeometryPanel
+from watcad.geometryui import edit_group
 from watcad.mdi import _layout_icon
 from watcad.measurepanel import TITLES as MEASURE_TITLES, measure_icon
 from watcad.sketch import materialize
@@ -33,6 +36,8 @@ def icons(folder):
         *STANDARD_VIEWS.values(), *VIEW_MODES.values(), *(label for label, _ in SETTINGS),
     )
     output = {key.lower().replace(" ", "-"): tool_icon(key) for key in names}
+    for kind in ("ShapeSet", "Plane", "Spline", "Extrude", "Revolve", "Fill", "Extract"):
+        output[kind.lower().replace(" ", "-")] = geometry_icon(kind)
     for kind in MEASURE_TITLES:
         output[f"measure-{kind}"] = measure_icon(kind)
     for layout in ("tile", "horizontal", "vertical"):
@@ -57,6 +62,52 @@ def capture(window, path, popup=None):
     if not image.save(str(path), quality=94 if path.suffix == ".jpg" else -1):
         raise OSError(path)
     print(path.name, flush=True)
+
+
+def geometry_panels(folder):
+    """Capture real selection/parameter controls without a desktop or VTK scene."""
+    for kind, params in (
+        ("Plane", dict(method="offset", plane={"plane": "XY"}, offset=5.)),
+        ("Spline", dict(points=[[0., 0., 0.], [20., 15., 10.], [40., 0., 25.], [60., 15., 0.]])),
+        ("Extrude", dict(length=30.)),
+    ):
+        panel = GeometryPanel(dict(kind=kind, params=params))
+        if kind == "Extrude":
+            panel.pick({"geometry": 2}, "Circle", "Circle.1")
+            panel.pick({"global": "Z"})
+        panel.show()
+        assert panel.ok.isEnabled()
+        capture(panel, folder / f"geometry-{kind.lower()}.png")
+        panel.hide()
+        panel.deleteLater()
+
+
+def shapeset_tree(w, folder):
+    """Capture the nested tree in the manual's ShapeSet example."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_file_gui import ready
+
+    w.new_part()
+    ready(w)
+    keys = []
+    for name in ("穴の中心", "取付面"):
+        edit_group(w, "new", ("body", 0))
+        key = ("group", w.history.active_geometry_group_id)
+        with patch("watcad.geometryui.QInputDialog.getText", return_value=(name, True)):
+            edit_group(w, "rename", key)
+        keys.append(key)
+    edit_group(w, "wrap", keys=keys)
+    parent = ("group", w.history.active_geometry_group_id)
+    with patch("watcad.geometryui.QInputDialog.getText", return_value=("取付基準", True)):
+        edit_group(w, "rename", parent)
+    assert w.items[parent].parent() == w.items["body", 0]
+    assert all(w.items[key].parent() == w.items[parent] for key in keys)
+    QTest.qWait(150)
+    last = w.tree.visualItemRect(w.items[keys[-1]])
+    assert last.isValid()
+    rect = QRect(w.tree.mapTo(w, QPoint()), QSize(w.tree.width(), last.bottom() + 10))
+    folder.mkdir(parents=True, exist_ok=True)
+    assert w.grab(rect).save(str(folder / "shapeset-tree.png"))
 
 
 def check_plate(w, thickness):
@@ -285,6 +336,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--icons-only", action="store_true")
     mode.add_argument("--measures-only", action="store_true")
+    mode.add_argument("--geometry-only", action="store_true")
+    mode.add_argument("--shapeset-only", action="store_true")
     args = parser.parse_args()
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(["WATCAD"])
@@ -292,15 +345,24 @@ def main():
     icons(args.output / "icons")
     if args.icons_only:
         return
+    if not args.measures_only and not args.shapeset_only:
+        geometry_panels(args.output / "screenshots")
+    if args.geometry_only:
+        return
     with TemporaryDirectory() as tmp:
         window = ViewerWindow()
         window.resize(1160, 750)
         window.show()
         try:
+            if args.shapeset_only:
+                shapeset_tree(window, args.output / "screenshots")
+                return
             if not args.measures_only:
                 tutorial(window, args.output, Path(tmp) / "Plate.watPart")
                 window.close_action.trigger()
             measures(window, args.output, Path(tmp) / "Measures.watPart")
+            if not args.measures_only:
+                shapeset_tree(window, args.output / "screenshots")
         finally:
             window.confirm_discard = lambda: True
             window.files.confirm_modified = lambda keys: []

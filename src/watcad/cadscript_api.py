@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 import re
 
-from . import scriptfeatures, scriptsketch, scripthistory
+from . import scriptfeatures, scriptsketch, scripthistory, scriptgeometry
 
 MAX_BYTES = 16_384
 MAX_CALLS = 96
@@ -31,17 +31,26 @@ class Command:
                 for p in self.parameters.split()]
         return f"{name}({', '.join(args)})"
 
-    def bind(self, node):
+    def bind(self, node, aliases=()):
         names = self.parameters.split()
         values = {}
         if len(node.args) > len(names):
             raise ValueError("Too many arguments.")
+        def argument(key, node_value):
+            if (node.func.id == "new_group" and key == "name" and isinstance(node_value, ast.Constant)
+                    and isinstance(node_value.value, str)):
+                label = node_value.value.strip()
+                if not re.fullmatch(r"[\w .-]{1,64}", label):
+                    raise ValueError("Use 1–64 letters, digits, spaces, underscores, periods or hyphens.")
+                return label
+            return _literal(node_value, aliases=aliases)
+
         for name, value in zip(names, node.args):
-            values[name] = _literal(value)
+            values[name] = argument(name, value)
         for keyword in node.keywords:
             if keyword.arg not in names or keyword.arg in values:
                 raise ValueError("Unknown or repeated argument.")
-            values[keyword.arg] = _literal(keyword.value)
+            values[keyword.arg] = argument(keyword.arg, keyword.value)
         missing = [n for n in names if n not in values and n not in self.defaults]
         if missing:
             raise ValueError("Required arguments missing: " + ", ".join(missing))
@@ -104,6 +113,9 @@ COMMANDS = {
 
 # The same registry drives validation, the builder, console help and AI context.
 MODULES = {
+    "3D Geometry": (scriptgeometry, "平面|3D|基準|サーフェス|曲面|曲線|直線|空間|スプライン|円弧|接線|法線|点|幾何|グループ|"
+                   "押し出し面|押出面|回転面|面の抽出|面を抽出|円周|円筒面|フィル|ワイヤ|"
+                   "plane|surface|spline|curve|point3d|line3d|circle3d|arc3d|geometr|group|shapeset|シェイプセット"),
     "History": (scripthistory, "参照|親子|依存|複製|コピー|修復|削除|貼|消し|タブ|copy|paste|repair|replace|delete|parent|children"),
     "Sketch editing": (scriptsketch, "スケッチ|寸法|拘束|削除|補助|点|折れ線|トリム|移動|軸|sketch|trim|point|profile|edit|move|constraint"),
     "Part operations": (scriptfeatures, r"ブーリアン|結合|引き算|重な|干渉|足し|フィレット|面取|外周|[Rr]\s*\d|boolean|add|remove|intersect|assemble|trim|chamfer|fillet"),
@@ -134,9 +146,9 @@ GROUPS = (
     ("Edit", "set_parameter set_dimension",
      "修正|変更|変え|編集|直し|寸法|厚み|厚さ|板厚|径|移動|動か|オフセット|面.{0,32}(?:外|内|ずら|伸ば)|move|edit|set_|change|update|modify"),
 )
-GUIDE = ("WATCAD Python v2. One direct call per line. Literals only. mm, degrees. "
+GUIDE = ("WATCAD Python v3. One direct call per line. Literals or previously assigned 3D references. mm, degrees. "
          "One Part per edit. s1,s2 = ordered selections. fID=feature, kID=sketch, bID=body, mID=measurement. "
-         "Use existing IDs or declared aliases. For a bolt: new_body('bolt') then simple_bolt('s1'). "
+         "gID=3D geometry, tID=ShapeSet. Use existing IDs or declared aliases. For a bolt: new_body('bolt') then simple_bolt('s1'). "
          "Use measure_* for read-only questions. A sweep consumes the current sketch unless sketch='kID'.")
 REFS = ("Sketch refs: 'e1','e2' in creation order, 'e1.start','e1.end','e1.center', "
         "'O','H','V', 's1' for projected 3D edge/point. refs is a list.")
@@ -149,6 +161,7 @@ EXAMPLES = (
     "plate(100,60,10)\ncorner_holes(d=6,offset=10)\n"
     "find_element('bore','edge',shape='hole',position='top')\nmeasure_hole('bore')\n"
     "new_body('bolt')\nsimple_bolt('bore')\nappearance('bolt',color='1357cd')",
+    scriptgeometry.EXAMPLE,
 )
 
 
@@ -158,6 +171,11 @@ def reference(query=None):
     lines = [GUIDE]
     for title, names, pattern in GROUPS:
         if (title, names, pattern) in selected:
+            if title == "3D Geometry":
+                lines.append("Use name = point3d(0,0,0) style only for new_group and 3D creation commands. "
+                             "Use assigned names, sN, gID, tID, kID, XYZ triples or 'X','Y','Z','XY','YZ','ZX'. "
+                             "Example: p1 = point3d(0,0,0) then l = line3d(method='point_direction',point=p1,"
+                             "direction='X',end=30). A profile is a curve, sketch ID, list, or omit for current sketch.")
             if title == "Sketcher":
                 lines.append(REFS)
             for name in names.split():
@@ -168,11 +186,13 @@ def reference(query=None):
     return "\n".join(lines)
 
 
-def _literal(node, depth=0):
+def _literal(node, depth=0, aliases=()):
+    if isinstance(node, ast.Name) and node.id in aliases:
+        return node.id
     if isinstance(node, (ast.Tuple, ast.List)) and depth < 2:
         if not 1 <= len(node.elts) <= MAX_ITEMS:
             raise ValueError(f"Lists need 1–{MAX_ITEMS} entries.")
-        return tuple(_literal(child, depth + 1) for child in node.elts)
+        return tuple(_literal(child, depth + 1, aliases) for child in node.elts)
     if isinstance(node, ast.Constant):
         value = node.value
         if type(value) in (bool, type(None)):
@@ -183,14 +203,14 @@ def _literal(node, depth=0):
           and isinstance(node.operand, ast.Constant) and type(node.operand.value) in (int, float)):
         value = node.operand.value * (-1 if isinstance(node.op, ast.USub) else 1)
     else:
-        raise ValueError("Use literals only. Expressions, names and nested calls are not supported.")
+        raise ValueError("Use literals or earlier 3D references. Expressions and nested calls are not supported.")
     if type(value) not in (int, float) or not -MAX_NUMBER <= value <= MAX_NUMBER or not math.isfinite(value):
         raise ValueError(f"Use a finite number between -{MAX_NUMBER} and {MAX_NUMBER}, or a short reference.")
     return value
 
 
 def parse(code, *, registry=None):
-    """Translate only free-standing calls. Never compile or resolve Python names."""
+    """Translate direct calls and construction handles. Never evaluate Python."""
     commands = COMMANDS if registry is None else registry
     if not isinstance(code, str) or len(code) > MAX_BYTES or len(code.encode("utf-8", "replace")) > MAX_BYTES:
         raise ValueError(f"Line 1: code must fit in {MAX_BYTES} UTF-8 bytes.")
@@ -201,10 +221,18 @@ def parse(code, *, registry=None):
     if not 1 <= len(tree.body) <= MAX_CALLS:
         raise ValueError(f"Line 1: use 1–{MAX_CALLS} WATCAD calls.")
     calls = []
+    aliases = set()
     last_end = 0
     for statement in tree.body:
         line = statement.lineno
-        if (not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call)
+        target = None
+        if (registry is None and isinstance(statement, ast.Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], ast.Name) and isinstance(statement.value, ast.Call)
+                and isinstance(statement.value.func, ast.Name) and statement.value.func.id in scriptgeometry.ASSIGNABLE):
+            target = statement.targets[0].id
+            if target in aliases or target in commands:
+                raise ValueError(f"Line {line}: choose a unique geometry alias.")
+        if ((target is None and not isinstance(statement, ast.Expr)) or not isinstance(statement.value, ast.Call)
                 or not isinstance(statement.value.func, ast.Name) or statement.value.func.id not in commands):
             raise ValueError(f"Line {line}: expected a direct call from WATCAD Python Docs.")
         if line <= last_end:
@@ -212,7 +240,12 @@ def parse(code, *, registry=None):
         last_end = statement.end_lineno
         name = statement.value.func.id
         try:
-            args = commands[name].bind(statement.value)
+            args = commands[name].bind(statement.value, aliases)
+            if target is not None:
+                if args.get("alias") is not None:
+                    raise ValueError("Use one name per geometry result.")
+                args["alias"] = target
+                aliases.add(target)
             if registry is None:
                 _check(name, args)
         except ValueError as error:

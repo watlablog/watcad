@@ -1,7 +1,8 @@
 # WATCAD
 
 WATCAD は、スケッチと加工履歴から機械部品を作る 3D CAD です。
-Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソリッドを生成します。
+Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソリッドやサーフェスを生成します。
+同じ画面で点・直線・平面や 3D 曲線を作り、スケッチの支持面や加工の基準として利用できます。
 寸法や拘束を編集すると、後続の加工も更新されます。複数の Body を足し引きしたり、
 交差した一部分を選んで取り除いたりできます。複数の部品を並べて比較でき、
 Body を別の部品に貼り付けるときは、加工履歴を残すか、完成した立体だけを使うかを選べます。
@@ -48,7 +49,7 @@ WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準�
 
 ### 以前のバージョンから更新する場合
 
-計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
+3D スプライン、サーフェス、計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
 WATCAD を閉じ、ソースの更新後に次のコマンドで一度再ビルドしてください。
 
 ```sh
@@ -67,6 +68,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 | 穴の間隔を測る | 下部の [Measure Between](docs/manual/measure.md) で短辺側の2穴の縁を選択。中心間は40 mm、両方を `Edge only` にすると隙間は34 mm |
 | 板の厚さを変える | ツリーの `Pad.1` をダブルクリックし、`Length` を `12` mm に変更。`Preview` で確認して `OK` |
 | 部品を一から作る | `File > New Part` で `XY plane` を選んで `Sketch` を開始。[図解付きの作例](docs/manual/tutorial.md)へ |
+| 補助平面を作る | 右端の [Plane](docs/manual/geometry.md) で `Offset from plane` を選択し、`XY plane` から 5 mm 離れた平面を作成。作った平面を選び `Sketch` を開始 |
 | 加工履歴ごと別の部品にコピーする | サンプルのツリーで `PartBody` を選んで ⌘C。`File > New Part` で新しい部品を開き、⌘V |
 | 完成した立体だけをコピーする | コピー後、貼り付け先のツリーで部品名を右クリックし、[`Paste... > As Result`](docs/manual/body-copy.md) を選択 |
 | 2つの立体を組み合わせる | ツリーで工具の `Body.2` を右クリックし、[Boolean Operations](docs/manual/boolean.md) から `Add` や `Remove` を選択 |
@@ -89,6 +91,7 @@ uv run --locked --extra gui watcad view --holes 4
 
 - [マウスとトラックパッド](docs/manual/navigation.md) · [アイコン一覧](docs/manual/icons.md) · [ショートカット](docs/manual/shortcuts.md)
 - [スケッチの作図](docs/manual/sketcher.md) · [押し出しと切削](docs/manual/pad-pocket.md) · [フィレットと面取り](docs/manual/fillet-chamfer.md)
+- [ShapeSet と基準要素、3D 曲線、サーフェス](docs/manual/geometry.md)
 - [Body の作成](docs/manual/bodies.md) · [ブーリアン演算と領域の選択](docs/manual/boolean.md)
 - [距離・角度・半径・質量の計測と結果の保存](docs/manual/measure.md)
 - [複数部品の表示](docs/manual/windows.md) · [Body のコピーと参照の修復](docs/manual/body-copy.md) · [保存とファイルの互換性](docs/manual/files.md)

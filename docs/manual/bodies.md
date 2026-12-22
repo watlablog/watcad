@@ -8,6 +8,19 @@
 
 各Bodyにはスケッチや複数のソリッドを格納できます。空のままでも構いません。上図のように互いに接していても個別に扱えます。
 
+その Body で使う点、平面、曲線、サーフェスを整理するには、`PartBody` や追加した Body を右クリックして [New ShapeSet](geometry.md#shapeset-で整理する) を選びます。
+
+ShapeSet での作図後は、親の Body を右クリックして **Define In Work Object** を選ぶと、下線が Body に戻ります。ShapeSet に入る直前と同じ Body も選べます。作図先の切り替えだけでは Undo の履歴は増えません。
+
+## ツリーの並び順
+
+`PartBody` は常に 3 つの基準平面のすぐ下に固定されます。その下では、部品直下の Body と ShapeSet を並べ替えられます。[複数選択](selection.md)してまとめて移動することもできます。
+
+- **行の上端・下端に横線が出たら**、離すとその位置に入ります。
+- **行全体が強調されたら**、離すと ShapeSet がその Body や ShapeSet の中に入ります。Body を別の Body の中にドラッグで入れることはできません。
+
+移動は 1 回の `Undo` で取り消せます。`Redo` でやり直せます。並び順は `.watPart` に保存され、加工の計算順序は変わりません。
+
 ## 別のBodyにブロックを作る
 
 1. `File > Open Four-Hole Sample` を開き、**Insert > Body** を選びます。ツリーに空の <img src="../assets/icons/body.png" alt="Body" width="24"> `Body.2` が追加され、自動で作図先になります。
@@ -47,7 +60,7 @@
 | 複数のBodyの表示をそろえる | [ツリーで複数選択](selection.md)し、選択中の行を右クリックして `Hide` または `Show` を選ぶ。作図先は変わらない |
 | 見た目を分ける | Bodyを選び、[色と透明度](appearance.md)を変更する |
 
-Bodyを非表示にすると配下のスケッチも画面から消えます。スケッチ自身の表示設定は保持されます。[ブーリアン演算](boolean.md)の工具Bodyを表示するには、そのBodyを作図先にします。
+Bodyを非表示にすると配下のスケッチや ShapeSet も画面から消えます。個別の表示設定は保持されます。[ブーリアン演算](boolean.md)の工具Bodyを表示するには、そのBodyを作図先にします。
 
 ## 他のBodyを参照するとき
 

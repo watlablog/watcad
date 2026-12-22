@@ -46,7 +46,7 @@ def _groups(document, selected):
         children.setdefault(feature["body_id"], []).append(tool)
     # Read the same preorder as the tree. A tool may have been created
     # before its owner, and parent + child can both be in the selection.
-    todo = [(b["id"], None) for b in reversed(document.bodies) if b["id"] not in consumers]
+    todo = [(i, None) for kind, i in reversed(document.tree_roots()) if kind == "body"]
     groups = {}
     while todo:
         owner, root = todo.pop()
@@ -79,7 +79,7 @@ def _members(document, ids):
 def _links(graph, owner, snapshot):
     """The fallback is the resolved geometric input at the consuming history step."""
     seen = set()
-    for link in graph.parents(("body", owner)):
+    for link in graph.parents(("body", owner), solid_history=True):
         if link.source[0] in ("global", "plane"):
             continue
         entry, target = link.target
@@ -109,7 +109,7 @@ def _links(graph, owner, snapshot):
                 ref = snapshot["resolved_refs"][target]
                 fallback = dict(kind="isolated", o=list(ref["o"]), d=list(ref["d"]))
         label = f"{graph.label(link.target)} · {link.role} from {graph.label(link.source)}"
-        yield graph.nodes[link.source].get("body_id", 0), dict(
+        yield (None if link.source[0] == "geometry" else graph.nodes[link.source].get("body_id", 0)), dict(
             id=f"{target}/{kind}/{rid or 0}", kind=kind, target=target, label=label,
             fallback=deepcopy(fallback), projection=rid, frame=deepcopy(frame))
 
@@ -233,7 +233,7 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
         return ids.get(fid, fid), role
 
     def topology(key):
-        if not key or key[1] not in bodies:
+        if not key or key[0] == "geometry" or key[1] not in bodies:
             return key
         kind, owner, shape, adjacent = key
         return kind, bodies[owner], shape, tuple(sorted(map(face, adjacent)))
@@ -417,6 +417,15 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots, 
             return trial, snapshot, [bodies[root] for root in clipboard.groups]
 
 
+def _position_in_tree(draft, after, inserted):
+    """Mirror the physical paste position in an interleaved or reordered tree."""
+    if after is not None and draft.tree_order:
+        order = [i for i in draft.tree_order if i not in inserted]
+        position = order.index(after) + 1
+        order[position:position] = inserted
+        draft._set_tree_order(order)
+
+
 def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_part=False, evaluator=evaluate):
     """Create a single candidate revision, never mutate the source or clipboard."""
     if mode not in ("history", "result"):
@@ -435,6 +444,7 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
     new = draft.bodies[-len(bodies):]
     del draft.bodies[-len(bodies):]
     draft.bodies[position:position] = new
+    _position_in_tree(draft, after, list(bodies.values()))
     if mode == "result":
         for original, owner in bodies.items():
             data, styles = clipboard.results[original]
@@ -498,6 +508,7 @@ def repair(draft, body_id, *, replacements=None, auto=False, as_result=False, ev
                 owners[body["id"]] = draft.allocate()
                 draft.bodies.insert(position, dict(id=owners[body["id"]], name=body["name"]))
                 position += 1
+        _position_in_tree(draft, body_id, list(owners.values())[1:])
         items = _history(draft, source, owners, repair=True, replacing=replacing)
         replacements = replacements or {}
         if replacements.keys() - {i["id"] for i in pending["issues"] if i["kind"] != "rebuild"}:

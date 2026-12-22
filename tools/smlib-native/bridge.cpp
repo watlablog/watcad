@@ -8,6 +8,7 @@
 #include <SmApiIntersectors.h>
 #include <SmApiPrimitives.h>
 #include <SmApiQueries.h>
+#include <SmApiTrimmedSurfaces.h>
 #include <SmAssertArray.h>
 #include <SmAttribute.h>
 #include <SmAxis2Placement.h>
@@ -345,12 +346,18 @@ BrepOwner read_brep(const std::string& path)
 }
 
 #include "modeler.inc"
+#include "sheets.inc"
 } // namespace
 
 PYBIND11_MODULE(_watcad_native, m)
 {
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
+    m.def("spline3d", &sheets::spline3d, py::arg("spec"));
+    m.def("spline_sample", &sheets::spline_sample, py::arg("spec"), py::arg("ratio"));
+    m.def("surface3d", &sheets::surface3d, py::arg("spec"));
+    m.def("surface_sample", &sheets::surface_sample, py::arg("spec"), py::arg("uv") = py::none(),
+          py::arg("point") = py::none(), py::arg("face") = 0);
     py::class_<MeasureContext>(m, "MeasureContext")
         .def(py::init<>())
         .def_property_readonly("ready", &MeasureContext::ready)

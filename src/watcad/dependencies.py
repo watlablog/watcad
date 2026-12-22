@@ -7,6 +7,7 @@ import re
 
 from .document import BOOLEAN_KINDS, _track_material
 from .external import feature_ids
+from .geohistory import descendants, references
 from .references import LINEAR, PLANES, feature_reference
 
 
@@ -33,26 +34,43 @@ class DependencyGraph:
         ranks = document.ranks()
         self.elements = sorted(
             [("sketch", s["id"]) for s in document.sketches]
+            + [("geometry", g["id"]) for g in document.geometry_features]
             + [("feature", f["id"]) for f in document.features], key=lambda key: ranks[key[1]])
         self.nodes.update({("sketch", s["id"]): s for s in document.sketches})
         self.nodes.update({("feature", f["id"]): f for f in document.features})
+        self.nodes.update({("geometry", g["id"]): g for g in document.geometry_features})
+        self.nodes.update({("group", g["id"]): g for g in document.geometry_groups})
         self.nodes.update({("plane", p): {"name": f"{p} plane"} for p in PLANES})
         self.nodes.update({("global", a): {"name": f"{a} Axis"} for a in "XYZ"})
         self.members = defaultdict(list)
         self._parents = defaultdict(list)
         self._children = defaultdict(list)
+        for g in document.geometry_groups:
+            members = list(descendants(document, g["id"]))
+            self.members["group", g["id"]] = members[1:]
+            if "body_id" in g:
+                self.members["body", g["body_id"]].extend(members)
         previous = {}
         for key in self.elements:
             obj = self.nodes[key]
+            if key[0] == "geometry":
+                for field, value in obj["params"].items():
+                    for source in dict.fromkeys(references({field: value})):
+                        self._link(source, key, field.replace("_", " ").title())
+                continue
             owner = ("body", obj.get("body_id", 0))
             self.members[owner].append(key)
             if key[0] == "sketch":
                 support = obj["support"]
-                if "plane" in support:
+                if "geometry" in support:
+                    self._link(("geometry", support["geometry"]), key, "Support")
+                elif "plane" in support:
                     self._link(("plane", support["plane"]), key, "Support")
                 elif "feature" in support:
                     self._link(("feature", support["feature"]), key, "Support")
                 for identifier, record in obj.get("external_refs", {}).items():
+                    if record.get("key") and record["key"][0] == "geometry":
+                        self._link(record["key"], key, f"External {identifier} · Geometry", identifier)
                     for fid in sorted(feature_ids(record)):
                         source = "Center" if record["center"] else record["key"][2].title()
                         self._link(("feature", fid), key, f"External {identifier} · {source}", identifier)
@@ -96,6 +114,9 @@ class DependencyGraph:
             elif kind == "plane":
                 sources = [("plane", target["name"])]
                 role += "Plane"
+            elif kind == "geometry":
+                sources = [("geometry", target["id"])]
+                role += "Geometry"
             elif kind == "sketch":
                 sources = [("sketch", target["id"])]
                 ref, identifier = target["ref"]
@@ -115,7 +136,9 @@ class DependencyGraph:
         ref = feature_reference(document, obj)
         role = "Direction" if obj["kind"] in LINEAR else "Axis"
         kind = ref["kind"]
-        if kind == "edge":
+        if kind == "geometry":
+            self._link(("geometry", ref["geometry"]), key, role)
+        elif kind == "edge":
             for fid in dict.fromkeys(face[0] for face in ref["faces"]):
                 self._link(("feature", fid), key, role + " · Edge")
         elif kind == "face":
@@ -140,15 +163,20 @@ class DependencyGraph:
         body = self.nodes["body", obj.get("body_id", 0)]
         return f'{body["name"]} / {obj["name"]}'
 
-    def parents(self, key):
-        if key[0] != "body":
+    def parents(self, key, *, solid_history=False):
+        if key[0] not in ("body", "group"):
             return self._parents[key]
-        members = set(self.members[key])
-        return [link for obj in self.members[key] for link in self._parents[obj]
+        items = self.members[key]
+        if solid_history:
+            # Clipboard copies the solid history. Its construction references
+            # must still be isolated or repaired, even for a Body-owned set.
+            items = [obj for obj in items if obj[0] in ("feature", "sketch")]
+        members = set(items)
+        return [link for obj in items for link in self._parents[obj]
                 if link.source not in members]
 
     def children(self, key):
-        if key[0] != "body":
+        if key[0] not in ("body", "group"):
             return self._children[key]
         members = set(self.members[key])
         return ([Link(key, obj, "Member") for obj in self.members[key]] + self._children[key] +
@@ -185,13 +213,16 @@ class Deletion:
         self.snapshot = snapshot
         self.graph = DependencyGraph(document)
         self.selected = set(keys)
-        if not self.selected or any(k not in self.graph.nodes or k[0] not in ("body", "sketch", "feature", "measure")
+        if not self.selected or any(k not in self.graph.nodes or k[0] not in ("body", "sketch", "feature", "measure", "group", "geometry")
                                     or k == ("body", 0) for k in self.selected):
             raise ValueError("Select measures, sketches, features or additional bodies to delete.")
         self.reset()
 
     def reset(self):
         self.removed = self.selected.copy()
+        for key in self.selected:
+            if key[0] == "group":
+                self.removed.update(self.graph.members[key])
         # Deleting a body includes its nested operand tree. Deleting only
         # the operation leaves its tool intact at the original tree position.
         todo = [key for key in self.selected if key[0] == "body"]
@@ -211,17 +242,21 @@ class Deletion:
         if self._frozen.get(key, set()).intersection(projections):
             return False
         obj = self.graph.nodes[key]
+        if key[0] == "geometry":
+            from .construction import isolate
+            value = self.snapshot.get("geometries", {}).get(key[1])
+            return bool(value and isolate(value) is not None)
         if key[0] == "measure":
             return bool(obj["result"])
         if key[0] == "sketch":
-            if None in projections and ("feature" not in obj["support"] or key[1] not in self.snapshot.get("frames", {})):
+            if None in projections and (not ({"feature", "geometry"} & obj["support"].keys()) or key[1] not in self.snapshot.get("frames", {})):
                 return False
             return all(obj.get("external_refs", {}).get(i, {}).get("geometry")
                        for i in projections if i is not None)
         if "sketch_id" not in obj:
             return False
         ref = feature_reference(self.document, obj)
-        return (ref["kind"] in ("face", "edge", "line") and
+        return (ref["kind"] in ("face", "edge", "line", "geometry") and
                 key[1] in self.snapshot.get("resolved_refs", {}))
 
     def _check(self):
@@ -235,10 +270,11 @@ class Deletion:
             owner = obj.get("body_id", 0)
             lost = [link for link in self.graph.parents(key) if link.source in self.removed
                     and link.role not in (ORDER, TOOL_RESULT)
-                    and (link.projection not in self._frozen.get(key, ()) or link.role == "Profile")]
+                    and (link.projection not in self._frozen.get(key, ())
+                         or (key[0] == "feature" and link.role == "Profile"))]
             if key[0] == "feature":
                 _track_material(polarity, obj)
-            if any(link.role == "Profile" for link in lost):
+            if key[0] == "feature" and any(link.role == "Profile" for link in lost):
                 self.issues.append(Issue(key, "The profile sketch will be removed.", False))
             elif any(link.role == "Tool body" for link in lost):
                 self.issues.append(Issue(key, "The Boolean tool body will be removed.", False))
@@ -327,7 +363,15 @@ class Deletion:
         draft.bodies = [b for b in draft.bodies if ("body", b["id"]) not in self.removed]
         draft.sketches = [s for s in draft.sketches if ("sketch", s["id"]) not in self.removed]
         draft.features = [f for f in draft.features if ("feature", f["id"]) not in self.removed]
+        draft.geometry_groups = [g for g in draft.geometry_groups if ("group", g["id"]) not in self.removed]
+        draft.geometry_features = [g for g in draft.geometry_features if ("geometry", g["id"]) not in self.removed]
+        if ("group", draft.active_geometry_group_id) in self.removed:
+            draft.active_geometry_group_id = draft.geometry_groups[0]["id"] if draft.geometry_groups else None
         draft.measures = [m for m in draft.measures if ("measure", m["id"]) not in self.removed]
+        for geom in draft.geometry_features:
+            if ("geometry", geom["id"]) in self.isolated:
+                from .construction import isolate
+                geom["params"] = isolate(self.snapshot["geometries"][geom["id"]])
         for measure in draft.measures:
             if ("measure", measure["id"]) in self.isolated:
                 measure.update(fixed=True, error="")

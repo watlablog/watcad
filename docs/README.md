@@ -57,6 +57,12 @@
 | 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、選択した穴に合う簡易ボルトを別 Body に作る。プレビューでの修正と手動操作への引き継ぎ |
 | 26　[Python Console とコード履歴](manual/python.md) | 作図関数を試し、Properties でコードを確認して手動変更を残したまま再編集する |
 
+## 3D 空間に点・線・面を作る
+
+| 章 | 目的 |
+|---|---|
+| 27　<img src="assets/icons/plane.png" alt="Plane" width="26"> <img src="assets/icons/spline.png" alt="Spline" width="26"> <img src="assets/icons/extrude.png" alt="Extrude" width="26"> [基準要素・3D 曲線・サーフェス](manual/geometry.md) | 補助平面にスケッチを描く、穴の中心を求める、スプラインや円筒面を作り、ShapeSet で整理する |
+
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。
 

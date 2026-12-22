@@ -8,6 +8,7 @@ import numpy as np
 
 from .dependencies import DependencyGraph
 from .measurement import geometry
+from .scriptgeometry import DRIVING_FIELDS
 
 
 def _rounded(value):
@@ -24,6 +25,18 @@ def _pick(doc, snap, item, number):
         record["ref"] = {"feature": "f", "sketch": "k", "body": "b"}[kind] + str(ident)
         if ref:
             record["entity"] = list(ref)
+    elif kind in ("geometry", "group"):
+        record["ref"] = ("g" if kind == "geometry" else "t") + str(ident)
+        if kind == "geometry":
+            shape = snap["geometries"][ident]
+            record["shape"] = shape["kind"]
+            for field in ("point", "center", "radius", "length", "area", "normal"):
+                if field in shape:
+                    record[field] = _rounded(shape[field])
+            if "frame" in shape:
+                record["frame"] = {k: _rounded(v) for k, v in shape["frame"].items()}
+            if shape["kind"] == "Line":
+                record["points"] = _rounded(shape["points"])
     elif kind == "measure":
         record["ref"] = f"m{ident}"
     elif kind == "plane":
@@ -53,6 +66,19 @@ def _pick(doc, snap, item, number):
     return record
 
 
+def shapeset_summary(doc):
+    """Expose the ShapeSet tree as IDs, keeping all user labels local."""
+    groups = doc.geometry_groups[-32:]
+    parents = {}
+    for g in groups:
+        if g["parent_id"] is not None:
+            parents[f"t{g['id']}"] = f"t{g['parent_id']}"
+        elif g.get("body_id") is not None:
+            parents[f"t{g['id']}"] = f"b{g['body_id']}"
+    return dict(work_group=f"t{doc.active_geometry_group_id}",
+                groups=[f"t{g['id']}" for g in groups], group_parents=parents)
+
+
 def summary(doc, snap, owner, selection):
     """Never serialize a document, free-form label, operation log, mesh or stored program."""
     if len(selection) > 32:
@@ -64,6 +90,16 @@ def summary(doc, snap, owner, selection):
         result["bounds"] = _rounded(metrics["bounds"])
     wanted = {p.get("owner") or p.get("ref") for p in picks}
     ranked = doc.ranks()
+    if doc.geometry_groups:
+        result.update(shapeset_summary(doc))
+        items = sorted(doc.geometry_features, key=lambda g: (f"g{g['id']}" in wanted, ranked[g["id"]]))
+        result["geometry"] = [
+            dict(id=f"g{g['id']}", kind=g["kind"], group=f"t{g['group_id']}",
+                 parameters={k: _rounded(v) for k, v in g["params"].items()
+                             if k in DRIVING_FIELDS and type(v) in (float, int)})
+            for g in items[-32:]]
+        if len(items) > 32:
+            result["omitted_geometry"] = len(items) - 32
     features = [f for f in doc.features if f["body_id"] == owner or f"f{f['id']}" in wanted]
     features.sort(key=lambda f: (f"f{f['id']}" in wanted, ranked[f["id"]]))
     if len(features) > 32:
@@ -111,6 +147,8 @@ def summary(doc, snap, owner, selection):
         support = sketch["support"]
         if "plane" in support:
             item["plane"] = support["plane"]
+        if "geometry" in support:
+            item["support"] = f"g{support['geometry']}"
         if "feature" in support:
             item["support"] = f"f{support['feature']}"
         dims = [[c["id"], c["kind"], _rounded(c["value"])] for c in sketch.get("constraints", ())
@@ -244,6 +282,11 @@ def _verify_intent(before, draft, snap, owner, intent, report, bindings, selecti
     body = snap["bodies"][owner]
     metrics = body["metrics"]
     if not metrics:
+        if (any(f["kind"] == "geometry" for f in bindings)
+                and re.search("面|サーフェス|sheet|surface|fill", prompt, re.I)
+                and not re.search("ソリッド|solid|pad|pocket|shaft", prompt, re.I)):
+            report["unverified"].append("Check the construction geometry and open surface.")
+            return
         if re.search("プレート|貫通|穴|板厚|押し出|ソリッド|plate|pocket|pad|shaft|hole", prompt, re.I):
             raise ValueError("The requested solid was not created.")
         report["unverified"].append("Check the sketch in the preview.")
@@ -414,12 +457,14 @@ def verify(before, draft, snapshot, bindings, report, options, intent):
     dependents = graph.downstream(touched, include_measures=True)
     ranks = draft.ranks()
     affected = [k for k in graph.nodes if k in dependents]
-    affected.sort(key=lambda k: ranks.get(k[1], len(ranks)) if k[0] in ("sketch", "feature") else len(ranks))
+    affected.sort(key=lambda k: ranks.get(k[1], len(ranks)) if k[0] in ("sketch", "feature", "geometry") else len(ranks))
     report["affected"] = [graph.nodes[k]["name"] for k in affected]
     metrics = snapshot["bodies"][owner]["metrics"]
     if metrics:
         if not metrics["valid"] or not metrics["manifold"] or metrics["solid_count"] < 1:
             raise ValueError("The generated solid failed the geometry check.")
+    if intent and any(k[0] == "geometry" for k in touched):
+        report["unverified"].append("Confirm the 3D references, dimensions and orientation in the preview.")
     if intent and "simple_bolt" in report["calls"]:
         # The selected hole is an input to the two Pads, not a requested Pocket.
         _bolt_intent(before, draft, intent, report)

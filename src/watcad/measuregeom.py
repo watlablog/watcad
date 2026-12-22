@@ -183,6 +183,8 @@ def analytic(a, b):
 def _primitives(g):
     if "face_mesh" in g:
         mesh = g["face_mesh"]
+        if "native" not in g:
+            return np.asarray(mesh["points"], float)[np.asarray(mesh["triangles"])]
         mask = np.asarray(mesh["triangle_face_ids"]) == g["native"]["index"]
         return np.asarray(mesh["points"], float)[np.asarray(mesh["triangles"])[mask]]
     if "triangles" in g:

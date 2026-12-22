@@ -26,6 +26,8 @@ macOSでは ⌘C / ⌘V、Ctrlキーを使う環境では Ctrl+C / Ctrl+V です
 
 どちらもBodyや面・辺・頂点に付けた[色と透明度](appearance.md)を引き継ぎます。`Solid.1` をダブルクリックすると `Properties` で体積や重心を確認できます。空のBodyやスケッチだけのBodyを含む場合など、全Bodyの完成形を取得できないときは `As Result` がグレーになります。
 
+Body の下に整理した [ShapeSet](geometry.md#shapeset-で整理する) は、Body のコピー対象に含まれません。履歴が ShapeSet 内の平面などを参照する場合は、貼り付け時に参照の修復を選べます。
+
 [ブーリアン演算](boolean.md)を含むBodyを **With History** で貼ると、工具Bodyも含めてコピーします。親と工具を同時に選んでも、工具は重複しません。**As Result** は選択した最上位のBodyの完成形を使い、離れた立体や内部の空洞も保持します。負の工具だけを結果として貼ると、正の立体になります。
 
 ### 追加される位置と作図先

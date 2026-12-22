@@ -24,7 +24,10 @@ BUTTON = QMessageBox.StandardButton
 def _capture_view(w):
     viewport = w.viewport
     camera = viewport.camera
+    doc = w.history.document
+    geometry = {g["id"] for g in (*doc.geometry_features, *doc.geometry_groups)}
     return {
+        **({"hidden_geometry": sorted(geometry & w.history.hidden_geometry)} if geometry else {}),
         "active_body": w.active_body_id,
         "hidden_bodies": sorted(w.hidden_bodies),
         "hidden_planes": sorted(w.history.hidden_planes),

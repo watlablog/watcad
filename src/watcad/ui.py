@@ -21,6 +21,8 @@ from .booleanui import BooleanPanel, LABELS as BOOLEAN_LABELS
 from .branding import application_icon
 from .cadview import PLANES, to_world
 from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, highlight_tool, tool_icon
+from .geometryui import GeometryCommand, add_palettes
+from .geometrypanel import GeometryPanel
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
 from .dressupui import DressUpCommand
 from .dressuppanel import DressUpPanel
@@ -111,6 +113,7 @@ class ViewerWindow(QMainWindow):
         self.dressup_command = None
         self.boolean_command = None
         self.measure_command = None
+        self.geometry_command = None
         self.reference_snapshot = None
         self.state = "Idle"
         self.busy = False
@@ -301,6 +304,8 @@ class ViewerWindow(QMainWindow):
                 palette.add_command(action)
                 action.triggered.connect(lambda checked=False, k=kind: self.start_feature(k))
                 actions.append(action)
+        add_palettes(self, menus["Insert"])
+        self.part_toolbar.setStyleSheet('QToolButton[activeTool="true"] {background: #ffb553; border: 1px solid #965014;}')
         self.sketch_toolbar = QToolBar("Sketcher", self)
         self.sketch_toolbar.setMovable(False)
         self.sketch_toolbar.setIconSize(QSize(26, 26))
@@ -401,7 +406,7 @@ class ViewerWindow(QMainWindow):
             self.viewport.cancel_navigation()
             return True
         if (obj is self.viewport and event.type() == QEvent.Type.KeyPress
-                and (self.dressup_command or self.boolean_command or self.measure_command)
+                and (self.dressup_command or self.boolean_command or self.measure_command or self.geometry_command)
                 and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not self.busy and not event.isAutoRepeat():
                 self.panel.ok.click()
@@ -497,6 +502,14 @@ class ViewerWindow(QMainWindow):
         if has_document:
             self.manager.active.measure_layer.refresh()
         self.body_action.setEnabled(available and idle)
+        self.group_action.setEnabled(available and idle)
+        for palette in self.geometry_palettes:
+            palette.sync(self.panel.kind if isinstance(self.panel, GeometryPanel) else None)
+            palette.opener.setEnabled(available and idle)
+            if not (available and idle):
+                palette.hide()
+        for action in self.geometry_actions.values():
+            action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and idle and self.part_tree.deletable())
         self.body_commands.refresh()
         for action in (self.new_action, self.open_action, self.sample_action):
@@ -523,7 +536,7 @@ class ViewerWindow(QMainWindow):
                 palette.hide()
         for action in self.feature_actions + self.dressup_actions + self.boolean_actions:
             action.setEnabled(available and idle)
-        self.mode_combo.setEnabled(available and (idle or isinstance(self.panel, (SketchEditor, DressUpPanel))))
+        self.mode_combo.setEnabled(available and (idle or isinstance(self.panel, (SketchEditor, DressUpPanel, GeometryPanel))))
         self._update_point_markers()
         self.sketch_toolbar.setEnabled(available)
         in_sketch = isinstance(self.panel, SketchEditor)
@@ -533,7 +546,7 @@ class ViewerWindow(QMainWindow):
         self.sketch_tools.settings.setEnabled(available)
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
-        if defining:
+        if defining or isinstance(self.panel, GeometryPanel):
             self.panel.set_busy(busy)
 
     def _evaluate(self, document, callback, message="Updating model…", *, on_error=None):
@@ -728,7 +741,10 @@ class ViewerWindow(QMainWindow):
         skip = part.display_hidden.union(replaced)
         part.visible_snapshot = assemble_snapshot(snapshot, skip) if skip else snapshot
         self.viewport.hidden_planes = self.history.hidden_planes
+        self.viewport.geometry_layer.hidden = self.history.hidden_geometry
+        self.viewport.geometry_layer.hidden_bodies = part.display_hidden
         self.viewport.show_snapshot(self.visible_snapshot)
+        self.viewport.geometry_layer.show(self.history.document, self.visible_snapshot)
         self.appearance.render()
 
     def _show_snapshot(self, snapshot, *, hidden=None, replaced=()):
@@ -796,6 +812,8 @@ class ViewerWindow(QMainWindow):
             return
         if not self.history:
             text = "Ready"
+        elif self.geometry_command and isinstance(self.panel, GeometryPanel):
+            text = self.panel.hint()
         elif self.measure_command:
             text = self.measure_command.prompt()
         elif self.state == "Deleting":
@@ -937,23 +955,30 @@ class ViewerWindow(QMainWindow):
             self.part_tree.refresh_timer.start(0)
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
+        if self.geometry_command:
+            return  # itemClicked also supports two successive clicks on the same input.
         if self.state == "Repairing":
             if not self.busy and key[0] == "plane":
                 self.body_commands.dialog.pick_plane(key[1])
+            elif not self.busy and key[0] == "geometry":
+                self.body_commands.dialog.pick_geometry(key[1])
             return
         feature = isinstance(self.panel, FeaturePanel)
         selecting = feature and self.panel.target in ("direction", "axis")
-        if (self.busy or selecting or self.dressup_command or (self.state == "AwaitSupport" and key[0] != "plane")
+        if (self.busy or selecting or self.dressup_command or (self.state == "AwaitSupport" and key[0] not in ("plane", "geometry"))
                 or (feature and (key[0] != "sketch" or self.panel.sketch.findData(key[1]) < 0))):
             # Keep the profile selected during a direction pick and don't
             # switch to another tool while waiting for a sketch support.
             with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(previous)
+            if selecting and key[0] == "geometry" and not self.busy:
+                self.choose_reference({"kind": "geometry", "geometry": key[1]})
             if selecting and key[0] == "plane" and not self.busy:
                 self.choose_reference({"kind": "plane", "plane": key[1]})
             return
         self.preselection.clear()
         self.part_selection.forget()
+        self.viewport.geometry_layer.highlight([])
         if self.sketch_display.tree_selected(key):
             return
         # Keep QtInteractor's render signal enabled while clearing old colors.
@@ -967,8 +992,21 @@ class ViewerWindow(QMainWindow):
         self.selected_support = None
         if key[0] == "plane":
             self._plane_selected(key[1])
-        elif key[0] in ("feature", "body"):
+        elif key[0] in ("feature", "body", "group", "geometry"):
             self._highlight_rows([key])
+            if key[0] == "geometry":
+                from .geohistory import plane_frame
+                try:
+                    plane_frame(self.viewport.geometry_layer.values, {"geometry": key[1]})
+                except ValueError as exc:
+                    if self.state == "AwaitSupport":
+                        self.statusBar().showMessage(str(exc))
+                        return
+                else:
+                    self.selected_support = {"geometry": key[1]}
+                    if self.state == "AwaitSupport":
+                        self._open_sketch(self.selected_support)
+                        return
         elif key[0] == "isolated":
             highlight_isolated(self, key[1])
         self.selection_label.setText(item.text(0))
@@ -976,6 +1014,13 @@ class ViewerWindow(QMainWindow):
 
     def _highlight_rows(self, keys):
         keys = set(keys)
+        from .geohistory import descendants
+        keys.update(("group", g["id"]) for g in self.history.document.geometry_groups
+                    if "body_id" in g and ("body", g["body_id"]) in keys)
+        for kind, i in list(keys):
+            if kind == "group":
+                keys.update(descendants(self.history.document, i))
+        self.viewport.geometry_layer.highlight(i for kind, i in keys if kind == "geometry")
         self.sketch_display.select_multiple({i for kind, i in keys if kind == "sketch"})
         for kind, ident in keys:
             if kind == "plane":
@@ -1017,7 +1062,9 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
-        if kind == "measure":
+        if kind == "geometry":
+            self.start_geometry(self.history.document.geometry(identifier)["kind"], identifier)
+        elif kind == "measure":
             self.start_measure(self.history.document.measure(identifier)["kind"], identifier)
         elif kind == "pending":
             self.body_commands.repair(identifier[0])
@@ -1048,6 +1095,11 @@ class ViewerWindow(QMainWindow):
         panel.show()
         panel.raise_()
 
+    def start_geometry(self, kind, identifier=None):
+        if self.history and self.can_switch():
+            self.geometry_command = GeometryCommand(self)
+            self.geometry_command.start(kind, identifier)
+
     def start_measure(self, kind, identifier=None):
         if self.measure_command and kind == self.measure_command.kind:
             self.measure_command.close()
@@ -1077,7 +1129,14 @@ class ViewerWindow(QMainWindow):
             sketch = self.draft_document.sketch(identifier)
             frame = self.history.snapshot["frames"][identifier]
         else:
-            if "plane" in support:
+            if "geometry" in support:
+                from .geohistory import plane_frame
+                try:
+                    frame = plane_frame(self.viewport.geometry_layer.values, support)
+                except ValueError as exc:
+                    self._error(str(exc))
+                    return
+            elif "plane" in support:
                 frame = PLANES[support["plane"]]
             else:
                 faces = [f for f in self.visible_snapshot["faces"]
@@ -1340,6 +1399,9 @@ class ViewerWindow(QMainWindow):
         self._command_selection = ()
         self.viewport.cancel_navigation()
         self.viewport.set_tool_cursor(None)
+        if self.geometry_command:
+            self.geometry_command.shutdown()
+            self.geometry_command = None
         if self.boolean_command:
             self.boolean_command.shutdown()
             self.boolean_command = None
@@ -1371,7 +1433,7 @@ class ViewerWindow(QMainWindow):
             self.viewport.camera_position = camera
             self.viewport.camera.parallel_scale = scale
             self.viewport.rotation_center = np.array(self.viewport.camera.focal_point)
-        if isinstance(panel, (FeaturePanel, DressUpPanel)):
+        if isinstance(panel, (FeaturePanel, DressUpPanel, GeometryPanel)):
             panel.hide()
         if panel:
             panel.deleteLater()
@@ -1419,7 +1481,7 @@ class ViewerWindow(QMainWindow):
             return
         if isinstance(self.panel, SketchEditor):
             self.panel.escape()
-        elif isinstance(self.panel, (FeaturePanel, DressUpPanel, BooleanPanel)):
+        elif isinstance(self.panel, (FeaturePanel, DressUpPanel, BooleanPanel, GeometryPanel)):
             self.panel.reject()
         elif self.state == "AwaitSupport":
             self.cancel_command()
@@ -1492,13 +1554,22 @@ class ViewerWindow(QMainWindow):
             self.hidden_bodies.remove(owner)
             self._show_document()
 
+    def define_group_in_work_object(self, identifier):
+        if not self.can_switch() or not self.history or ("group", identifier) not in self.items:
+            return
+        self.history.define_work_object("group", identifier)
+        self.part_tree.style_bodies()
+        self.items["group", identifier].setExpanded(True)
+        name = self.history.document.group(identifier)["name"]
+        self.statusBar().showMessage(f"{name} is now the work object.")
+
     def define_in_work_object(self, body_id):
         if (self.state != "Idle" or self.busy or not self.history or ("body", body_id) not in self.items
                 or "pending" in self.history.document.body(body_id)):
             return
         doc = self.history.document
         changed_context = doc.consumer(self.active_body_id) or doc.consumer(body_id)
-        self.history.active_body_id = body_id
+        self.history.define_work_object("body", body_id)
         if body_id in self.hidden_bodies or changed_context:
             self.manager.active.work_parent = None
             self.hidden_bodies.discard(body_id)

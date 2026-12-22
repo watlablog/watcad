@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from .document import History, PartDocument
 from .fileui import PART_FILTER
-from .scriptmodel import summary
+from .scriptmodel import shapeset_summary, summary
 from . import scriptactions
 
 
@@ -24,7 +24,7 @@ def _selection(w):
             raise ValueError("The selection contains an ambiguous reference. Select a different element.")
         return items
     return tuple((key, None, None) for key in w.part_tree.keys()
-                 if key[0] in ("sketch", "body", "feature", "plane", "measure"))
+                 if key[0] in ("sketch", "body", "feature", "plane", "measure", "geometry", "group"))
 
 
 def _stamp(w):
@@ -62,6 +62,10 @@ def _tab_info(w, name, part):
     result = dict(id=name, name=doc.name, active=w.active_key == part.key, bodies=bodies,
                   work=f"b{h.active_body_id}", modified=h.dirty,
                   measures=[[f"m{m['id']}", m["kind"]] for m in doc.measures[:16]])
+    if doc.geometry_groups:
+        result.update(shapeset_summary(doc))
+        result["geometry"] = [[f"g{g['id']}", g["kind"], f"t{g['group_id']}"]
+                              for g in doc.geometry_features[-32:]]
     if len(doc.bodies) > len(bodies):
         result["omitted_bodies"] = len(doc.bodies) - len(bodies)
     used = {f.get("sketch_id") for f in doc.features}
@@ -79,7 +83,8 @@ def _model_error(document, message):
     if document is None:
         return message
     labels = {}
-    for prefix, items in (("k", document.sketches), ("f", document.features), ("b", document.bodies)):
+    for prefix, items in (("k", document.sketches), ("f", document.features), ("b", document.bodies),
+                          ("g", document.geometry_features), ("t", document.geometry_groups)):
         for item in items:
             name = item["name"]
             if name and not re.fullmatch(r"(?:Sketch|Pad|Pocket|Shaft|Groove|EdgeFillet|Chamfer|Body)\.\d+", name):
@@ -152,6 +157,15 @@ class _Preview(QDialog):
         self.view = CADViewport(self)
         self.view.show_snapshot(assemble_snapshot(snapshot, set(snapshot.get("consumed", {})) - {owner}))
         self.view.set_graphics(self.view.snapshot, draft.appearance)
+        if snapshot.get("geometries"):
+            from .geometryview import GeometryLayer
+            # Standalone previews do not install the sketch overlay, which
+            # normally reserves a middle layer for wire geometry.
+            window = self.view.render_window
+            window.SetNumberOfLayers(max(3, window.GetNumberOfLayers()))
+            self.view.renderer.axes_widget.GetRenderer().SetLayer(2)
+            self.view.geometry_layer = GeometryLayer(self.view)
+            self.view.geometry_layer.show(draft, snapshot)
         self.view.mode = "all"
         self.region_display = None
         if report and report.get("region_preview"):
@@ -621,7 +635,7 @@ class ModelBridge(QObject):
                 h = task.part.history if task.part else History(task.document, initial)
                 h.commit(draft, snapshot, source=source, activate=owner)
                 h.hidden_bodies.discard(owner)
-                ids = dict.fromkeys({"body":"b", "feature":"f", "sketch":"k", "measure":"m"}[b["kind"]]
+                ids = dict.fromkeys({"body":"b", "feature":"f", "sketch":"k", "measure":"m", "geometry":"g", "group":"t"}[b["kind"]]
                                     + str(b["id"]) for b in bindings)
                 self.history_summary = f"Work body b{owner}. " + (
                     "Updated " + ", ".join(ids) if ids else ", ".join(report["calls"]))
@@ -757,6 +771,11 @@ def _diff(source, code, before, after):
             for c in b.get("constraints", ()):
                 if c["id"] in dims and dims[c["id"]] != c.get("value"):
                     changes.append(f"{a['name']} {c['kind']}  {dims[c['id']]:g} → {c['value']:g}")
+    for a, b in zip(before.geometry_features, after.geometry_features):
+        if a["id"] in ids:
+            for key, value in a["params"].items():
+                if type(value) in (int, float) and value != b["params"].get(key):
+                    changes.append(f"{a['name']} {key}  {value:g} → {b['params'][key]:g}")
     lines = ["Model changes", *changes, ""] if changes else []
     if source.get("changes"):
         lines.extend(["Earlier edits to this model", *source["changes"], ""])

@@ -76,7 +76,9 @@ ctest --test-dir .local/m0-cmake/release -V --output-on-failure
 uv run --locked --extra gui python tools/manual_assets.py --output .local/manual
 ```
 
-- `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
+- `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、基準要素用の `geometryicons.geometry_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
+- `--geometry-only` を付けるとアイコンと[Plane、Spline、Extrude の設定画面](../manual/geometry.md)を出力します。
+- `--shapeset-only` ではアイコンと [PartBody 内にまとめた ShapeSet のツリー](../manual/geometry.md#shapeset-で整理する)を出力します。ツリーの親子関係を確認してから撮影します。
 - `--measures-only` を付けるとアイコンと[計測の画面](../manual/measure.md)を出力します。4穴プレートで距離、半径、面積、質量を検算し、保存して開き直した後も3件の計測が残ることを確認します。出力先に `Measures.watPart` がなければ、この作例も出力します。
 - 通常実行では新規 Part を作り、実際のスケッチ、加工、保存、再読込、板厚変更、Undo を実行します。保存ダイアログの返り値を一時ファイル名に置き換え、再読込にはそのパスを渡します。穴の中心と半径、外形、体積、重心、支持面の高さを照合します。最後に [Plate R1.watPart](../m24/Plate%20R1.watPart) を開き、黄色い通知を閉じて撮影します。
 - 出力した `icons/`、`tutorials/`、`screenshots/plate.png` を見比べ、変更が必要なファイルを [docs/assets](../assets/) の同じ相対位置に反映します。数値欄・ポップアップが欠けていないか、個人のパスが映り込んでいないか確認してください。

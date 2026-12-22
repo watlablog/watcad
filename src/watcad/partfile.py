@@ -17,6 +17,7 @@ def _validate_view(document, view):
     """Validate before passing camera values to VTK or replacing the current document."""
     bodies = {b["id"] for b in document.bodies if "pending" not in b}
     sketches = {s["id"] for s in document.sketches}
+    geometry = {g["id"] for g in (*document.geometry_features, *document.geometry_groups)}
 
     def subset(values, known, item_type=int):
         return (isinstance(values, list) and all(type(i) is item_type and i in known for i in values)
@@ -33,7 +34,10 @@ def _validate_view(document, view):
 
     if (not isinstance(view, dict) or type(view.get("active_body")) is not int
             or view["active_body"] not in bodies or not subset(view.get("hidden_bodies"), bodies)
+            or view.get("work_kind", "body") not in ("body", "group")
+            or (view.get("work_kind") == "group" and document.active_geometry_group_id is None)
             or not subset(view.get("hidden_planes", []), PLANES, str)
+            or not subset(view.get("hidden_geometry", []), geometry)
             or not subset(view.get("visible_sketches"), sketches)
             or not isinstance(view.get("style"), str) or view["style"] not in VIEW_MODES):
         raise ValueError("Invalid active body, visibility or display style in the part file.")
@@ -80,6 +84,9 @@ def load_history(path: Path, *, evaluator=None):
     history = restore_history(doc, snapshot, path, record, stamp)
     view = record["view_state"]
     history.active_body_id = view["active_body"]
+    if "work_kind" in view:
+        history.geometry_work = view["work_kind"] == "group"
     history.hidden_bodies = set(view["hidden_bodies"])
     history.hidden_planes = set(view.get("hidden_planes", []))
+    history.hidden_geometry = set(view.get("hidden_geometry", []))
     return history, view

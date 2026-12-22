@@ -86,6 +86,43 @@ def geometry(doc, snapshot, target):
     """Resolve one actual entity. The polyline/triangles are solely for fallback."""
     kind = target["kind"]
     try:
+        if kind == "geometry":
+            from .geohistory import SURFACES, projection
+            value = snapshot["geometries"][target["id"]]
+            if value["kind"] == "Point":
+                return dict(kind="point", point=value["point"])
+            if value["kind"] == "Plane":
+                f = value["frame"]
+                n = np.cross(f["u"], f["v"]).tolist()
+                return dict(kind="plane", normal=n, origin=f["o"], direction=n)
+            if value["kind"] in SURFACES:
+                mesh = value["mesh"]
+                g = dict(kind="surface", face_mesh=mesh, area=value["area"])
+                if len(value["faces"]) == 1:
+                    face = value["faces"][0]
+                    if face["kind"] in ("cylinder", "sphere", "torus"):
+                        g["kind"] = face["kind"]
+                        for key in ("center", "axis", "radius", "major_radius"):
+                            if key in face:
+                                g[key] = face[key]
+                    if "perimeter" in face:
+                        g["perimeter"] = face["perimeter"]
+                if "centroid" in value:
+                    g["centroid"] = value["centroid"]
+                else:
+                    triangles = np.asarray(mesh["points"])[np.asarray(mesh["triangles"])]
+                    a, b, c = triangles.transpose(1, 0, 2)
+                    weights = np.linalg.norm(np.cross(b-a, c-a), axis=1)
+                    g["centroid"] = np.average(triangles.mean(axis=1), axis=0, weights=weights).tolist()
+                    g["notes"] = ["Centroid estimated from the display mesh."]
+                if value.get("frame"):
+                    f = value["frame"]
+                    g["normal"] = np.cross(f["u"], f["v"]).tolist()
+                return g
+            path = value["points"]
+            g = (dict(kind="curve", points=[path[0], path[len(path)//2], path[-1]])
+                 if value["kind"] == "Spline" else projection(value))
+            return dict(g, polyline=path, length=value["length"])
         if kind == "plane":
             f = PLANES[target["name"]]
             n = np.cross(f["u"], f["v"]).tolist()
@@ -150,6 +187,8 @@ def _interpret(g, target, mode, between):
             return [dict(kind="axis", origin=p, direction=unit(np.subtract(q, p)).tolist())]
         if kind == "plane":
             return [dict(kind="plane", origin=g["origin"], direction=g["normal"])]
+        if kind == "surface" and "normal" in g:
+            return [dict(kind="plane", origin=g["centroid"], direction=g["normal"])]
         if kind in ("arc", "curve") and "tangents" in g:
             return [g, dict(kind="ray", origin=g["points"][0], direction=(-unit(g["tangents"][0])).tolist()),
                     dict(kind="ray", origin=g["points"][-1], direction=unit(g["tangents"][1]).tolist())]
@@ -239,8 +278,12 @@ def inertia(doc, snapshot, targets, density=DENSITY):
                 principal=np.linalg.eigvalsh(tensor).tolist(), notes=notes, bodies=included)
 
 
+def _planar(g):
+    return g["kind"] == "plane" or g["kind"] == "surface" and "normal" in g
+
+
 def _angle_direction(g, p, intersects):
-    if g["kind"] == "plane":
+    if _planar(g):
         return unit(g["normal"] if "normal" in g else g["direction"])
     if g["kind"] in ("axis", "ray"):
         return unit(g["direction"])
@@ -260,9 +303,9 @@ def _between(a, b, pair, approx, supplement):
     u = _angle_direction(a, x, distance < 1e-6)
     v = _angle_direction(b, y, distance < 1e-6)
     if u is not None and v is not None:
-        if (a["kind"] == "plane") != (b["kind"] == "plane"):
+        if _planar(a) != _planar(b):
             # A plane's angle to a line is measured to the line's projection.
-            if b["kind"] == "plane":
+            if _planar(b):
                 u, v = v, u
             projection = v-u*(u@v)
             u = unit(projection) if np.linalg.norm(projection) > 1e-9 else unit(np.cross(v, np.eye(3)[abs(v).argmin()]))
@@ -284,7 +327,8 @@ def _request(g):
 class MeasureBatch:
     """Resolve all linked measurements against one successful final BRep build."""
 
-    def __init__(self, doc, records):
+    def __init__(self, doc, records, geometries=None):
+        self.geometries = geometries or {}
         self.doc = doc
         self.records = records
         self.pending = {}
@@ -292,7 +336,7 @@ class MeasureBatch:
         self.queries = []
 
     def __call__(self, raw):
-        self.prepare(assemble_snapshot(raw))
+        self.prepare(dict(assemble_snapshot(raw), geometries=self.geometries))
         return self.queries
 
     def prepare(self, snapshot):
@@ -311,7 +355,9 @@ class MeasureBatch:
                     pairs = []
                     for a, b in product(*choices):
                         pair = analytic(a, b)
-                        if pair is None and ("native" in a or "native" in b):
+                        if (pair is None and ("native" in a or "native" in b)
+                                and not any("native" not in g and ("face_mesh" in g or g["kind"] == "curve")
+                                            for g in (a, b))):
                             pair = len(self.queries)
                             self.queries.append([_request(a), _request(b)])
                         pairs.append((a, b, pair))
@@ -347,7 +393,7 @@ def update_measures(doc, snapshot):
             continue
         if isinstance(result, str):
             record["error"] = result
-        elif result.get("approx") and not record["result"].get("approx"):
+        elif record["result"] and result.get("approx") and not record["result"].get("approx"):
             record["error"] = "An exact measurement is no longer available."
         else:
             record.update(result=deepcopy(result), error="")

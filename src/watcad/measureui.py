@@ -20,6 +20,8 @@ COLORS = ("#ffae3c", "#58eadd")
 def _selection(snapshot, kind, index):
     if kind == "plane":
         return dict(kind="plane", name=index)
+    if kind == "geometry":
+        return dict(kind="geometry", id=index)
     if kind in ("face", "edge", "point"):
         return solid_target(snapshot, kind, index)
 
@@ -96,11 +98,24 @@ def _selected_geometry(w, t, color, measured=None):
         else:
             actor = v.point_highlight(index, color, 10)
         actors.append(actor)
-    elif kind == "plane":
-        if t["name"] in w.history.hidden_planes:
-            return actors, guides
+    elif kind in ("plane", "geometry"):
         corners = [[-12, -12], [12, -12], [12, 12], [-12, 12], [-12, -12]]
-        guides.append((color, to_world(PLANES[t["name"]], corners)))
+        if kind == "plane":
+            if t["name"] in w.history.hidden_planes:
+                return actors, guides
+            guides.append((color, to_world(PLANES[t["name"]], corners)))
+        else:
+            if t["id"] not in v.geometry_layer.actors:
+                return actors, guides
+            g = v.snapshot["geometries"][t["id"]]
+            if g["kind"] == "Plane":
+                guides.append((color, to_world(g["frame"], corners)))
+            elif g["kind"] == "Point":
+                guides.append((color, [g["point"]]))
+            elif "mesh" in g:
+                guides.extend((color, path) for path in g["edges"] if len(path))
+            else:
+                guides.append((color, g["points"]))
     elif kind == "sketch":
         if t["id"] not in w.sketch_display.actors:
             return actors, guides
@@ -206,7 +221,7 @@ class MeasureCommand:
         if self.active < 0:
             return "Select an input to replace it, or change the calculation mode."
         if self.kind == "item":
-            return "Select a point, edge, surface or visible sketch element."
+            return "Select a point, curve, edge, plane, surface or visible sketch element."
         entity = {"axis": "a cylindrical face", "center": "a circle or arc", "point": "a point",
                   "edge": "an edge", "surface": "a face or plane", "pick": "a position in the 3D view"}
         return f"Selection {self.active+1} · Select {entity.get(self.mode, 'a point, edge or surface')}."
@@ -232,6 +247,17 @@ class MeasureCommand:
                 return t
         pick_mode = {"axis": "face", "surface": "face", "edge": "edge", "center": "edge",
                      "point": "point"}.get(mode, "all")
+        if mode != "body" and view.snapshot.get("geometries"):
+            picked = view.geometry_layer.pick(x, y, pick_mode)
+            if picked:
+                identifier, point = picked
+                target = dict(kind="geometry", id=identifier, hit=list(map(float, point)))
+                try:
+                    resolve(self.doc, view.snapshot, target, mode, self.kind == "between")
+                except ValueError:
+                    pass  # Allow e.g. Cylinder axis to pick through a construction plane.
+                else:
+                    return target
         hit = view.pick(x, y, pick_mode)
         if mode in ("any", "infinite", "surface") and (hit is None or hit.kind == "face"):
             if plane := view.pick_datum(x, y):
@@ -261,8 +287,8 @@ class MeasureCommand:
             ids = self.window.part_tree.ordered_bodies()
             self.targets = ([dict(kind="body", id=j) for j in ids] if key == "body" else [{"kind": "part"}])
             self.changed()
-        elif self.kind != "inertia" and key == "plane":
-            self.choose(dict(kind="plane", name=i))
+        elif self.kind != "inertia" and key in ("plane", "geometry"):
+            self.choose(_selection(self.view.snapshot, key, i))
 
     def choose(self, target, toggle=False):
         if self.kind == "inertia":
@@ -388,7 +414,9 @@ class MeasureCommand:
                 elif k == "plane":
                     text = t["name"]+" plane"
                 else:
-                    if k == "sketch":
+                    if k == "geometry":
+                        text = self.doc.geometry(t["id"])["name"]
+                    elif k == "sketch":
                         text = self.doc.sketch(t["id"])["name"]+f' · {t["ref"][1]}'
                     else:
                         try:

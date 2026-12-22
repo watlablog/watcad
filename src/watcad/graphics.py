@@ -3,7 +3,7 @@
 import numpy as np
 
 
-DEFAULTS = {"body": "#aec2d0", "face": "#aec2d0", "edge": "#14212a",
+DEFAULTS = {"group": "#beeaff", "geometry": "#beeaff", "body": "#aec2d0", "face": "#aec2d0", "edge": "#14212a",
             "point": "#ffffff", "sketch": "#f1f3f5"}
 TOPOLOGY = ("face", "edge", "point")
 
@@ -57,6 +57,12 @@ def reset_targets(document, keys, *, properties=None, edited=None, cleared=()):
                 if ("body", child) not in selected:
                     selected.add(("body", child))
                     todo.append(child)
+    from .geohistory import descendants
+    selected.update(("group", g["id"]) for g in document.geometry_groups
+                    if "body_id" in g and ("body", g["body_id"]) in selected)
+    for key in list(selected):
+        if key[0] == "group":
+            selected.update(descendants(document, key[1]))
     for feature in document.features:
         if "sketch_id" in feature and ("feature", feature["id"]) in selected:
             selected.add(("sketch", feature["sketch_id"]))
@@ -134,6 +140,8 @@ def prune_appearance(document, snapshot):
         return
     valid = {("body", b["id"]) for b in document.bodies}
     valid.update(("sketch", s["id"]) for s in document.sketches)
+    valid.update(("group", g["id"]) for g in document.geometry_groups)
+    valid.update(("geometry", g["id"]) for g in document.geometry_features)
     for keys in snapshot.get("topology_keys", {}).values():
         valid.update(keys)
     document.appearance = {key: value for key, value in document.appearance.items() if key in valid}

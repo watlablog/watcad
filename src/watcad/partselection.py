@@ -37,7 +37,7 @@ class PartSelection:
         self._picks.clear()
 
     def _item(self, kind, index, side=None, sketch_ref=None):
-        key = ((kind, index) if kind in ("sketch", "plane")
+        key = ((kind, index) if kind in ("sketch", "plane", "geometry")
                else topology_key(self.view.snapshot, kind, index))
         return PartPick(kind, index, key, side, sketch_ref)
 
@@ -69,6 +69,8 @@ class PartSelection:
             # Space toggles visibility while leaving the sketch selected.
             elif kind == "sketch" and key[1] in sketches.visible and key[1] not in sketches.hidden_by_body:
                 index = key[1]
+            elif kind == "geometry" and key[1] in self.view.geometry_layer.actors:
+                index = key[1]
             elif key in indices:
                 index = indices[key]
             else:
@@ -82,7 +84,7 @@ class PartSelection:
         # selection signal replace the mixed selection during this update.
         w = self.window
         solids = [Selection(self.view.generation, kind, index) for kind, index in picks
-                  if kind not in ("sketch", "plane")]
+                  if kind not in ("sketch", "plane", "geometry")]
         syncing, w._syncing = w._syncing, True
         try:
             accepted = self.view.select_many(solids)
@@ -109,7 +111,7 @@ class PartSelection:
             return "No selection"
         if len(self._picks) == 1:
             kind, index = next(iter(self._picks))
-            if kind in ("plane", "sketch"):
+            if kind in ("plane", "sketch", "geometry"):
                 return self.window.items[kind, index].text(0)
             if kind == "point":
                 return self.window.point_label(index)
@@ -126,14 +128,24 @@ class PartSelection:
         self._picks = picks
         self._generation = self.view.generation
         single = next(iter(picks)) if len(picks) == 1 else None
-        w.selected_key = single if single and single[0] in ("plane", "sketch") else None
+        w.selected_key = single if single and single[0] in ("plane", "sketch", "geometry") else None
         w.sketch_display.select_picks({i for kind, i in picks if kind == "sketch"}, single is not None)
+        if getattr(self.view, "geometry_layer", None):
+            self.view.geometry_layer.highlight(i for kind, i in picks if kind == "geometry")
         supports = []
         reason = ""
         for kind, index in picks:
             if kind == "plane":
                 supports.append({"plane": index})
                 w.highlight_plane(index)
+            elif kind == "geometry":
+                from .geohistory import plane_frame
+                try:
+                    plane_frame(self.view.geometry_layer.values, {"geometry": index})
+                except ValueError as exc:
+                    reason = str(exc)
+                else:
+                    supports.append({"geometry": index})
             elif kind == "face":
                 face = self.view.snapshot["faces"][index]
                 reason = support_error(self.view.snapshot, face)

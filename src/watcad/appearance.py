@@ -104,6 +104,8 @@ class AppearanceController:
         doc = self.window.history.document
         live = {("body", b["id"]) for b in doc.bodies if "pending" not in b}
         live.update(("sketch", s["id"]) for s in doc.sketches)
+        live.update(("geometry", g["id"]) for g in doc.geometry_features)
+        live.update(("group", g["id"]) for g in doc.geometry_groups)
         return tuple(keys) if all(k in live for k in keys) else ()
 
     def _selected(self):
@@ -136,6 +138,9 @@ class AppearanceController:
         if key[0] == "element":
             base = style(self._properties(), ("sketch", key[1]))
             return {**base, **self.editor.sketch.get("appearance", {}).get(key[2], {})}
+        if key[0] in ("group", "geometry"):
+            from .geometryview import properties
+            return properties(self.window.history.document, self.view.geometry_layer.values, key, self._properties())
         return style(self._properties(), key)
 
     def refresh(self, *_):
@@ -191,6 +196,7 @@ class AppearanceController:
         self.view.set_graphics(self.view.snapshot, properties, preview=preview)
         self._rendered = properties
         self.window.sketch_display.set_graphics(properties, preview=preview)
+        self.view.geometry_layer.paint(properties)
         self.view.redraw()
 
     def _preview_value(self, values, keys=None):
@@ -389,7 +395,7 @@ class AppearanceController:
             hit = w.preselection._pick(x, y)
             if not hit or hit[0] == "plane":
                 return
-            key = hit if hit[0] == "sketch" else topology_key(self.view.snapshot, *hit)
+            key = hit if hit[0] in ("sketch", "geometry") else topology_key(self.view.snapshot, *hit)
         if key is None:
             return
         menu = QMenu(self.view)

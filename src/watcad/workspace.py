@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import count
 
-from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 
 from .cadview import CADViewport
 from .chrome import SpecificationTree
@@ -51,7 +51,9 @@ class PartWorkspace(QObject):
         """Set up controllers once, after this workspace becomes current."""
         w, view = self.window, self.viewport
         view.installEventFilter(w)
+        from .geometryview import GeometryLayer
         self.sketch_display = SketchDisplay(w)
+        view.geometry_layer = GeometryLayer(view)
         self.part_tree = PartTree(w)
         self.part_selection = PartSelection(w)
         self.preselection = view.preselection = Preselection(w)
@@ -72,6 +74,8 @@ class PartWorkspace(QObject):
     def _measure_tree_pick(self, item, column):
         if self.window.measure_command:
             self.window.measure_command.tree_pick(item)
+        elif self.window.geometry_command and not self.window.busy:
+            self.window.geometry_command.pick(item.data(0, Qt.ItemDataRole.UserRole))
 
     def _active(self, callback):
         def deliver(*args):

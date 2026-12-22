@@ -1,7 +1,9 @@
 """Compact tool icons and a transparent specification tree over the scene."""
 
-from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from dataclasses import dataclass
+
+from PySide6.QtCore import QByteArray, QEvent, QMimeData, QPoint, QRect, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
@@ -463,6 +465,8 @@ class TreeTextDelegate(QStyledItemDelegate):
         rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, option.widget)
         text, option.text = option.text, ""
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)
+        if tree.drop_target is not None and tree.drop_target == index.data(Qt.ItemDataRole.UserRole):
+            painter.fillRect(option.rect, QColor(37, 174, 190, 145))
         path = QPainterPath()
         baseline = rect.y() + (rect.height() - option.fontMetrics.height()) / 2 + option.fontMetrics.ascent()
         path.addText(rect.x(), baseline, option.font, text)
@@ -485,12 +489,28 @@ class TreeTextDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+@dataclass(frozen=True)
+class TreeInsertion:
+    """A gap among siblings. A plain row key instead means 'inside'."""
+    parent: tuple
+    before: tuple | None = None
+
+
 class SpecificationTree(QTreeWidget):
+    _SET_MIME = "application/x-watcad-tree-rows"
+
     def __init__(self, parent):
         super().__init__(parent)
         self._mask_pending = False
         self.linked_keys = set()
         self.preselected = self.preselection_color = None
+        self.can_move_sets = self.move_sets = None
+        self._moving_sets = []
+        self.drop_target = None
+        self._drop_line = None
+        self._drag_scroll = QTimer(self, interval=90)
+        self._drag_scroll.timeout.connect(self._scroll_drag)
+        self.setDropIndicatorShown(False)
         self.setHeaderHidden(True)
         self.setItemDelegate(TreeTextDelegate(self))
         self.setFrameShape(QTreeWidget.Shape.NoFrame)
@@ -514,6 +534,202 @@ class SpecificationTree(QTreeWidget):
         # the tree's expanded signal. Its selection model still reports the move.
         self.selectionModel().currentChanged.connect(self.schedule_mask)
 
+    @staticmethod
+    def _key(row):
+        return row.data(0, Qt.ItemDataRole.UserRole) if row is not None else None
+
+    def _draggable(self, row):
+        key = self._key(row)
+        return key and (key[0] == "group" or (key[0] == "body" and key[1] != 0
+                                              and self._key(row.parent()) == ("part", None)))
+
+    def mousePressEvent(self, event):
+        # Preserve the normal range-selection gesture on all other rows.
+        item = self.itemAt(event.position().toPoint())
+        self.setDragEnabled(bool(self._draggable(item) and event.button() == Qt.MouseButton.LeftButton))
+        super().mousePressEvent(event)
+
+    def _drag_roots(self):
+        items = self.selectedItems()
+        if not all(self._draggable(item) for item in items):
+            return []
+        # Preserve visual order even when Ctrl-clicks were made in reverse.
+        # Children travel with a selected parent and never get flattened.
+        selected = {self._key(item) for item in items}
+        roots = []
+        for item in items:
+            path = []
+            current = item
+            while current.parent() is not None:
+                parent = current.parent()
+                if self._key(parent) in selected:
+                    break
+                path.append(parent.indexOfChild(current))
+                current = parent
+            else:
+                roots.append((path[::-1], self._key(item)))
+        return [key for _, key in sorted(roots)]
+
+    def startDrag(self, supported_actions):
+        # Keep IDs in this tree. Never let QTreeWidget move or delete rows
+        # itself: only the validated document transaction may change parents.
+        if not (supported_actions & Qt.DropAction.MoveAction and callable(self.can_move_sets)
+                and callable(self.move_sets)):
+            return
+        keys = self._drag_roots()
+        if not keys:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(self._SET_MIME, b"1")
+        drag.setMimeData(mime)
+        drag.setPixmap(self.selectedItems()[0].icon(0).pixmap(28, 28))
+        self._moving_sets = keys
+        # During an internal drag the blank area below the last row is a
+        # destination too. Normally it belongs to the 3D viewport.
+        self.clearMask()
+        # Outside this gesture .watPart drops pass through to the main window.
+        self.setAcceptDrops(True)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._drag_scroll.stop()
+            self._moving_sets = []
+            self.setAcceptDrops(False)
+            self._highlight_drop(None)
+            self.update_mask()
+            drag.deleteLater()
+
+    def _internal_drag(self, event):
+        return (self._moving_sets and event.source() is self
+                and event.mimeData().hasFormat(self._SET_MIME)
+                and event.possibleActions() & Qt.DropAction.MoveAction)
+
+    def _highlight_drop(self, key, line=None):
+        if (key, line) != (self.drop_target, self._drop_line):
+            self.drop_target, self._drop_line = key, line
+            self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._drop_line is not None:
+            with QPainter(self.viewport()) as painter:
+                start = self._drop_line
+                painter.setPen(QPen(QColor("#6afff4"), 2))
+                painter.drawLine(start, QPoint(self.viewport().width() - 6, start.y()))
+                painter.drawEllipse(start, 3, 3)
+
+    def _gap(self, row, below):
+        # A line after an expanded row belongs below its entire visible subtree.
+        parent = row.parent()
+        index = parent.indexOfChild(row) + int(below)
+        before = self._key(parent.child(index))
+        if before == ("body", 0):
+            return None, None
+        if before and before[0] in ("measures", "geometry"):
+            before = None
+        rect = self.visualItemRect(row)
+        y = rect.top()
+        if below:
+            while row.isExpanded() and row.childCount():
+                row = row.child(row.childCount() - 1)
+            y = self.visualItemRect(row).bottom() + 1
+        return TreeInsertion(self._key(parent), before), QPoint(rect.left(), y)
+
+    def _drop_site(self, pos):
+        root = self.topLevelItem(0)
+        if not root or not self.viewport().rect().contains(pos):
+            return None, None
+        row = self.itemAt(pos)
+        if row is None:
+            if not root.isExpanded() or not root.childCount():
+                return None, None
+            last = root.child(root.childCount() - 1)
+            if self._key(last) == ("measures", None):
+                return self._gap(last, False)
+            return self._gap(last, True)
+        key = self._key(row)
+        rect = self.visualItemRect(row)
+        margin = max(4, rect.height() // 4)
+        above, below = pos.y() - rect.top() < margin, rect.bottom() - pos.y() < margin
+        if row.parent() is root:
+            if key[0] in ("body", "group") and (above or below):
+                return self._gap(row, below)
+            if key[0] == "measures" and above:
+                return self._gap(row, False)
+        elif row is not root and (above or below):
+            # At the end of a subtree, the indentation distinguishes a gap
+            # inside the container from the gap after the entire container.
+            if key[0] == "group" and pos.x() >= rect.left() and all(k == "group" for k, _ in self._moving_sets):
+                return self._gap(row, below)
+            following = self.itemBelow(row)
+            if below and (following is None or following.parent() is root):
+                while row.parent() is not root:
+                    row = row.parent()
+                if self._key(row)[0] in ("body", "group"):
+                    return self._gap(row, True)
+        if key[0] in ("part", "body", "group") and key not in self._moving_sets:
+            return key, None
+        return None, None
+
+    def _destination(self, pos):
+        key, line = self._drop_site(pos)
+        if key is not None and callable(self.can_move_sets) and callable(self.move_sets):
+            if self.can_move_sets(self._moving_sets, key):
+                return key, line
+        return None, None
+
+    def _scroll_drag(self):
+        bar = self.verticalScrollBar()
+        delta = -1 if self._drag_pos.y() < 16 else 1
+        previous = bar.value()
+        bar.setValue(previous + delta)
+        if bar.value() == previous:
+            self._drag_scroll.stop()
+        self._highlight_drop(*self._destination(self._drag_pos))
+
+    def dragEnterEvent(self, event):
+        # Enter can occur over a source row. Check the destination on each
+        # move and again on release, even when the cursor has not moved.
+        if self._internal_drag(event):
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if not self._internal_drag(event):
+            event.ignore()
+            return
+        pos = self._drag_pos = event.position().toPoint()
+        self._highlight_drop(*self._destination(pos))
+        if pos.y() < 16 or pos.y() >= self.viewport().height() - 16:
+            if not self._drag_scroll.isActive():
+                self._drag_scroll.start()
+        else:
+            self._drag_scroll.stop()
+        if self.drop_target is not None:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._drag_scroll.stop()
+        self._highlight_drop(None)
+        event.accept()
+
+    def dropEvent(self, event):
+        self._drag_scroll.stop()
+        key = self._destination(event.position().toPoint())[0] if self._internal_drag(event) else None
+        self._highlight_drop(None)
+        if key is None:
+            event.ignore()
+            return
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+        self.move_sets(self._moving_sets, key)
+
     def set_preselection(self, key, color=None):
         """Tint a linked row without selecting it or expanding its ancestors."""
         self.preselected, self.preselection_color = key, color
@@ -532,6 +748,8 @@ class SpecificationTree(QTreeWidget):
 
     def update_mask(self):
         self._mask_pending = False
+        if self._moving_sets:
+            return
         # Only rows and scrollbars receive input. Empty transparent space
         # belongs to the underlying OpenGL widget, including its drag gestures.
         region = QRegion()

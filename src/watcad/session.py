@@ -27,7 +27,8 @@ def _objects(document):
     model, appearance = encode_document(document, include_sources=False)
     objects = {}
     for kind, collection in (("body", "bodies"), ("sketch", "sketches"),
-                             ("feature", "features"), ("measure", "measures")):
+                             ("feature", "features"), ("measure", "measures"),
+                             ("geometry", "geometry_features"), ("group", "geometry_groups")):
         for item in model.get(collection, ()):
             if kind == "body" and "pending" in item:
                 # Pending payloads also contain their own model. Keep Python
@@ -38,6 +39,13 @@ def _objects(document):
         objects["appearance", json.dumps(item["key"])] = item["properties"]
     if "order" in model:
         objects["history", 0] = {"order": model["order"]}
+    if "tree_order" in model or document.geometry_groups:
+        # Nested siblings follow geometry_groups list order. Log these too,
+        # since moving siblings does not change the parent IDs themselves.
+        roots = model.get("tree_order") or document._tree_members()
+        nested = [g["id"] for g in document.geometry_groups
+                  if g["parent_id"] is not None or "body_id" in g]
+        objects["tree", 0] = {"order": [*roots, *nested]}
     return objects
 
 
@@ -45,7 +53,7 @@ def _design(fields):
     # The placement of dimension text is independent of its driving value.
     if fields is None:
         return None
-    result = {k: v for k, v in fields.items() if k not in ("name", "next")}
+    result = {k: v for k, v in fields.items() if k not in ("name", "next", "group_id")}
     if "constraints" in result:
         result["constraints"] = [{k: v for k, v in c.items() if k != "label"}
                                  for c in result["constraints"]]
@@ -75,7 +83,7 @@ def _changes(previous, current):
         else:
             target["id"] = key
             # Kept measurements never drive a feature or change external model links.
-            if kind != "measure":
+            if kind not in ("measure", "group", "tree"):
                 changed |= _design(before) != _design(after)
         targets.append(target)
     return targets, changed
@@ -115,7 +123,7 @@ class DocumentSession:
             # A caller using a stale clone instead of History.draft() must
             # never silently retarget a reference to a different object.
             for target in targets:
-                if target["kind"] in ("appearance", "history"):
+                if target["kind"] in ("appearance", "history", "tree"):
                     continue
                 ident = target["id"]
                 if target["change"] == "create" and ident < self.next_id:
@@ -157,7 +165,21 @@ def _requires_v2(model, operations):
 def _schema_version(model, operations, validation):
     """Old readers may only rebuild single connected, positive bodies in ID order."""
     from .document import BOOLEAN_KINDS, MEASURE_NAMES
+    from .geohistory import KINDS as GEOMETRY_KINDS
 
+    def construction(definition):
+        return ("tree_order" in definition or "geometry_groups" in definition or "geometry_features" in definition
+                or set(("Geometry Group", "ShapeSet", *GEOMETRY_KINDS)).intersection(definition["name_counters"])
+                or any("geometry" in s["support"] or any(
+                    (r.get("key") or [None])[0] == "geometry" for _, r in s.get("external_refs", [])
+                ) for s in definition["sketches"])
+                or any((f.get(key) or {}).get("kind") == "geometry" for f in definition["features"]
+                       for key in ("direction_ref", "axis_ref")))
+
+    if (construction(model)
+            or any(construction(b["pending"]["model"]) for b in model["bodies"] if "pending" in b)
+            or any(t["kind"] in ("geometry", "group", "tree") for op in operations for t in op["targets"])):
+        return 6
     if ("source_versions" in model or any("source_versions" in op for op in operations)
             or any("source_versions" in b["pending"]["model"] for b in model["bodies"] if "pending" in b)):
         return 5
@@ -208,6 +230,8 @@ def prepare_save(history, path: Path, view_state: dict):
         "created_at": now if fork else session.created_at, **source,
     }
     model, appearance = encode_document(history.document)
+    if history.document.geometry_groups:
+        view_state = dict(view_state, work_kind=history.work_object[0])
     validation = verification(history.snapshot, sharp_only=not uses_extended_points(history.document))
     version = _schema_version(model, session.operations, validation)
     if version >= 3:
@@ -325,10 +349,10 @@ def _validate_record(record):
             if kind == "appearance":
                 if not isinstance(target["key"], list):
                     raise ValueError("Invalid appearance change.")
-            elif kind == "history":
+            elif kind in ("history", "tree"):
                 if type(target["id"]) is not int or target["id"] != 0:
                     raise ValueError("Invalid history order change.")
-            elif (kind not in ("body", "feature", "sketch", "measure") or type(target["id"]) is not int
+            elif (kind not in ("body", "feature", "sketch", "measure", "group", "geometry") or type(target["id"]) is not int
                   or not (0 if kind == "body" else 1) <= target["id"] < limit):
                 raise ValueError("Invalid object in change history.")
             change = target["change"]
@@ -341,11 +365,12 @@ def _validate_record(record):
                         raise ValueError("Unexpected values in change history.")
                 elif not isinstance(value, dict):
                     raise ValueError("Missing values in change history.")
-                elif kind == "history":
+                elif kind in ("history", "tree"):
                     order = value["order"]
-                    if (not isinstance(order, list) or not all(type(i) is int and 0 < i < limit for i in order)
+                    if (not isinstance(order, list) or kind == "tree" and order[:1] != [0]
+                            or not all(type(i) is int and (0 if kind == "tree" else 1) <= i < limit for i in order)
                             or len(set(order)) != len(order)):
-                        raise ValueError("Invalid history order in change record.")
+                        raise ValueError(f"Invalid {kind} order in change record.")
                 elif kind == "sketch" and value.get("next", 0) > floors.get(target["id"], 0):
                     raise ValueError("A sketch ID in change history could be reused.")
     if previous is not None and previous != header["model_revision"]:

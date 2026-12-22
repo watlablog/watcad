@@ -103,6 +103,12 @@ def verify(engine, calls, snapshot):
             raise ValueError("Expected a valid, closed solid of positive volume.")
         count = metrics["solid_count"]
         checks.append(f"{doc.body(owner)['name']} · {count} valid solid{'s' if count != 1 else ''} · {metrics['volume']:.6g} mm³")
+    for ident in dict.fromkeys(b["id"] for b in engine.bindings if b["kind"] == "geometry"):
+        name = doc.geometry(ident)["name"]
+        value = snapshot["geometries"][ident]
+        size = next((f" · {value[k]:.6g} {unit}" for k, unit in (("length", "mm"), ("area", "mm²"))
+                     if k in value), "")
+        checks.append(f"{name} rebuilt{size}")
     by_id = {f["id"]: f for f in doc.features}
     for call in calls:
         engine.line = call.line

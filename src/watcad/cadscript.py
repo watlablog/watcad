@@ -157,7 +157,11 @@ class _Builder:
             if len(candidates) != 1:
                 raise ValueError("No unique top face. Select a planar face and use its selection ID.")
             return {k: candidates[0][k] for k in ("feature", "role")}
-        key, _ = self.pick(name, "face", "plane")
+        key = self.object_key(name)
+        if key[0] == "geometry":
+            return {"geometry": key[1]}
+        if key[0] not in ("face", "plane"):
+            raise ValueError("Choose a plane or planar face.")
         if key[0] == "plane":
             return {"plane": key[1]}
         if key not in self.geometry()["topology_keys"]["face"] or len(key[3]) != 1:
@@ -205,7 +209,7 @@ class _Builder:
     def reference(self, text):
         if text in ("O", "H", "V"):
             return {"O": sk.ORIGIN, "H": sk.H_AXIS, "V": sk.V_AXIS}[text]
-        if re.fullmatch("p[1-9][0-9]*", text) and int(text[1:]) in self.current["points"]:
+        if text not in self.aliases and re.fullmatch("p[1-9][0-9]*", text) and int(text[1:]) in self.current["points"]:
             return "p", int(text[1:])
         if hasattr(self, "draft_selection") and re.fullmatch(r"s[1-9][0-9]*(?:\.(start|end|center))?", text):
             from .scriptsketch import selection_ref
@@ -224,12 +228,14 @@ class _Builder:
             if ref[0] != "e":
                 raise ValueError("Select a curve for an endpoint or center.")
             text = f"eid{ref[1]}.{suffix}"
-        if text.startswith("s") or text.removesuffix(".center") in self.aliases:
+        if text.startswith("s") or re.fullmatch(r"g[1-9][0-9]*(?:\.center)?", text) or text.removesuffix(".center") in self.aliases:
             name = text.removesuffix(".center")
-            key, _ = self.pick(name, "edge", "point")
+            key = self.object_key(name)
+            if key[0] not in ("edge", "point", "geometry"):
+                raise ValueError("Choose a projectable 3D point or curve.")
             snap = self.geometry()
             frame = external.support_frame(snap, self.current["support"])
-            index = snap["topology_keys"][key[0]].index(key)
+            index = key[1] if key[0] == "geometry" else snap["topology_keys"][key[0]].index(key)
             source = external.external_candidate(snap, frame, key[0], index, center=text != name)
             return external.attach(self.current, source)
         match = re.fullmatch(r"e(?:id)?([1-9][0-9]*)(?:\.(start|end|center))?", text)

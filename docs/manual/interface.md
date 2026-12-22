@@ -15,11 +15,11 @@
 | 上部 | **Graphic Properties** で対象・色・透明度を指定します。その下の[タブ](windows.md)で作業する部品を選びます。 |
 | 左上 | **Specification Tree** は部品の履歴です。三角で枝を開き、加工やスケッチをダブルクリックして[再編集](history.md)します。モデルと重なったら `F3` で隠せます。 |
 | 中央 | 3Dモデルや基準平面を[選択](selection.md)します。右上の X・Y・Z 軸が視点の回転に合わせて動きます。 |
-| 右端 | **Part Design** ではスケッチ・立体加工、**Sketcher** では作図・寸法・拘束のツールが並びます。アイコンにポインターを置くと英語名が出ます。 |
+| 右端 | **Part Design** ではスケッチ・立体加工・[3D 曲線とサーフェス](geometry.md)、**Sketcher** では作図・寸法・拘束のツールが並びます。アイコンにポインターを置くと英語名が出ます。 |
 | 下部のツールバー | 視点、表示スタイル、選択フィルターを切り替えます。`Part Design` では定規・ノギス・分銅の[計測ツール](measure.md)も使えます。 |
 | 最下部 | 左に次の操作、右に作図先の `Work object`、選択内容、単位と投影方法が出ます。`mm \| Parallel` はミリメートル・平行投影です。 |
 
-**左上と右下を見比べてください。** ツリーで下線の付いたBodyと、下部の `Work object` が新しい加工の作図先です。別のBodyに描くには、そのBodyを右クリックして [Define In Work Object](bodies.md) を選びます。
+**左上と右下を見比べてください。** ツリーで下線の付いた行と下部の `Work object` は、現在の作図先を示します。スケッチやソリッド加工には [Body](bodies.md)、点や平面、曲線、サーフェスには [ShapeSet](geometry.md#shapeset-で整理する) を使います。作図先を切り替えるには、目的の行を右クリックして `Define In Work Object` を選びます。
 
 ## アイコンの本体と三角を使い分ける
 
@@ -29,6 +29,9 @@
 |---|---|
 | Part Design · Sketch-Based Features | <img src="../assets/icons/pad.png" alt="Pad" width="26"> [Pad](pad-pocket.md)　<img src="../assets/icons/pocket.png" alt="Pocket" width="26"> [Pocket](pad-pocket.md)　<img src="../assets/icons/shaft.png" alt="Shaft" width="26"> [Shaft](shaft-groove.md)　<img src="../assets/icons/groove.png" alt="Groove" width="26"> [Groove](shaft-groove.md) |
 | Part Design · Dress-Up Features | <img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="26"> [Edge Fillet](fillet-chamfer.md)　<img src="../assets/icons/chamfer.png" alt="Chamfer" width="26"> [Chamfer](fillet-chamfer.md) |
+| Part Design · Reference Geometry | <img src="../assets/icons/plane.png" alt="Plane" width="26"> [Plane、Point、Line](geometry.md) |
+| Part Design · 3D Curves | <img src="../assets/icons/spline.png" alt="Spline" width="26"> [Circle、Arc、Spline](geometry.md) |
+| Part Design · Surfaces | <img src="../assets/icons/extrude.png" alt="Extrude" width="26"> [Extrude、Revolve、Fill、Extract](geometry.md) |
 | Sketcher · Geometry | <img src="../assets/icons/line.png" alt="Line" width="26"> [Line、Profile、Rectangle、Circle、Arc、Point、Construction Axis](sketcher.md) |
 
 たとえば起動後、加工の一覧で `Pocket` を選び、`Cancel` で作業を取り消してからもう一度一覧を開いてみましょう。

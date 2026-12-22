@@ -29,6 +29,9 @@ class SketchReferences:
         self.sources.clear()
         snapshot = self.view.snapshot
         earlier = self.editor.window.draft_document.predecessors(self.editor.sketch)
+        for i, g in snapshot.get("geometries", {}).items():
+            if i in earlier and g["kind"] in ("Line", "Point", "Arc", "Circle"):
+                self.sources["geometry", i] = ("geometry", i)
         for kind in ("point", "edge"):
             for index, key in enumerate(snapshot.get("topology_keys", {}).get(kind, ())):
                 if not key or any(fid not in earlier for fid, role in key[-1]):
@@ -106,6 +109,15 @@ class SketchReferences:
                        if geom["kind"] == "point" else editor.projection.nearest(xy, geom, 7) is not None)
                 if hit:
                     return "external", identifier
+        if view.mode in ("all", "point", "edge") and getattr(view, "geometry_layer", None):
+            hit = view.geometry_layer.pick(*cursor, mode=view.mode)
+            if hit and ("geometry", hit[0]) in self.sources:
+                return self._source("geometry", hit[0])
+            if view.mode == "point":
+                for i in view.geometry_layer.actors:
+                    g = view.geometry_layer.values[i]
+                    if g["kind"] in ("Circle", "Arc") and math.dist(view.qt_position(g["center"]), cursor) < 7:
+                        return self._source("geometry", i, True)
         if view.mode in ("all", "point"):
             hit = view.pick(*cursor, "point", automatic=view.mode == "all")
             if hit:
@@ -152,7 +164,12 @@ class SketchReferences:
                 continue
             kind, index = self.sources[record["key"]]
             painter.setPen(QPen(QColor(color), 2, Qt.PenStyle.DashLine))
-            if kind == "point" or record["center"]:
+            if kind == "geometry" and not record["center"]:
+                g = view.snapshot["geometries"][index]
+                if g["kind"] != "Point":
+                    painter.drawPolyline(QPolygonF([QPointF(*view.qt_position(p)) for p in g["points"]]))
+                    continue
+            if kind in ("geometry", "point") or record["center"]:
                 p = external.source_geometry(view.snapshot, kind, index)
                 q = p["center"] if record["center"] else p["points"][0]
                 center = QPointF(*view.qt_position(q))

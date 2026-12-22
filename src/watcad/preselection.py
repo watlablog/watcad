@@ -35,7 +35,7 @@ class Preselection(QObject):
 
     def _active(self):
         w = self.window
-        picking = w.state in ("Idle", "AwaitSupport") or (
+        picking = w.state in ("Idle", "AwaitSupport", "GeometryDefinition") or (
             w.dressup_command and w.dressup_command.ready and not w.preview_active)
         return self.view is w.viewport and picking and w.history and not w.busy and not self.view.navigating
 
@@ -60,7 +60,13 @@ class Preselection(QObject):
             sid = self.sketches.pick(x, y)
             if sid is not None:
                 return ("sketch", sid)
+        layer = getattr(self.view, "geometry_layer", None)
+        candidate = layer.pick(x, y, mode) if layer else None
+        if candidate and layer.values[candidate[0]]["kind"] in ("Point", "Line", "Circle", "Arc", "Spline"):
+            return ("geometry", candidate[0])
         hit = self.view.pick(x, y, mode)
+        if candidate and (hit is None or hit.kind == "face"):
+            return ("geometry", candidate[0])
         # A wireframe datum is picked across its interior. Let narrow targets
         # (corners and edges) win there, then prefer the datum to a solid face.
         if (support or mode == "all") and (hit is None or hit.kind == "face"):
@@ -74,7 +80,7 @@ class Preselection(QObject):
         item = self.tree.itemAt(pos)
         if item is not None:
             key = item.data(0, Qt.ItemDataRole.UserRole)
-            if key[0] == "plane" or (self.window.state == "Idle" and key[0] in ("feature", "sketch", "body")):
+            if key[0] in ("plane", "geometry") or (self.window.state == "Idle" and key[0] in ("feature", "sketch", "body")):
                 return key
 
     def owner(self, key):
@@ -98,8 +104,8 @@ class Preselection(QObject):
         row = self.window.items.get(owner)
         if kind == "point":
             label = self.window.point_label(index)
-        elif kind == "plane":
-            label = row.text(0)
+        elif kind in ("plane", "geometry"):
+            label = row.text(0) if row else "Geometry"
         elif kind == "body":
             if "pending" in self.window.history.document.body(index):
                 return row.text(0) + "  —  Double-click to review the errors and repair references."
@@ -123,7 +129,9 @@ class Preselection(QObject):
         view = self.view
         if self.window.part_selection.contains(key):
             return
-        if kind == "sketch":
+        if kind == "geometry":
+            view.geometry_layer.hover(index)
+        elif kind == "sketch":
             self.sketches.hover(index, render=False)
         elif kind == "plane" and self.window.selected_key != key and view.datums[index].visibility:
             datum = view.datums[index]
@@ -156,6 +164,8 @@ class Preselection(QObject):
         kind, index = self.hovered
         view = self.view
         if self.generation == view.generation:
+            if kind == "geometry":
+                view.geometry_layer.hover(None)
             if self.cells is not None:
                 view.hover_faces()
             if self.actor is not None:
@@ -211,9 +221,15 @@ class Preselection(QObject):
         command = self.window.dressup_command
         if command and command.overlay.click(x, y):
             return True
+        geometry = getattr(self.window, "geometry_command", None)
+        if geometry and getattr(geometry, "guides", None) and geometry.guides.click(x, y):
+            return True
         key = self._pick(x, y)
         self.clear()
-        if command:
+        if self.window.state == "GeometryDefinition":
+            if key:
+                self.window.geometry_command.pick(key, x, y)
+        elif command:
             if key:
                 command.toggle(key, self._side(key, x, y))
         elif self.window.state == "Idle":
@@ -229,6 +245,8 @@ class Preselection(QObject):
                                             sketch_ref=ref)
         elif not key:
             self.view.select(None)
+        elif key[0] == "geometry":
+            self.window.part_selection.pick(key)
         elif key[0] == "plane":
             self.view.select(None)
             self.view.plane_selected.emit(key[1])
@@ -252,6 +270,9 @@ class Preselection(QObject):
                     and not event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
                     and self.window.state == "Idle" and self._active()):
                 key = self._pick(event.position().x(), event.position().y())
+                if key and key[0] == "geometry":
+                    self.window.start_geometry(self.view.geometry_layer.values[key[1]]["kind"], key[1])
+                    return True
                 if key and key[0] == "sketch":
                     self.window._open_sketch(None, key[1])
                     return True

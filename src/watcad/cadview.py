@@ -23,6 +23,7 @@ class CADViewport(Viewport):
 
     def __init__(self, parent=None):
         self.sketch_frame = None
+        self.geometry_layer = None
         self.sketch_revealed = set()
         self._left_start = None
         self._sketch_button = Qt.MouseButton.LeftButton
@@ -47,6 +48,8 @@ class CADViewport(Viewport):
             self.sketch_display.clear()
         if self.preselection:
             self.preselection.clear()
+        if self.geometry_layer:
+            self.geometry_layer.clear()
         self.snapshot = snapshot
         self.overlays = []
         self.datums = {}
@@ -104,6 +107,9 @@ class CADViewport(Viewport):
             return
         if self.sketch_display is not None and self.sketch_frame is None:
             bounds = self.sketch_display.bounds(bounds)
+        if self.geometry_layer and self.sketch_frame is None:
+            bounds = self.geometry_layer.bounds(bounds, self.data is not None or
+                                                bool(self.sketch_display and self.sketch_display.actors))
         self.reset_camera(bounds=bounds, render=False)
         self.camera.parallel_projection = True
         self.rotation_center = np.array(self.camera.focal_point)
@@ -119,9 +125,13 @@ class CADViewport(Viewport):
     def reset_clipping_range(self):
         # Sketches on other planes share the same camera.
         layer = self.sketch_display.renderer if self.sketch_display else None
-        super().reset_clipping_range([layer.ComputeVisiblePropBounds()] if layer and layer.GetDraw() else ())
+        wire = self.geometry_layer.wire if getattr(self, "geometry_layer", None) else None
+        super().reset_clipping_range([r.ComputeVisiblePropBounds() for r in (layer, wire) if r and r.GetDraw()])
 
     def dispose(self):
+        if self.geometry_layer and not self._disposed:
+            self.geometry_layer.clear()
+            self.render_window.RemoveRenderer(self.geometry_layer.wire)
         if self.sketch_display and not self._disposed:
             self.sketch_display.dispose()
         super().dispose()
@@ -194,6 +204,8 @@ class CADViewport(Viewport):
 
     def pivot_at(self, x, y):
         if self.sketch_editor is None:
+            if self.geometry_layer and (hit := self.geometry_layer.pick(x, y)):
+                return np.asarray(hit[1], float)
             return super().pivot_at(x, y)
         xy = self.plane_coordinates(x, y)
         if xy is None:
@@ -242,6 +254,10 @@ class CADViewport(Viewport):
                 editor.draw()
             return
         if self.feature_view is not None:
+            if self.geometry_layer and self.feature_view.owner.panel.target in ("direction", "axis"):
+                if hit := self.geometry_layer.pick(x, y):
+                    self.feature_view.owner.choose_reference({"kind": "geometry", "geometry": hit[0]})
+                    return
             if not self.feature_view.click(x, y):
                 self.sketch_display.click(x, y)
         elif self.preselection is not None:

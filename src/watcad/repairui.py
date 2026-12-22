@@ -227,9 +227,9 @@ class RepairDialog(QDialog):
             return "Select a reference to replace or isolate. Preview the result and choose OK."
         return {
             "support": "Pick a planar face or a reference plane.",
-            "direction": "Pick a planar face or straight edge, or choose an axis or line from the list.",
-            "axis": "Pick a straight edge or choose an axis or line from the list.",
-            "projection": "Pick a compatible vertex or edge. For a center, select the circular edge.",
+            "direction": "Pick a plane, planar face, line or straight edge, or choose an axis.",
+            "axis": "Pick a line or straight edge, or choose an axis from the list.",
+            "projection": "Pick a compatible point, vertex, curve or edge. For a center, select a circle or arc.",
         }[self.issue["kind"]]
 
     def begin_pick(self):
@@ -282,6 +282,14 @@ class RepairDialog(QDialog):
                         if e["kind"] == "line":
                             add(f"{s['name']} / Line.{e['id']}",
                                 dict(kind="line", sketch_id=s["id"], entity_id=e["id"]))
+        # The snapshot is the prefix immediately before the edited step.
+        # Hidden inputs are available by name. Later elements are not.
+        for ident in self.owner.visible_snapshot.get("geometries", {}):
+            try:
+                ref = self._geometry_reference(ident)
+            except ValueError:
+                continue
+            add(self.owner.history.document.geometry(ident)["name"], ref)
         self.choices.setVisible(len(self.options) > 1)
 
     def _choose(self, index):
@@ -294,6 +302,56 @@ class RepairDialog(QDialog):
     def pick_plane(self, plane):
         if self.picking and self.issue["kind"] in ("support", "direction"):
             self.assign(self._plane(plane), plane + " plane")
+
+    def _projection_inputs(self):
+        issue = self.issue
+        sketch = self.document.sketch(issue["target"])
+        original = issue["fallback"] or sketch["external_refs"][issue["projection"]]
+        frame = issue["frame"]
+        for other in self.issues:
+            if other["target"] == issue["target"] and other["kind"] == "support":
+                support = self.replacements.get(other["id"], other["fallback"])
+                if support:
+                    frame = support_frame(self.owner.visible_snapshot, support)
+        if frame is None:
+            support = sketch["support"]
+            if "feature" in support or self.pending and "geometry" in support:
+                raise ValueError("Choose a sketch support before replacing the projection.")
+            frame = support_frame(self.owner.visible_snapshot, support)
+        return frame, original["geometry"]["kind"], original["center"]
+
+    def _geometry_reference(self, ident):
+        snap = self.owner.visible_snapshot
+        value = snap.get("geometries", {}).get(ident)
+        if not value:
+            raise ValueError("Choose geometry created earlier in the history.")
+        kind = self.issue["kind"]
+        if kind == "projection":
+            frame, shape, center = self._projection_inputs()
+            ref = external_candidate(snap, frame, "geometry", ident, center=center)
+            if ref["geometry"]["kind"] != shape:
+                raise ValueError(f"Choose another {shape} projection.")
+            return ref
+        if kind == "support" or kind == "direction" and value["kind"] != "Line":
+            support = {"geometry": ident}
+            support_frame(snap, support)
+            if kind == "support":
+                return support
+        elif value["kind"] != "Line":
+            raise ValueError("Choose a straight line for the rotation axis.")
+        return {"kind": "geometry", "geometry": ident}
+
+    def pick_geometry(self, ident):
+        """Tree and viewport replacements share the same compatibility checks."""
+        if not self.picking or self.owner.busy:
+            return False
+        try:
+            ref = self._geometry_reference(ident)
+        except ValueError as exc:
+            self.message.setText(str(exc))
+            return False
+        self.assign(ref, self.owner.history.document.geometry(ident)["name"])
+        return True
 
     def _line(self, x, y):
         w = self.owner
@@ -319,8 +377,16 @@ class RepairDialog(QDialog):
             return
         w = self.owner
         view, snap = w.viewport, w.visible_snapshot
-        issue, kind = self.issue, self.issue["kind"]
+        kind = self.issue["kind"]
         try:
+            if kind == "projection":
+                frame, shape, center = self._projection_inputs()
+                mode = "point" if shape == "point" and not center else "edge"
+            else:
+                mode = {"support": "face", "direction": "all", "axis": "edge"}[kind]
+            if snap.get("geometries") and (hit := view.geometry_layer.pick(x, y, mode)):
+                if self.pick_geometry(hit[0]):
+                    return
             if kind in ("axis", "direction"):
                 if line := self._line(x, y):
                     sketch, entity = line
@@ -347,21 +413,6 @@ class RepairDialog(QDialog):
                     self.assign(ref, f"Face {hit.index + 1}")
                     return
             if kind == "projection":
-                sketch = self.document.sketch(issue["target"])
-                original = issue["fallback"] or sketch["external_refs"][issue["projection"]]
-                center = original["center"]
-                shape = original["geometry"]["kind"]
-                frame = issue["frame"]
-                for other in self.issues:
-                    if other["target"] == issue["target"] and other["kind"] == "support":
-                        support = self.replacements.get(other["id"], other["fallback"])
-                        if support:
-                            frame = support_frame(snap, support)
-                if frame is None:
-                    support = sketch["support"]
-                    if "feature" in support:
-                        raise ValueError("Choose a sketch support before replacing the projection.")
-                    frame = support_frame(snap, support)
                 hit = view.pick(x, y, "point") if shape == "point" and not center else None
                 hit = hit or view.pick(x, y, "edge")
                 if hit:

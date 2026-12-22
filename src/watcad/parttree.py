@@ -5,7 +5,9 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidgetItem
 
 from .booleanui import MULTIPLE
-from .chrome import tool_icon
+from .chrome import TreeInsertion, tool_icon
+from .geometryicons import geometry_icon
+from .geometryview import visible as geometry_visible
 from .measurepanel import measure_icon
 from .measureview import summary, rows
 from .references import PLANES, feature_reference
@@ -95,6 +97,8 @@ class PartTree(QObject):
         self.tree = tree = window.tree
         self._body_order = []
         self.linked = False
+        tree.can_move_sets = self.can_move_sets
+        tree.move_sets = self.move_sets
         tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         tree.customContextMenuRequested.connect(self.menu)
@@ -104,6 +108,28 @@ class PartTree(QObject):
         self.refresh_timer.timeout.connect(self.sync_selection)
         tree.installEventFilter(self)
         tree.viewport().installEventFilter(self)
+
+    def can_move_sets(self, keys, destination):
+        from .geometryui import can_insert_rows, movable_roots
+        w = self.window
+        if (self.tree is not w.tree or not w.history or not w.can_switch() or self.linked
+                or not keys or any(key not in w.items for key in keys)):
+            return False
+        doc = w.history.document
+        if destination == ("part", None):
+            destination = TreeInsertion(destination)
+        if isinstance(destination, TreeInsertion):
+            return destination.parent in w.items and can_insert_rows(doc, keys, destination)
+        return (destination in w.items and destination[0] in ("body", "group")
+                and bool(movable_roots(doc, keys, destination)))
+
+    def move_sets(self, keys, destination):
+        from .geometryui import edit_group
+        if self.can_move_sets(keys, destination):
+            # Dropping on a container appends the block in its displayed order.
+            if not isinstance(destination, TreeInsertion):
+                destination = TreeInsertion(destination)
+            edit_group(self.window, "move", destination=destination, keys=keys)
 
     def link_rows(self, owners):
         """Show the owning rows without arming tree commands or selecting entire solids."""
@@ -139,7 +165,7 @@ class PartTree(QObject):
 
         self._body_order.clear()
         expanded = {key: item.isExpanded() for key, item in w.items.items()
-                    if key[0] in ("feature", "body", "measures")}
+                    if key[0] in ("feature", "body", "measures", "group")}
         with QSignalBlocker(self.tree):
             self.tree.set_linked(())
             self.tree.clear()
@@ -153,10 +179,33 @@ class PartTree(QObject):
                 key = ("plane", plane)
                 w.items[key] = _row(root, key, f"{plane} plane")
             self.style_planes()
+            def add_group(parent, group):
+                key = ("group", group["id"])
+                row = w.items[key] = _row(parent, key, group["name"])
+                row.setIcon(0, geometry_icon("ShapeSet"))
+                mark_source(row, key)
+                for child in doc.geometry_groups:
+                    if child["parent_id"] == group["id"]:
+                        add_group(row, child)
+                for g in doc.geometry_features:
+                    if g["group_id"] == group["id"]:
+                        k = ("geometry", g["id"])
+                        item = w.items[k] = _row(row, k, g["name"])
+                        item.setIcon(0, geometry_icon(g["kind"]))
+                        mark_source(item, k)
+                row.setExpanded(expanded.get(key, True))
             negative = doc.negative_bodies()
-            for body in doc.bodies:
-                key = ("body", body["id"])
-                icon = "NegativeBody" if body["id"] in negative else "Body"
+            consumers = doc.consumers()
+            # Build directly in display order to keep expanded subtrees intact.
+            # Boolean tools temporarily need rows until their operations exist.
+            bodies = {b["id"]: b for b in doc.bodies}
+            groups = {g["id"]: g for g in doc.geometry_groups}
+            for key in doc.tree_roots() + [("body", i) for i in consumers]:
+                if key[0] == "group":
+                    add_group(root, groups[key[1]])
+                    continue
+                body = bodies[key[1]]
+                icon = "NegativeBody" if key[1] in negative else "Body"
                 w.items[key] = _row(root, key, body["name"], icon, error="pending" in body)
                 if "pending" in body:
                     _pending_rows(w.items[key], body)
@@ -195,9 +244,13 @@ class PartTree(QObject):
             for s in doc.sketches:
                 if s["id"] not in used:
                     profile(w.items["body", s.get("body_id", 0)], s)
+            # Place Body-owned sets after the solid history, even in a Boolean tool.
+            for g in doc.geometry_groups:
+                if "body_id" in g:
+                    add_group(w.items["body", g["body_id"]], g)
             # The physical body list stays flat for copying and deletion.
             # Only the specification tree nests each operand under its consumer.
-            for operand, feature in doc.consumers().items():
+            for operand, feature in consumers.items():
                 row = w.items["body", operand]
                 root.removeChild(row)
                 operation = w.items["feature", feature["id"]]
@@ -237,7 +290,30 @@ class PartTree(QObject):
             state = "Hidden" if hidden else "Visible"
             item.setToolTip(0, f"{state} — Space to toggle visibility. Select to start a sketch.")
 
+    def style_geometry(self):
+        w = self.window
+        doc = w.history.document
+        for key, row in w.items.items():
+            if key[0] not in ("geometry", "group"):
+                continue
+            shown = geometry_visible(doc, key, w.history.hidden_geometry, w.manager.active.display_hidden)
+            row.setForeground(0, QColor("#edf3fa" if shown else HIDDEN))
+            if key[0] == "group":
+                font = row.font(0)
+                font.setUnderline(key == w.history.work_object)
+                font.setBold(key == w.history.work_object)
+                row.setFont(0, font)
+        key = w.history.work_object
+        if key[0] == "group":
+            shown = geometry_visible(doc, key, w.history.hidden_geometry, w.manager.active.display_hidden)
+            name = doc.group(key[1])["name"]
+        else:
+            shown = key[1] not in w.hidden_bodies
+            name = doc.body(key[1])["name"]
+        w.work_object.setText("Work object  " + name + ("" if shown else "  (hidden)"))
+
     def style_bodies(self):
+        self.style_geometry()
         w = self.window
         doc = w.history.document
         for f in doc.features:
@@ -248,7 +324,7 @@ class PartTree(QObject):
             if "pending" in b:
                 row.setToolTip(0, b["pending"]["message"] + "\nDouble-click to repair references.")
                 continue
-            active = b["id"] == w.active_body_id
+            active = ("body", b["id"]) == w.history.work_object
             hidden = b["id"] in w.manager.active.display_hidden
             font = row.font(0)
             font.setUnderline(active)
@@ -257,8 +333,6 @@ class PartTree(QObject):
             row.setForeground(0, QColor(HIDDEN if hidden else "#ffffff" if active else "#edf3fa"))
             label = "Work object" if active else "Right-click to define as work object"
             row.setToolTip(0, label + (" · Hidden" if hidden else " · Visible"))
-        w.work_object.setText("Work object  " + doc.body(w.active_body_id)["name"] +
-                              ("  (hidden)" if w.active_body_id in w.hidden_bodies else ""))
 
     def keys(self):
         return list(dict.fromkeys(item.data(0, ROLE) for item in self.tree.selectedItems()))
@@ -285,6 +359,9 @@ class PartTree(QObject):
         for kind, ident in keys:
             if kind == "body" and w.can_toggle_body(ident):
                 states.add(ident not in w.manager.active.display_hidden)
+            elif kind in ("group", "geometry"):
+                states.add(geometry_visible(w.history.document, (kind, ident), w.history.hidden_geometry,
+                                            w.manager.active.display_hidden))
             elif kind == "plane" and ident in PLANES:
                 states.add(bool(w.viewport.datums[ident].visibility))
             elif kind == "sketch" and ident in w.sketch_display.visible:
@@ -308,6 +385,16 @@ class PartTree(QObject):
         if visible is None:
             visible = not any(states)
         bodies = {i for kind, i in keys if kind == "body"}
+        if visible:
+            from .geohistory import group_body
+            for kind, i in keys:
+                if kind in ("group", "geometry"):
+                    body = group_body(w.history.document, kind, i)
+                    if body is not None and body in w.manager.active.display_hidden:
+                        if not w.can_toggle_body(body):
+                            w.statusBar().showMessage("Define the owning body as the work object to show this ShapeSet.")
+                            return
+                        bodies.add(body)
         planes = {i for kind, i in keys if kind == "plane"}
         sketches = {i for kind, i in keys if kind == "sketch"}
         measurements = {i for kind, i in keys if kind in ("measure", "measures")}
@@ -332,6 +419,23 @@ class PartTree(QObject):
                     revealed.discard(("sketch", w.panel.sketch["id"]))
                 else:
                     revealed.difference_update(keys)
+            geom = [key for key in keys if key[0] in ("group", "geometry")]
+            if geom:
+                from .geohistory import ancestors
+                doc = w.history.document
+                hidden = w.history.hidden_geometry
+                for kind, i in geom:
+                    if visible:
+                        hidden.discard(i)
+                        hidden.difference_update(ancestors(doc, kind, i))
+                    else:
+                        hidden.add(i)
+                if not bodies and not includes_parent:
+                    self.style_geometry()
+                    if w.geometry_command:
+                        w.geometry_command.render()
+                    else:
+                        w.viewport.geometry_layer.show(doc, w.visible_snapshot)
             if measurements:
                 from .measureui import set_measure_visibility
                 set_measure_visibility(w, measurements, visible)
@@ -423,6 +527,8 @@ class PartTree(QObject):
             w._update_point_markers()
             if w.state == "Sketcher" and w.panel.relations.ready:
                 w.panel.relations.bind()
+            if w.geometry_command:
+                w.geometry_command.render()
             if w.dressup_command:
                 w.dressup_command.visibility_changed()
             if boolean:
@@ -435,7 +541,7 @@ class PartTree(QObject):
     def deletable(self):
         keys = self.keys()
         return (not self.linked and bool(keys) and self.window.state == "Idle" and not self.window.busy
-                and all(k[0] in ("body", "feature", "sketch", "measure") and k != ("body", 0) for k in keys))
+                and all(k[0] in ("body", "feature", "sketch", "measure", "geometry", "group") and k != ("body", 0) for k in keys))
 
     def ordered_bodies(self):
         selected = [owner for kind, owner in self.keys() if kind == "body"]
@@ -511,7 +617,7 @@ class PartTree(QObject):
         else:
             self._add_visibility(menu, keys)
         if (w.state in ("Idle", "Sketcher") and not pending
-                and all(k[0] in ("part", "body", "feature", "sketch") for k in keys)):
+                and all(k[0] in ("part", "body", "feature", "sketch", "geometry", "group") for k in keys)):
             w.appearance.add_reset(menu, keys)
         if self.deletable():
             if not menu.isEmpty():
@@ -539,14 +645,25 @@ class PartTree(QObject):
         if single and kind in ("part", "body"):
             paste = menu.addAction("Paste...", lambda: commands.paste(special=True, anchor=ident))
             paste.setEnabled(commands.paste_action.isEnabled())
+        if not single and all(k == "group" for k, _ in keys):
+            from .geometryui import sets_menu
+            sets_menu(menu, w, keys)
         if not pending and all(k == "body" for k, _ in keys):
             if single:
+                from .geometryui import edit_group
+                menu.addAction(geometry_icon("ShapeSet"), "New ShapeSet", lambda: edit_group(w, "new", key))
                 menu.addMenu("Boolean Operations").addActions(w.boolean_actions)
             elif not any(w.history.document.consumer(i) for _, i in keys):
                 actions = [a for a in w.boolean_actions if a.data() in MULTIPLE]
                 menu.addMenu("Boolean Operations").addActions(actions)
         self._add_visibility(menu, keys)
         if single:
+            if kind in ("group", "geometry"):
+                from .geometryui import group_menu
+                group_menu(menu, w, key)
+                if kind == "group":
+                    from .codeconsole import element_properties
+                    menu.addAction("Properties", lambda: element_properties(w, key))
             if pending or kind == "pending":
                 owner = ident if pending else ident[0]
                 menu.addAction("Repair References...", lambda: commands.repair(owner))
@@ -554,15 +671,15 @@ class PartTree(QObject):
                 menu.addAction("Replace Reference...", lambda: commands.repair(ident[0], ident))
             elif kind == "body":
                 work = menu.addAction("Define In Work Object", lambda: w.define_in_work_object(ident))
-                work.setEnabled(ident != w.active_body_id or ident in w.hidden_bodies)
-            elif kind in ("feature", "sketch", "measure"):
+                work.setEnabled(key != w.history.work_object or ident in w.hidden_bodies)
+            elif kind in ("feature", "sketch", "measure", "geometry"):
                 solid = kind == "feature" and any(f["id"] == ident and f["kind"] == "Solid"
                                                    for f in w.history.document.features)
                 menu.addAction("Properties" if solid else "Edit", lambda: w._edit_item(item))
                 if not solid:
                     from .codeconsole import element_properties
                     menu.addAction("Properties", lambda: element_properties(w, key))
-            if not pending and kind in ("body", "sketch", "feature", "plane", "measure"):
+            if not pending and kind in ("body", "sketch", "feature", "plane", "measure", "geometry", "group"):
                 menu.addAction("Parents/Children...", lambda: w.show_parents(key))
             if kind == "feature":
                 warning = w.history.snapshot.get("boolean_warnings", {}).get(ident)
@@ -591,6 +708,13 @@ class PartTree(QObject):
         if (event.type() != QEvent.Type.KeyPress or self.tree is not self.window.tree
                 or self.window.state != "Idle" or self.window.busy):
             return False
+        if event.key() == Qt.Key.Key_F2 and not self.linked:
+            keys = self.keys()
+            if len(keys) == 1 and keys[0][0] == "group":
+                from .geometryui import edit_group
+                if not event.isAutoRepeat():
+                    edit_group(self.window, "rename", keys[0])
+                return True
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             if not event.isAutoRepeat() and self.deletable():
                 self.window.delete_selected()

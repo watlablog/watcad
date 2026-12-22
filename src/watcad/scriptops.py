@@ -29,11 +29,12 @@ def object_key(engine, name):
         key, _, ref = engine.selection[int(name[1:])-1]
         if key:
             return ("element", key[1], tuple(ref)) if key[0] == "sketch" and ref else key
-    m = re.fullmatch(r"([bkfm])([0-9]+)", name)
+    m = re.fullmatch(r"([bkfmgt])([0-9]+)", name)
     if m:
         doc = engine.doc
         kind, table = {"b": ("body", doc.bodies), "k": ("sketch", doc.sketches),
-                       "f": ("feature", doc.features), "m": ("measure", doc.measures)}[m[1]]
+                       "f": ("feature", doc.features), "m": ("measure", doc.measures),
+                       "g": ("geometry", doc.geometry_features), "t": ("group", doc.geometry_groups)}[m[1]]
         if any(i["id"] == int(m[2]) for i in table):
             return kind, int(m[2])
     raise ValueError(f"Reference {name} is missing or no longer available.")
@@ -85,6 +86,8 @@ def find_element(engine, args):
 def measurement_target(engine, ref):
     key = engine.object_key(ref)
     kind, ident = key[:2]
+    if kind == "geometry":
+        return dict(kind=kind, id=ident)
     if kind == "plane":
         return dict(kind=kind, name=ident)
     if kind == "element":
@@ -219,7 +222,7 @@ def appearance(engine, args):
             change(props, key[2], values)
             if not props:
                 sketch.pop("appearance", None)
-        elif kind in ("body", "face", "edge", "point", "sketch"):
+        elif kind in ("body", "face", "edge", "point", "sketch", "geometry", "group"):
             if kind in ("face", "edge", "point") and key not in engine.geometry()["topology_keys"][kind]:
                 raise ValueError("The selected shape has changed.")
             change(engine.doc.appearance, key, values)

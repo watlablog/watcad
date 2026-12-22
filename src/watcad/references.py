@@ -105,6 +105,8 @@ def reference_name(document, ref):
     if not ref:
         return "No selection"
     kind = ref["kind"]
+    if kind == "geometry":
+        return document.geometry(ref["geometry"])["name"]
     if kind == "isolated":
         return "Isolated"
     if kind == "global":
@@ -182,7 +184,13 @@ def prepare_reference(document, feature, seen, *, ranks=None):
     if kind in ("normal", "plane", "face") and not linear:
         raise ValueError("A rotation axis must be a straight line.")
     dependencies = []
-    if kind == "isolated":
+    if kind == "geometry":
+        item = next((g for g in document.geometry_features if g["id"] == ref.get("geometry")), None)
+        if not item or not precedes(item["id"]):
+            raise ValueError("Choose an earlier construction line or plane.")
+        if item["kind"] != "Line" and not linear:
+            raise ValueError("A rotation axis must be a straight line.")
+    elif kind == "isolated":
         _vector(ref.get("o"))
         direction = _vector(ref.get("d"))
         size = np.linalg.norm(direction)
@@ -244,6 +252,10 @@ def through_distance(bounds, frame, direction):
 
 def _line(snapshot, ref, frame):
     kind = ref["kind"]
+    if kind == "geometry":
+        from .geohistory import axis
+        ref = axis(snapshot.get("geometries", {}), ref, True)
+        kind = ref["kind"]
     if kind == "isolated":
         return _vector(ref.get("o")), _vector(ref.get("d"))
     if kind == "global":

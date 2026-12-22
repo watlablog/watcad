@@ -10,6 +10,7 @@ import re
 import numpy as np
 
 from . import sketch as sk
+from .geohistory import KINDS as GEOMETRY_KINDS, validate as validate_geometry
 from .document import BOOLEAN_KINDS, DRESS_UP_KINDS, KINDS, MEASURE_NAMES, PartDocument, _track_material
 from .external import CIRCLE_POINTS
 from .graphics import prune_appearance
@@ -75,8 +76,13 @@ def encode_document(document, *, include_sources=True):
         sketches.append(sketch)
     model = dict(bodies=document.bodies, sketches=sketches, features=document.features,
                  next_id=document.next_id, name_counters=document.name_counters)
+    if document.geometry_groups or document.geometry_features:
+        model.update(geometry_groups=document.geometry_groups, geometry_features=document.geometry_features,
+                     active_geometry_group_id=document.active_geometry_group_id)
     if document.order:
         model["order"] = document.order
+    if document.tree_order:
+        model["tree_order"] = document.tree_order
     if document.measures:
         model["measures"] = document.measures
     if include_sources and document.source_versions:
@@ -157,7 +163,10 @@ def _measure_target(target, fixed, limit):
     kind = target["kind"]
     if "hit" in target:
         _vector(target["hit"], 3)
-    if kind == "sketch":
+    if kind == "geometry":
+        _fields(target, "kind id", "hit")
+        _require(_integer(target["id"]) < limit)
+    elif kind == "sketch":
         _fields(target, "kind id ref", "hit")
         _require(_integer(target["id"]) < limit)
         role, ident = _array(target["ref"], 2)
@@ -254,7 +263,11 @@ def _projection(record):
         _require(record["key"] is None)
     else:
         _require("isolated" not in record)
-        record["key"] = _key(record["key"], ("edge", "point"))
+        if record["key"][0] == "geometry":
+            _, gid = _array(record["key"], 2)
+            record["key"] = ("geometry", _integer(gid))
+        else:
+            record["key"] = _key(record["key"], ("edge", "point"))
     shape = record["geometry"]
     kind = shape["kind"]
     if kind in ("point", "line"):
@@ -305,7 +318,10 @@ def _sketch(sketch):
     _fields(sketch, base + " version points next constraints" if current else base,
             "body_id external_refs" if current else "body_id")
     support = sketch["support"]
-    if "isolated" in support:
+    if "geometry" in support:
+        _fields(support, "geometry")
+        _integer(support["geometry"])
+    elif "isolated" in support:
         _fields(support, "isolated")
         _frame(support["isolated"])
     elif "plane" in support:
@@ -367,10 +383,10 @@ def _sketch(sketch):
 
 def _reference(ref):
     kind = ref["kind"]
-    _fields(ref, "kind " + {"normal": "", "global": "axis", "plane": "plane", "isolated": "o d",
+    _fields(ref, "kind " + {"normal": "", "geometry": "geometry", "global": "axis", "plane": "plane", "isolated": "o d",
                             "face": "feature role", "edge": "faces", "line": "sketch_id entity_id",
                             "sketch_axis": "sketch_id axis"}[kind])
-    for key in ("feature", "role", "sketch_id", "entity_id"):
+    for key in ("feature", "role", "sketch_id", "entity_id", "geometry"):
         if key in ref:
             _integer(ref[key])
     if kind == "edge":
@@ -498,7 +514,7 @@ def _styles(document, appearance):
             styles = sketches[_integer(sid)].setdefault("appearance", {})
             key = tuple(_array(ref, 2))
             _integer(key[1])
-        elif key[0] in ("body", "sketch"):
+        elif key[0] in ("body", "sketch", "geometry", "group"):
             kind, ident = _array(key, 2)
             key = kind, _integer(ident, 0)
         else:
@@ -618,26 +634,102 @@ def decode_document(name, model, appearance, solids=None):
     return _decode_definition(name, model, appearance, solids, pending=False)
 
 
+def _construction(item):
+    from .geometrydefs import METHODS, parameters
+    kind, params = item["kind"], item["params"]
+    _require(kind in GEOMETRY_KINDS and isinstance(params, dict))
+    methods = METHODS.get(kind, {})
+    method = params.get("method", next(iter(methods), None))
+    allowed = set(parameters(kind, method))
+    if methods:
+        allowed.add("method")
+    if kind == "Plane":
+        allowed.add("basis_hint")
+    if kind == "Point" and method in ("on_surface", "on_plane"):
+        allowed.add("picked_xyz")
+        if method == "on_surface":
+            allowed.add("point")
+    _require(params.keys() <= allowed, "Unsupported construction parameters.")
+    for key, value in params.items():
+        if key == "basis_hint":
+            _frame(value)
+        elif key == "picked_xyz":
+            _vector(value, 3)
+        elif key in ("symmetric", "reverse", "project", "closed"):
+            _require(type(value) is bool)
+        elif key in ("face", "solution"):
+            _integer(value, 0 if key == "face" else 1)
+        elif key in ("points", "lines", "planes"):
+            _array(value)
+        elif key in ("profile", "center", "point", "origin", "plane", "line", "direction", "axis",
+                     "curve", "surface", "start_tangent", "end_tangent", "upto"):
+            _require(isinstance(value, (str, dict, list)))
+        elif key != "method":
+            _number(value)
+
+
+def _upgrade_group_names(document):
+    """Early v6 parts used Geometry Group.N. Keep custom labels and historical IDs."""
+    counters = document.name_counters
+    if "Geometry Group" not in counters:
+        return
+    limit = counters.pop("Geometry Group")
+    counters["ShapeSet"] = max(limit, counters.get("ShapeSet", 0))
+    taken = {item["name"] for item in (*document.geometry_groups, *document.geometry_features,
+                                        *document.bodies, *document.sketches, *document.features, *document.measures)}
+    for group in document.geometry_groups:
+        match = re.fullmatch(r"Geometry Group\.([1-9][0-9]*)", group["name"])
+        if match and int(match[1]) <= limit:
+            name = f"ShapeSet.{match[1]}"
+            group["name"] = document._name("ShapeSet") if name in taken else name
+            taken.add(group["name"])
+
+
 def _decode_definition(name, model, appearance, solids, *, pending):
     try:
         _name(name)
         _fields(model, "bodies sketches features next_id name_counters",
-                "order source_versions" if pending else "order measures source_versions")
+                "order source_versions" if pending else
+                "order tree_order measures source_versions geometry_groups geometry_features active_geometry_group_id")
         document = PartDocument(name=name, **_plain(model))
         counters = document.name_counters
         _require(isinstance(counters, dict))
         for key, number in counters.items():
             _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS,
-                             *BOOLEAN_KINDS, *MEASURE_NAMES.values()))
+                             *BOOLEAN_KINDS, *MEASURE_NAMES.values(), "Geometry Group", "ShapeSet", *GEOMETRY_KINDS))
             _integer(number, 0)
         if "order" in model:
             order = [_integer(i) for i in _array(model["order"])]
-            steps = {s["id"] for s in (*document.sketches, *document.features)}
+            steps = {s["id"] for s in (*document.sketches, *document.features, *document.geometry_features)}
             _require(order and len(order) == len(steps) and set(order) == steps, "Invalid history order.")
+        if "tree_order" in model:
+            _require(_array(model["tree_order"]), "Invalid tree order.")
+            for identifier in document.tree_order:
+                _integer(identifier, 0)
         ranks = document.ranks()
         feature_ranks = {f["id"]: ranks[f["id"]] for f in document.features}
         ids = [_measure(item, document.next_id) for item in _array(document.measures)]
         _require(len({m["name"] for m in document.measures}) == len(ids), "Duplicate measure name.")
+        for groups in (True, False):
+            items = document.geometry_groups if groups else document.geometry_features
+            for obj in _array(items):
+                _fields(obj, "id name parent_id" if groups else "id name kind group_id params",
+                        "body_id" if groups else "")
+                ids.append(_integer(obj["id"]))
+                _name(obj["name"])
+                if groups:
+                    if obj["parent_id"] is not None:
+                        _integer(obj["parent_id"])
+                    if "body_id" in obj:
+                        _integer(obj["body_id"], 0)
+                else:
+                    _integer(obj["group_id"])
+                    _construction(obj)
+        if document.active_geometry_group_id is not None:
+            _integer(document.active_geometry_group_id)
+        if not pending:
+            validate_geometry(document)
+        _upgrade_group_names(document)
         for items in (document.bodies, document.sketches, document.features):
             for obj in _array(items):
                 _name(obj["name"])
@@ -725,9 +817,34 @@ def verification(snapshot, *, sharp_only=False):
     # the opposite axis can still yield the same symmetric solid.
     result = {"bodies": list(records.values()), "frames": sorted(snapshot["frames"].items()),
               "resolved_refs": sorted(snapshot["resolved_refs"].items())}
+    if snapshot.get("geometries"):
+        result["geometries"] = _geometry_signature(snapshot)
     if not sharp_only:
         result["point_set"] = 2
     return _plain(result)
+
+
+def _geometry_signature(snapshot):
+    result = []
+    for i, g in sorted(snapshot.get("geometries", {}).items()):
+        values = []
+        if frame := g.get("frame"):
+            values.extend(v for axis in ("o", "u", "v") for v in frame[axis])
+        for field in ("area", "radius", "length"):
+            if field in g:
+                values.append(g[field])
+        if "point" in g:
+            values.extend(g["point"])
+        if "points" in g:
+            path = g["points"]
+            for idx in (0, len(path)//2, -1):
+                values.extend(path[idx])
+        if "mesh" in g:
+            p = np.asarray(g["mesh"]["points"])
+            values.extend(p.min(axis=0))
+            values.extend(p.max(axis=0))
+        result.append([i, g["kind"], values])
+    return result
 
 
 def _check_frames(document, snapshot, saved):
@@ -748,9 +865,16 @@ def _check_frames(document, snapshot, saved):
 def check_rebuild(document, snapshot, validation):
     """Reject a different result, including loss of an override during History setup."""
     try:
-        _fields(validation, "bodies frames resolved_refs", "replay point_set")
+        _fields(validation, "bodies frames resolved_refs", "replay point_set geometries")
         validation = _plain(validation)
         _check_frames(document, snapshot, validation)
+        current = _geometry_signature(snapshot)
+        saved = _array(validation.get("geometries", []), len(current))
+        _require(len(current) == len(document.geometry_features), "Missing construction geometry.")
+        for old, new in zip(saved, current):
+            _require(old[:2] == new[:2] and len(old[2]) == len(new[2])
+                     and np.allclose(old[2], new[2], rtol=1e-6, atol=1e-5),
+                     "A reference element, curve or surface changed on rebuild.")
         expected = _array(validation["bodies"], len(document.bodies))
         # Earlier Parts recorded only sharp corners. Verify exactly that set,
         # without relaxing checks on any saved face, edge or vertex.

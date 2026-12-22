@@ -1,10 +1,10 @@
-# WATCAD Python API v2
+# WATCAD Python API v3
 
 [操作マニュアル](../../README.md) · [開発者向け資料](../README.md) · [関数定義](../../../src/watcad/cadscript_api.py)
 
 **Tools → Python Console** から、WATCAD の作図・計測関数をローカルで使えます。ログインは不要です。チャットの **Model** も同じ関数で形状を提案します。入力欄の **API Reference** で引数を確認できます。
 
-[Body と参照](#body-と参照) · [部品と穴](#部品と穴) · [計測と外観](#計測と外観) · [スケッチと寸法](#スケッチと寸法) · [ソリッド加工](#ソリッド加工) · [ブーリアン演算](#ブーリアン演算) · [ツリー操作](#ツリー操作) · [画面操作](#画面操作)
+[Body と参照](#body-と参照) · [3D作図](#3d作図) · [部品と穴](#部品と穴) · [計測と外観](#計測と外観) · [スケッチと寸法](#スケッチと寸法) · [ソリッド加工](#ソリッド加工) · [ブーリアン演算](#ブーリアン演算) · [ツリー操作](#ツリー操作) · [画面操作](#画面操作)
 
 ## 最初の部品
 
@@ -47,6 +47,66 @@ measure_hole('bore')
 new_body('bolt')
 simple_bolt('bore')
 appearance('bolt',color='16bfb5')
+```
+
+## 3D作図
+
+ツリー上の幾何要素は `'g2'`、[ShapeSet](../../manual/geometry.md#shapeset-で整理する) は `'t1'` のように内部 ID で参照します。選択順の `'s1'` も使えます。新しい ShapeSet や 3D 要素の作成結果は、次のように実行中だけ有効な参照名に割り当てられます。`alias='p1'` で命名する場合は、後続の引数では `'p1'` と引用符を付けます。
+
+```python
+group = new_group("Construction")
+use_group(group)
+p1 = point3d(0, 0, 0)
+p2 = point3d(100, 0, 0)
+p3 = point3d(0, 50, 30)
+support = plane(method="three_points", points=[p1, p2, p3])
+curve = spline3d(points=[p1, p2, p3])
+surface = extrude_surface(profile=curve, direction="Z", length=30)
+```
+
+この例は **Insert example… → 3D spline and surface** でも試せます。3点を通る平面とスプラインを作成し、曲線から Z 方向に長さ30 mm の面を作成します。平面でスケッチを始めるには `sketch(support)`、面積を測るには `measure_item(surface)` を追加します。
+
+| 関数 | 動作 |
+|---|---|
+| `new_group(name=None, parent=None, alias=None)` | ShapeSet を追加して幾何要素の作図先にします。`parent` 省略時は部品の直下、`'b0'` は PartBody の下、`'active'` は現在の作図先 Body の下です。別の Body や ShapeSet の ID または参照名も指定できます。 |
+| `use_group(group)` | 幾何要素の作図先を指定した ShapeSet に切り替えます。スケッチや Pad の作図先は変わりません。 |
+| `point3d(x=None, y=None, z=None, method='coordinates', origin=None, curve=None, ratio=None, distance=None, plane=None, h=None, v=None, surface=None, u=None, face=None, direction=None, solution=None, points=None, alias=None)` | 空間内の点を作成します。座標値の単位は mm、曲面の u、v は 0〜1 です。 |
+| `plane(method='offset', plane=None, offset=None, reverse=None, point=None, axis=None, angle=None, project=None, points=None, lines=None, line=None, curve=None, ratio=None, distance=None, surface=None, face=None, a=None, b=None, c=None, d=None, planes=None, alias=None)` | 平面を作成します。angle の軸は X、Y、Z や作成済みの直線を使います。 |
+| `line3d(method='two_points', points=None, start=None, end=None, symmetric=None, reverse=None, upto=None, point=None, direction=None, curve=None, plane=None, angle=None, surface=None, face=None, lines=None, solution=None, alias=None)` | 空間内の直線を作成します。start、end は始点からの距離、upto は点または平面です。 |
+| `circle3d(method='center_radius', center=None, plane=None, radius=None, point=None, points=None, solution=None, axis=None, alias=None)` | 空間内の円を作成します。支持面の既定は XY です。 |
+| `arc3d(method='center_radius', center=None, plane=None, radius=None, start=None, end=None, point=None, points=None, solution=None, axis=None, alias=None)` | 円と同じ方式で円弧を作成します。角度の単位は度です。 |
+| `spline3d(points=None, closed=None, start_tangent=None, start_strength=None, end_tangent=None, end_strength=None, alias=None)` | 3点以上の通過点を順に指定します。端点接線の方向と強さも設定できます。 |
+| `extrude_surface(profile=None, direction=None, length=None, reverse=None, alias=None)` | 曲線を指定方向に正の長さで押し出します。端面は付きません。 |
+| `revolve_surface(profile=None, axis=None, angle=None, reverse=None, alias=None)` | 直線軸のまわりに回転させます。既定は360度です。 |
+| `fill_surface(profile=None, alias=None)` | 同じ平面上の閉じた輪郭を面にします。内周にも対応します。 |
+| `extract_surface(surface=None, face=None, alias=None)` | 選択したソリッド面やサーフェスを抽出します。複数面から選ぶときは0から始まる面番号を指定します。 |
+| `set_geometry(target, field, value)` | 既存要素の数値を変更します。例は `set_geometry('g2','offset',5)` です。 |
+
+`profile` には曲線の参照、参照のリスト、スケッチの ID を指定します。スケッチ作図中に省略すると、そのスケッチを使用します。点には XYZ の組、方向には単位軸 `'X'`、`'Y'`、`'Z'` やベクトルも指定できます。
+
+次の例では `PartBody` の下に「取付基準」を作り、子の「穴の中心」に点を置いてから、親へ作図先を戻して平面を追加します。
+
+```python
+base = new_group("取付基準", parent="b0")
+centers = new_group("穴の中心", parent=base)
+point3d(10, 10, 0)
+use_group(base)
+plane(plane="XY", offset=5)
+```
+
+各 `method` で使用する主な引数は次のとおりです。円と円弧の作成方式は共通です。
+
+- **point3d**　`coordinates(x, y, z, origin)`、`on_curve(curve, ratio)`、`on_plane(plane, h, v)`、`on_surface(surface, u, v)`、`center(curve)`、`tangent(curve, direction, solution)`、`between(points, ratio)`
+- **plane**　`offset(plane, offset, reverse)`、`parallel(plane, point)`、`angle(plane, axis, angle, project, reverse)`、`three_points(points)`、`two_lines(lines)`、`point_line(point, line)`、`planar_curve(curve)`、`normal(curve, ratio, point)`、`tangent(surface, point)`、`equation(a, b, c, d)`、`mean(points)`、`between(planes, ratio, reverse)`
+- **line3d**　`two_points(points)`、`point_direction(point, direction)`、`angle(curve, plane, point, angle)`、`tangent(curve, point)`、`normal(surface, point)`、`bisector(lines, solution)`
+- **circle3d**　`center_radius(center, plane, radius)`、`center_point(center, plane, point)`、`two_points_radius(points, plane, radius, solution)`、`three_points(points)`、`center_axis(center, axis, radius)`
+
+たとえば、穴の位置を変更しても中心点と平面が追従するように作図できます。先に穴の円周を1つ選択します。
+
+```python
+center = point3d(method='center', curve='s1')
+base = plane(method='parallel', plane='XY', point=center)
+normal_axis = line3d(method='point_direction', point=center, direction='Z', end=30)
 ```
 
 ## 部品と穴
@@ -239,7 +299,7 @@ set_parameter('s1',length=15)
 
 ## 入力の制限
 
-各関数は新しい行から呼び出します。括弧の中で引数を複数行に分けられます。数値、引用符で囲んだ参照名、`True`、`False`、`None`、リスト、タプル、`#` コメントを使えます。計算式、変数、属性呼び出し、繰り返し、`import`、ファイル入出力、ネットワーク操作には対応していません。保存と読込は WATCAD の **File** メニューから行います。
+各関数は新しい行から呼び出します。括弧の中で引数を複数行に分けられます。数値、引用符で囲んだ参照名、`True`、`False`、`None`、リスト、タプル、`#` コメントを使えます。3D 作成結果への参照名を除き、計算式、変数、属性呼び出し、繰り返し、`import`、ファイル入出力、ネットワーク操作には対応していません。保存と読込は WATCAD の **File** メニューから行います。
 
 1回の上限は UTF-8 で16,384バイト、96命令、リスト1つにつき32項目です。数値の絶対値は1,000,000以下です。エラー時は **Line** の行番号と原因を確認してコードを修正します。途中の加工だけが確定することはありません。
 
@@ -262,7 +322,7 @@ set_parameter('s1',length=15)
 | `pivot(x, y, z)` | 回転中心をグローバル座標で指定します。 |
 | `select(refs=None)` | 指定順に要素を選択します。省略すると選択を解除します。 |
 | `selection_mode(name)` | 選択対象を `all`、`face`、`edge`、`point` から選びます。 |
-| `visibility(refs, visible)` | Body、スケッチ、基準平面または `'tree'` の表示を切り替えます。計測は `edit_measure` で指定します。 |
+| `visibility(refs, visible)` | Body、スケッチ、基準平面、幾何要素、グループまたは `'tree'` の表示を切り替えます。計測は `edit_measure` で指定します。 |
 | `sketch_tool(name, repeat=False)` | 開いている Sketcher で `select`、`line`、`profile`、`rectangle`、`circle`、`arc`、`point`、`axis`、`dimension`、`constraints`、`trim`、`numeric` を起動します。作図の連続実行は `repeat=True` で指定します。 |
 | `layout(name)` | `tabs`、`windowed`、`horizontal`、`vertical`、`tile`、`minimize`、`maximize`、`restore`。 |
 | `window(x, y, width, height)` | 子ウィンドウの位置とサイズを論理ピクセルで指定。幅と高さはそれぞれ100以上です。 |
@@ -275,6 +335,7 @@ set_parameter('s1',length=15)
 `panel` の名前は次のとおりです。
 
 - 作図・加工は `Sketch`、`Pad`、`Pocket`、`Shaft`、`Groove`、`EdgeFillet`、`Chamfer`、`Add`、`Remove`、`Assemble`、`Intersect`、`UnionTrim`、`RemoveLump`。
+- 3D作図は `Point`、`Plane`、`Line`、`Circle`、`Arc`、`Spline`、`Extrude`、`Revolve`、`Fill`、`Extract`。
 - 計測は `MeasureBetween`、`MeasureItem`、`MeasureInertia`。
 - その他は `Properties`、`Parents`、`Edit`、`Repair`、`RebuildDetails`、`Console`。`Parents`、`Edit`、`Repair`、`RebuildDetails` は `target` が必要です。
 

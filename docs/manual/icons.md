@@ -28,6 +28,22 @@
 | [<img src="../assets/icons/uniontrim.png" alt="Union Trim" width="32">](boolean.md) | [Union Trim](boolean.md) | 交差で区切られた部分を選んで残す・取り除く |
 | [<img src="../assets/icons/removelump.png" alt="Remove Lump" width="32">](boolean.md) | [Remove Lump](boolean.md) | 離れた立体を消す、閉じた空洞を埋める |
 
+## 基準要素・3D 曲線・サーフェス · Part Design
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/shapeset.png" alt="ShapeSet" width="32">](geometry.md) | [ShapeSet](geometry.md) | 基準要素や曲面をまとめて管理する |
+| [<img src="../assets/icons/plane.png" alt="Plane" width="32">](geometry.md) | [Plane](geometry.md) | オフセット平面、傾斜平面、3点平面、接平面などを作る |
+| [<img src="../assets/icons/point.png" alt="Point" width="32">](geometry.md) | [Point](geometry.md) | 空間に点を置く、穴の中心や曲線上の点を求める |
+| [<img src="../assets/icons/line.png" alt="Line" width="32">](geometry.md) | [Line](geometry.md) | 2点を結ぶ、指定方向や面の法線に沿った直線を作る |
+| [<img src="../assets/icons/circle.png" alt="Circle" width="32">](geometry.md) | [Circle](geometry.md) | 平面や軸を指定して空間に円を作る |
+| [<img src="../assets/icons/arc.png" alt="Arc" width="32">](geometry.md) | [Arc](geometry.md) | 角度や通過点を指定して円弧を作る |
+| [<img src="../assets/icons/spline.png" alt="Spline" width="32">](geometry.md) | [Spline](geometry.md) | 複数の点を通る滑らかな 3D 曲線を作る |
+| [<img src="../assets/icons/extrude.png" alt="Extrude" width="32">](geometry.md) | [Extrude](geometry.md) | 輪郭を押し出して側面を作る |
+| [<img src="../assets/icons/revolve.png" alt="Revolve" width="32">](geometry.md) | [Revolve](geometry.md) | 曲線を軸のまわりに回転して面を作る |
+| [<img src="../assets/icons/fill.png" alt="Fill" width="32">](geometry.md) | [Fill](geometry.md) | 同じ平面にある閉じた輪郭から面を作る |
+| [<img src="../assets/icons/extract.png" alt="Extract" width="32">](geometry.md) | [Extract](geometry.md) | ソリッドやサーフェスの面を取り出す |
+
 ## スケッチを描く · Sketcher
 
 | アイコン | 画面上の名前 | 操作 |
