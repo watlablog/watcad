@@ -23,7 +23,7 @@ class WorkspaceSettings:
     selection_mode: str = "all"
 
 
-class PartWorkspace(QObject):
+class DocumentWorkspace(QObject):
     """One fixed viewport, overlay tree, selection and history per open document."""
 
     def __init__(self, window, key, history):
@@ -36,7 +36,7 @@ class PartWorkspace(QObject):
         # The PyVista drop handler would add arbitrary meshes outside History.
         view.setAcceptDrops(False)
         view.interactor.setAcceptDrops(False)
-        self.tree = SpecificationTree(view)
+        self.tree = self.tree_class(view)
         self.tree.setVisible(window.settings.tree_visible)
         self.items = {}
         self.selected_key = self.selected_support = None
@@ -47,6 +47,37 @@ class PartWorkspace(QObject):
         self.notice = (None, False, False)
         self.dialogs = []
 
+    tree_class = SpecificationTree
+
+    def _active(self, callback):
+        def deliver(*args):
+            if self.window.active_key == self.key:
+                callback(*args)
+        return deliver
+
+    @property
+    def name(self):
+        path = self.history.session.path
+        return path.name if path else self.history.document.name
+
+    @property
+    def label(self):
+        return self.name + (" *" if self.history.dirty else "")
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Resize:
+            QTimer.singleShot(0, self, self.layout_tree)
+        return False
+
+    def layout_tree(self):
+        width, height = self.viewport.width(), self.viewport.height()
+        self.tree.setGeometry(12, 12, max(1, min(width - 24, 290, max(170, int(width * .3)))),
+                              max(1, height - 24))
+        self.tree.raise_()
+        self.tree.schedule_mask()
+
+
+class PartWorkspace(DocumentWorkspace):
     def bind(self):
         """Set up controllers once, after this workspace becomes current."""
         w, view = self.window, self.viewport
@@ -77,12 +108,6 @@ class PartWorkspace(QObject):
         elif self.window.geometry_command and not self.window.busy:
             self.window.geometry_command.pick(item.data(0, Qt.ItemDataRole.UserRole))
 
-    def _active(self, callback):
-        def deliver(*args):
-            if self.window.active_key == self.key:
-                callback(*args)
-        return deliver
-
     @property
     def active_body_id(self):
         return self.history.active_body_id
@@ -90,27 +115,6 @@ class PartWorkspace(QObject):
     @property
     def hidden_bodies(self):
         return self.history.hidden_bodies
-
-    @property
-    def name(self):
-        path = self.history.session.path
-        return path.name if path else self.history.document.name
-
-    @property
-    def label(self):
-        return self.name + (" *" if self.history.dirty else "")
-
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Resize:
-            QTimer.singleShot(0, self, self.layout_tree)
-        return False
-
-    def layout_tree(self):
-        width, height = self.viewport.width(), self.viewport.height()
-        self.tree.setGeometry(12, 12, max(1, min(width - 24, 290, max(170, int(width * .3)))),
-                              max(1, height - 24))
-        self.tree.raise_()
-        self.tree.schedule_mask()
 
     def suspend(self):
         w = self.window
@@ -151,6 +155,9 @@ class DocumentManager:
         snapshots = []
         for part in self.documents.values():
             history = part.history
+            if not isinstance(part, PartWorkspace):
+                snapshots.extend(s for _, s, _ in part.parts.values())
+                continue
             snapshots.append(history.snapshot)
             if part.work_parent:
                 snapshots.append(part.work_parent[2])
@@ -159,10 +166,14 @@ class DocumentManager:
                     snapshots.append(stack[-1][1])
         self.window.kernel.retain_measures(snapshots)
 
-    def add(self, history):
+    def add(self, history, catalog=None):
         w = self.window
         key = next(self._ids)
-        part = PartWorkspace(w, key, history)
+        if catalog is None:
+            part = PartWorkspace(w, key, history)
+        else:
+            from .productworkspace import ProductWorkspace
+            part = ProductWorkspace(w, key, history, catalog)
         if self.active:
             self.active.suspend()
         self.documents[key] = self.active = part

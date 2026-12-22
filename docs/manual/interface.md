@@ -2,11 +2,13 @@
 
 # 画面の見方とツールの使い方
 
-起動直後の白い画面は、部品をまだ開いていない状態です。**File > Open Four-Hole Sample** で操作を試せる部品を開きます。自分で形状を描くときは **File > New Part** を選びます。
+起動直後の白い画面は、文書をまだ開いていない状態です。**File > Open Four-Hole Sample** で操作を試せる部品を開きます。自分で形状を描くときは **File > New Part**、複数の部品を組み立てるときは **File > New Product** を選びます。
 
 ![Plate R1を開いたPart Designの画面。上部に色・透明度とタブ、左に履歴、右に加工ツール、下に表示と選択の操作が並ぶ](../assets/screenshots/plate.png)
 
 図は標準サンプルに丸みを付けた [Plate R1.watPart](../m24/Plate%20R1.watPart) です。標準サンプルの最後の加工は `Pocket.1` です。
+
+部品では **Part Design**、組立では [Assembly Design](assembly.md) のツールが表示されます。`Start` メニューまたは右上のアイコンから切り替えられます。組立で部品を 1 つ選び `Part Design` に切り替えると、その部品を開いて加工できます。
 
 ## 作業場所を見つける
 
@@ -32,6 +34,7 @@
 | Part Design · Reference Geometry | <img src="../assets/icons/plane.png" alt="Plane" width="26"> [Plane、Point、Line](geometry.md) |
 | Part Design · 3D Curves | <img src="../assets/icons/spline.png" alt="Spline" width="26"> [Circle、Arc、Spline](geometry.md) |
 | Part Design · Surfaces | <img src="../assets/icons/extrude.png" alt="Extrude" width="26"> [Extrude、Revolve、Fill、Extract](geometry.md) |
+| Assembly Design · Fix | <img src="../assets/icons/assembly-fix.png" alt="Fix" width="26"> [Fix、Fix Together](assembly.md#拘束を選ぶ) |
 | Sketcher · Geometry | <img src="../assets/icons/line.png" alt="Line" width="26"> [Line、Profile、Rectangle、Circle、Arc、Point、Construction Axis](sketcher.md) |
 
 たとえば起動後、加工の一覧で `Pocket` を選び、`Cancel` で作業を取り消してからもう一度一覧を開いてみましょう。

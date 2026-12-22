@@ -9,12 +9,12 @@ Macの `⌘` はCommand、`⌃` はControl、`⌥` はOption、`⇧` はShiftで
 | キー | 操作 |
 |---|---|
 | ⌘N | File > New Part　新規部品を追加 |
-| ⌘O | File > Open…　1件以上の部品を開く |
+| ⌘O | File > Open…　部品と組立をまとめて開く |
 | ⌘S | File > Save　初回は保存先を指定、以降は上書き |
-| ⇧⌘S | File > Save As…　別の場所に独立した部品として保存 |
-| ⌘W | File > Close　現在の部品を閉じる |
+| ⇧⌘S | File > Save As…　別の場所に新しい文書 ID で保存。組立が参照する部品は共有されます |
+| ⌘W | File > Close　現在の部品または組立を閉じる |
 | ⌘Q | アプリを終了 |
-| ⌘Z ／ ⇧⌘Z | Edit > Undo ／ Redo　現在の部品の変更を戻す・やり直す。Sketcherでは編集中のスケッチが対象 |
+| ⌘Z ／ ⇧⌘Z | Edit > Undo ／ Redo　現在の文書の変更を戻す・やり直す。Sketcherでは編集中のスケッチが対象 |
 
 複数部品をまとめて閉じるには [File > Close All](files.md) を使います。
 
@@ -41,6 +41,7 @@ Macの `⌘` はCommand、`⌃` はControl、`⌥` はOption、`⇧` はShiftで
 |---|---|
 | ⌘ ＋クリック ／ ⇧ ＋クリック | ツリーの行を個別に追加・解除 ／ 範囲選択 |
 | ⌘C ／ ⌘V | ツリーで直接選んだBodyをコピー ／ 同じ部品や別の部品に履歴付きで貼り付け。[結果だけを貼る場合](body-copy.md#履歴と結果を選ぶ)は右クリックの `Paste...` |
+| ⌘C ／ ⌘V（部品名を選択） | 部品のツリー最上段をコピー ／ [Product にインスタンスを追加](assembly.md)。繰り返し貼り付けて同じ部品を使えます |
 | F2 | ツリーで 1 つ選択した [ShapeSet や点・曲線・面](shapeset-management.md) の名前を変更 |
 | ドラッグ＆ドロップ | [横線の位置に Body・ShapeSet を挿入](bodies.md#ツリーの並び順)。行の中央で ShapeSet をその中へ移動。部品名かツリー下の余白で Body の外へ移動 |
 | Space | ツリーで選択した Body、スケッチ、基準平面、ShapeSet、幾何要素などの表示切替 |
@@ -49,6 +50,14 @@ Macの `⌘` はCommand、`⌃` はControl、`⌥` はOption、`⇧` はShiftで
 | Enter ／ Return | [削除確認](dependencies.md)で Delete が有効な場合は削除を実行。Edge Fillet・Chamferの3D画面では有効なOKを実行 |
 | 参照欄にフォーカスして Space、↑、↓ または F4 | Pad・Pocket・Shaft・Grooveの輪郭、方向、軸の候補を開く |
 | 参照欄にフォーカスして Enter ／ Return | 画面上で参照を選ぶ操作に入る |
+
+## Assembly Design
+
+| 操作 | 結果 |
+|---|---|
+| ダブルクリック | 組立内の子 Product を作業対象にする。外部ファイルを参照する行ではその文書を開く。拘束名や画面上の記号では拘束を編集 |
+| Space | 選んだ部品・子 Product または拘束記号の表示を切り替える |
+| Delete または Backspace | 組立から選んだインスタンスや拘束を削除。参照元のファイルは残る |
 
 ## Sketcher
 

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from .productlinks import ReadComponents, UpdateAssembly
+
 
 def _sketch_loop(connection):
     from .constraintchoices import choices
@@ -141,7 +143,7 @@ def _modeling_loop(connection):
                 result = cache.measure(document.token, document.query, document.restore)
             elif isinstance(document, _GeometryJob):
                 result = document.run(cache)
-            elif isinstance(document, _ScriptJob):
+            elif isinstance(document, (_ScriptJob, ReadComponents, UpdateAssembly)):
                 result = document.run(cache)
             elif isinstance(document, _BodyJob):
                 result = document.run(cache.evaluate)
@@ -191,6 +193,12 @@ class ModelingProcess:
             callback(value, error)
 
         return self._submit(_GeometryJob(document.clone(), token), received, None)
+
+    def read_components(self, paths, known, callback):
+        return self._submit(ReadComponents(paths, known), callback, None)
+
+    def solve_assembly(self, document, parts, callback):
+        return self._submit(UpdateAssembly(document, parts), callback, None)
 
     def open_part(self, path, callback):
         return self._submit(Path(path), callback, None)

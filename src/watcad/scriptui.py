@@ -32,12 +32,12 @@ def _stamp(w):
         return None
     return (w.active_key, tuple((p.key, p.history.session.document_id,
             p.history.session.save_revision, p.history.revision, p.history.active_body_id)
-            for p in w.documents.values()))
+            for p in _tabs(w).values()))
 
 
 def _tabs(w):
     # The manager never reuses a runtime handle. Closing d1 must not rename d2.
-    return {f"d{part.key}": part for part in w.documents.values()}
+    return {f"d{part.key}": part for part in w.documents.values() if hasattr(part.history, "snapshot")}
 
 
 def _tab_info(w, name, part):
@@ -270,11 +270,11 @@ class ModelBridge(QObject):
 
     def revision(self):
         w = self.window
-        return (_stamp(w), _selection(w), self._editing_context()) if w.history else None
+        return (_stamp(w), _selection(w), self._editing_context()) if w.history and not w.active_product else None
 
     @property
     def tab_count(self):
-        return len(self.window.documents)
+        return len(_tabs(self.window))
 
     @property
     def reviewing(self):
@@ -299,6 +299,8 @@ class ModelBridge(QObject):
         self.window.statusBar().showMessage("Revising proposal…")
 
     def targets(self):
+        if self.window.active_product:
+            return []
         targets = [("new", "New Part")]
         if self.window.history:
             targets.append((self._key(), self.window.manager.active.name))
@@ -306,7 +308,7 @@ class ModelBridge(QObject):
 
     def context(self, key):
         w = self.window
-        if not key or key not in ("new", self._key()):
+        if w.active_product or not key or key not in ("new", self._key()):
             raise ValueError("Choose the active Part again.")
         try:
             data = (dict(target="new", units="mm, deg", body="b0", selection=[]) if key == "new" else
@@ -329,6 +331,8 @@ class ModelBridge(QObject):
         w = self.window
         editing = bool(w.panel and not console and not w.busy and not w.files.active and not w.kernel.callback
                        and key == self._key() and self._editing_context())
+        if w.active_product:
+            raise ValueError("Switch to Part Design to use Model or Python Console.")
         if self.task or not (w.can_switch() or editing):
             raise ValueError("Finish the current command before starting a modeling operation.")
         if key != "new" and (not key or key != self._key()):

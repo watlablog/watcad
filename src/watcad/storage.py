@@ -81,13 +81,13 @@ def _errors(action):
         raise StorageError(f"Could not {action} the part. Invalid or damaged WATCAD data.") from error
 
 
-def _check_path(path):
-    if path.suffix.lower() != ".watpart":
-        raise StorageError("Select a .watPart file.")
+def _check_path(path, kind="Part"):
+    if path.suffix.lower() != ".wat" + kind.lower():
+        raise StorageError(f"Select a .wat{kind} file.")
     if path.is_symlink():
-        raise StorageError("Select the original part file instead of a symbolic link.")
+        raise StorageError(f"Select the original {kind.lower()} file instead of a symbolic link.")
     if any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
-        raise StorageError("The part has pending database files. Close other editors before continuing.")
+        raise StorageError(f"The {kind.lower()} has pending database files. Close other editors before continuing.")
 
 
 def _check_id(value):
@@ -350,16 +350,21 @@ def _deserialize(image):
         return record
 
 
-def _read(path):
+def _read_image(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):
-        raise StorageError("Select a regular part file.")
+        raise StorageError("Select a regular WATCAD file.")
     if info.st_size > MAX_BYTES:
-        raise StorageError("This part exceeds the 64 MiB file size limit.")
+        raise StorageError("This document exceeds the 64 MiB file size limit.")
     with path.open("rb") as stream:
         image = stream.read(info.st_size + 1)
     if len(image) != info.st_size:
-        raise StorageError("The part changed while reading. Try again.")
+        raise StorageError("The file changed while reading. Try again.")
+    return image
+
+
+def _read(path):
+    image = _read_image(path)
     record = _deserialize(image)
     doc = record["document"]
     return record, FileStamp(doc["document_id"], doc["save_revision"], hashlib.sha256(image).hexdigest())
@@ -378,8 +383,8 @@ def read_part(path: Path) -> tuple[dict, FileStamp]:
         return _read(path)
 
 
-def _publish(temp, path, expected):
-    _check_path(path)
+def _publish(temp, path, expected, kind):
+    _check_path(path, kind)
     conflict = "The file changed outside WATCAD. Choose Save As to keep your changes."
     if expected is None:
         # Atomic create without clobbering a file created after the picker closed.
@@ -396,7 +401,7 @@ def _publish(temp, path, expected):
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = os.fstat(stream.fileno())
         if not original.st_mode & 0o222:
-            raise StorageError("This part is read-only. Choose Save As.")
+            raise StorageError(f"This {kind.lower()} is read-only. Choose Save As.")
         if original.st_size > MAX_BYTES or hashlib.file_digest(stream, "sha256").hexdigest() != expected.digest:
             raise StorageError(conflict)
         temp.chmod(stat.S_IMODE(original.st_mode) & 0o777)
@@ -411,18 +416,23 @@ def write_part(path: Path, record: dict, expected: FileStamp | None) -> FileStam
     with _errors("save"):
         _check_path(path)
         image = _serialize(record)
-        stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".watcad-", delete=False)
-        temp = Path(stream.name)
-        try:
-            with stream as output:
-                output.write(image)
-                output.flush()
-                os.fsync(output.fileno())
-            restored, stamp = _read(temp)
-            if restored != record or stamp.digest != hashlib.sha256(image).hexdigest():
-                raise StorageError("The temporary file failed verification. The part was not saved.")
-            _publish(temp, path, expected)
-            return stamp
-        finally:
-            with suppress(OSError):
-                temp.unlink()
+        return _write_checked(path, record, expected, image, _read, "Part")
+
+
+def _write_checked(path, record, expected, image, reader, kind):
+    """Share the same validated, atomic publication protocol across document types."""
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".watcad-", delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream as output:
+            output.write(image)
+            output.flush()
+            os.fsync(output.fileno())
+        restored, stamp = reader(temp)
+        if restored != record or stamp.digest != hashlib.sha256(image).hexdigest():
+            raise StorageError(f"The temporary file failed verification. The {kind.lower()} was not saved.")
+        _publish(temp, path, expected, kind)
+        return stamp
+    finally:
+        with suppress(OSError):
+            temp.unlink()

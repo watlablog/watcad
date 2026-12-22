@@ -86,10 +86,10 @@ class ChatController(QObject):
                 self.changed.emit()
             return
         targets = self.bridge.targets()
-        active_changed = targets[-1][0] != self.targets[-1][0]
+        active_changed = targets[-1:] != self.targets[-1:]
         self.targets = targets
         if self.target and (follow_active or active_changed or self.target not in dict(targets)):
-            self.session.switch(targets[-1][0])
+            self.session.switch(targets[-1][0] if targets else None)
         self.changed.emit()
 
     def select_target(self, key):
@@ -98,7 +98,7 @@ class ChatController(QObject):
         if key is not None:
             self.targets = self.bridge.targets()
             if key not in dict(self.targets):
-                key = self.targets[-1][0]
+                key = self.targets[-1][0] if self.targets else None
         self.session.switch(key)
         self.changed.emit()
 

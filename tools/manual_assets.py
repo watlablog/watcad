@@ -12,6 +12,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
+from watcad.assemblyicons import icon as assembly_icon
 from watcad.chrome import STANDARD_VIEWS, tool_icon
 from watcad.document import BOOLEAN_KINDS
 from watcad.geometryicons import geometry_icon
@@ -19,6 +20,7 @@ from watcad.geometrypanel import GeometryPanel
 from watcad.geometryui import edit_group
 from watcad.mdi import _layout_icon
 from watcad.measurepanel import TITLES as MEASURE_TITLES, measure_icon
+from watcad.product import CONSTRAINTS
 from watcad.sketch import materialize
 from watcad.sketchtools import GEOMETRY, SETTINGS
 from watcad.ui import ViewerWindow
@@ -42,6 +44,8 @@ def icons(folder, *, operations_only=False):
         output[f"measure-{kind}"] = measure_icon(kind)
     for layout in ("tile", "horizontal", "vertical"):
         output[layout] = _layout_icon(layout)
+    for kind in ("Product", *CONSTRAINTS, "Manipulation", "Update"):
+        output["assembly-" + kind.lower().replace(" ", "-")] = assembly_icon(kind)
     if operations_only:
         output.clear()
     for kind in ("Projection", "Intersection", "Boundary", "Extract", "Join", "Split", "Trim"):

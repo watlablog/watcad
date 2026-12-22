@@ -43,6 +43,17 @@ uv run --locked --extra gui pytest -q tests/test_mdi.py tests/test_documents_gui
 画面での確認には [4穴プレートの作例](../manual/tutorial.md) を使います。
 10 mm の板を保存し、閉じて開き直してから板厚を 12 mm に変更します。貫通穴が残り、体積が約 70,642.832 mm³、重心が (50, 30, 6) mm になれば期待どおりです。
 
+## 組立の保存と更新を確認する
+
+最初のコマンドで、ツリーの移動、組立ファイル、拘束計算を確認できます。2 番目のコマンドは Mac のデスクトップで [4 本のボルトを組み付ける作例](../manual/assembly.md) を作ります。更新待ちのまま保存し、開き直してから Update を実行する手順です。
+
+```sh
+uv run --locked --extra gui pytest -q tests/test_product_model.py tests/test_productfile.py tests/test_product_links.py tests/test_assembly.py
+WATCAD_ASSEMBLY_ARTIFACTS=.local/assembly-artifacts uv run --locked --extra gui pytest -q tests/test_product_gui.py::test_fasten_four_bolts_save_pending_reopen_and_update
+```
+
+`.local/assembly-artifacts` に完成画面と `Assembly.watProduct`、`Plate.watPart`、`Bolt.watPart` が出力されます。実行ごとに文書 ID が変わるため、作例を更新するときは 3 ファイルをまとめて差し替えます。
+
 ## Extract・Join・Fill の応答時間を測る
 
 Mac のデスクトップで次のコマンドを実行します。標準の 4 穴プレートと、フィレットを 4 回加えた [Plate R1](../m24/Plate%20R1.watPart) を使います。元ファイルには書き込みません。
@@ -98,7 +109,7 @@ ctest --test-dir .local/m0-cmake/release -V --output-on-failure
 uv run --locked --extra gui python tools/manual_assets.py --output .local/manual
 ```
 
-- `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、基準要素用の `geometryicons.geometry_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
+- `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、組立用の `assemblyicons.icon`、基準要素用の `geometryicons.geometry_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
 - `--geometry-only` を付けるとアイコンと[Plane、Spline、Extrude の設定画面](../manual/geometry.md)を出力します。
 - `--shapeset-only` ではアイコンと [PartBody 内にまとめた ShapeSet のツリー](../manual/geometry.md#shapeset-で整理する)を出力します。ツリーの親子関係を確認してから撮影します。
 - `--operations-only` では [ShapeSet での投影・交線・分割・トリム](../manual/shape-operations.md)の作例 4 枚とアイコンを出力します。

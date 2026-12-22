@@ -17,6 +17,21 @@
 | [<img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="32">](fillet-chamfer.md) | [Edge Fillet](fillet-chamfer.md) | 選んだエッジを同じ半径で丸める |
 | [<img src="../assets/icons/chamfer.png" alt="Chamfer" width="32">](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | [Chamfer](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | 長さと角度、または2方向の長さで面取りする |
 | [<img src="../assets/icons/body.png" alt="Body" width="32">](bodies.md) | [Body](bodies.md) | Insert メニューから空の Body を追加する |
+
+## 部品を組み立てる · Assembly Design
+
+| アイコン | 画面上の名前 | 操作 |
+|:---:|---|---|
+| [<img src="../assets/icons/assembly-product.png" alt="Assembly Design" width="32">](assembly.md) | [Assembly Design](assembly.md) | 組立の画面を開く |
+| [<img src="../assets/icons/assembly-fix.png" alt="Fix" width="32">](assembly.md#プレートを固定する) | [Fix](assembly.md#プレートを固定する) | 部品や子 Product の位置と姿勢を固定する |
+| [<img src="../assets/icons/assembly-fix-together.png" alt="Fix Together" width="32">](assembly.md#拘束を選ぶ) | [Fix Together](assembly.md#拘束を選ぶ) | 複数の部品をまとめ、相対位置を固定する |
+| [<img src="../assets/icons/assembly-coincidence.png" alt="Coincidence" width="32">](assembly.md#ボルトの軸と座面を合わせる) | [Coincidence](assembly.md#ボルトの軸と座面を合わせる) | 2 軸や平面、点を一致させる |
+| [<img src="../assets/icons/assembly-contact.png" alt="Contact" width="32">](assembly.md#ボルトの軸と座面を合わせる) | [Contact](assembly.md#ボルトの軸と座面を合わせる) | 2 面を接触させる |
+| [<img src="../assets/icons/assembly-offset.png" alt="Offset" width="32">](assembly.md#拘束を選ぶ) | [Offset](assembly.md#拘束を選ぶ) | 面や軸の間隔を指定する |
+| [<img src="../assets/icons/assembly-angle.png" alt="Angle" width="32">](assembly.md#拘束を選ぶ) | [Angle](assembly.md#拘束を選ぶ) | 角度、平行、垂直を指定する |
+| [<img src="../assets/icons/assembly-manipulation.png" alt="Manipulation" width="32">](assembly.md#ボルトの軸と座面を合わせる) | [Manipulation](assembly.md#ボルトの軸と座面を合わせる) | 部品をドラッグや数値入力で移動・回転する |
+| [<img src="../assets/icons/assembly-update.png" alt="Update" width="32">](assembly.md#保存と更新) | [Update](assembly.md#保存と更新) | 参照と拘束を更新し、配置を計算する |
+
 ## Body を組み合わせる · Boolean Operations
 
 | アイコン | 画面上の名前 | 操作 |

@@ -54,7 +54,7 @@ class PasteSpecial(QDialog):
 class BodyCommands:
     def __init__(self, window, menu):
         self.window = window
-        self.clipboard = self.source = None
+        self.clipboard = self.source = self.component = None
         self.dialog = None
         self.copy_action = window._action("Copy", self.copy, QKeySequence.StandardKey.Copy)
         self.paste_action = window._action("Paste", self.paste, QKeySequence.StandardKey.Paste)
@@ -67,7 +67,7 @@ class BodyCommands:
 
     def _selection(self):
         w = self.window
-        if not w.can_switch() or not w.history or w.part_tree.linked:
+        if not w.can_switch() or not w.history or w.active_product or w.part_tree.linked:
             return ()
         keys = w.part_tree.keys()
         if not keys or any(k != "body" for k, i in keys):
@@ -76,8 +76,18 @@ class BodyCommands:
         selected = tuple(b["id"] for b in w.history.document.bodies if b["id"] in ids and "pending" not in b)
         return selected if len(selected) == len(ids) else ()
 
+    def _root(self):
+        w = self.window
+        return (w.history and w.can_switch() and not w.active_product and not w.part_tree.linked
+                and list(w.part_tree.keys()) == [("part", None)])
+
     def refresh(self):
-        self.copy_action.setEnabled(bool(self._selection()))
+        if self.window.active_product:
+            self.copy_action.setEnabled(False)
+            self.paste_action.setEnabled(bool(self.component and self.window.can_switch()))
+            self.special_action.setEnabled(False)
+            return
+        self.copy_action.setEnabled(bool(self._selection() or self._root()))
         available = bool(self.clipboard and self.window.history and self.window.can_switch())
         self.paste_action.setEnabled(available)
         self.special_action.setEnabled(available)
@@ -108,6 +118,13 @@ class BodyCommands:
         w.kernel.body_job(action, w.history.draft(), completed, **options)
 
     def copy(self):
+        if self._root():
+            from .productlinks import Reference
+            self.component = Reference.capture(self.window.history)
+            self.clipboard = self.source = None
+            self.refresh()
+            self.window.statusBar().showMessage("Part copied. Paste into a Product to place an instance.")
+            return
         ids = self._selection()
         if not ids:
             return
@@ -115,6 +132,7 @@ class BodyCommands:
         solids = tuple(i for i in ids if w.history.snapshot["bodies"][i]["metrics"])
 
         def copied(clipboard, warning):
+            self.component = None
             self.clipboard, self.source = clipboard, self._source_key()
             self.refresh()
             if warning:
@@ -153,6 +171,10 @@ class BodyCommands:
 
     def paste(self, *, special=False, anchor=_CURRENT_SELECTION):
         w = self.window
+        if w.active_product:
+            if not special and w.can_switch() and self.component:
+                w.active_product.paste(self.component)
+            return
         if not self.clipboard or not w.history or not w.can_switch():
             return
         after = self._anchor() if anchor is _CURRENT_SELECTION else anchor

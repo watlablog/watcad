@@ -320,7 +320,7 @@ class ChatPanel(QWidget):
 
     def _mode_changed(self, index):
         c = self.control
-        c.select_target(c.bridge.targets()[-1][0] if index else None)
+        c.select_target(c.targets[-1][0] if index and c.targets else None)
 
     def _target_changed(self, index):
         self.control.select_target(self.target.itemData(index))
@@ -498,7 +498,7 @@ class ChatPanel(QWidget):
         self._checks_changed()
         self.check.setVisible(bool(check_key))
         self.mode.setVisible(c.bridge is not None)
-        self.mode.setEnabled(not c.streaming and not auth.busy)
+        self.mode.setEnabled(bool(c.targets) and not c.streaming and not auth.busy)
         self.mode.setCurrentIndex(int(bool(c.target)))
         self.target.clear()
         for key, name in c.targets:

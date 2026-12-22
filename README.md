@@ -1,21 +1,18 @@
 # WATCAD
 
-WATCAD は、スケッチと加工履歴から機械部品を作る 3D CAD です。
+WATCAD は、機械部品を作り、組み立てる 3D CAD です。
 Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソリッドやサーフェスを生成します。
-同じ画面で点・直線・平面や 3D 曲線を作り、スケッチの支持面や加工の基準として利用できます。
-ShapeSet で形状を整理し、断面の輪郭を押し出したり、投影した曲線でサーフェスを分割したりできます。
-寸法や拘束を編集すると、後続の加工も更新されます。複数の Body を足し引きしたり、
-交差した一部分を選んで取り除いたりできます。複数の部品を並べて比較でき、
-Body を別の部品に貼り付けるときは、加工履歴を残すか、完成した立体だけを使うかを選べます。
+**Part Design** では、スケッチや ShapeSet の曲線から部品を作り、寸法や加工履歴を `.watPart` に保存します。
+**Assembly Design** では、複数の部品を参照し、軸や面を合わせて配置します。
+同じボルトを 4 か所で使う場合も、元の部品は 1 ファイルで済みます。配置と組立拘束は `.watProduct` に保存します。
 
 現在は Apple Silicon 搭載 Mac で動く開発版です。Python Console と WATCAD AI の Model モードから、
 共通の作図関数で穴を計測し、別の Body に簡易ボルトを作るなどの操作ができます。
-AI による部品の変更は 3D プレビューで確認し、Apply で確定します。将来は、部品を組み合わせる Product と、
-形状に解析結果を紐付ける Analysis を構想しています。
+AI による部品の変更は 3D プレビューで確認し、Apply で確定します。将来は、形状に解析結果を紐付ける Analysis を構想しています。
 
 ![WATCADで開いた4穴プレート。左のツリーに押し出し、穴加工、4段階のフィレットが並ぶ](docs/assets/screenshots/plate.png)
 
-**[操作マニュアル](docs/README.md)** · [4穴プレートを作る](docs/manual/tutorial.md) · [開発者向けガイド](docs/development/README.md)
+**[操作マニュアル](docs/README.md)** · [4穴プレートを作る](docs/manual/tutorial.md) · [ボルトを組み付ける](docs/manual/assembly.md) · [開発者向けガイド](docs/development/README.md)
 
 ## 初回ビルド
 
@@ -61,7 +58,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 ## 最初の操作
 
-起動時は白い作業領域の中央に、立方体と「WATCAD」の文字が淡いグレーで表示されます。`File` メニューから部品を作成するか、保存した部品を画面にドロップすると、ロゴが消えて作図ツールが使えるようになります。
+起動時は白い作業領域の中央に、立方体と「WATCAD」の文字が淡いグレーで表示されます。`File` メニューから部品や組立を作成するか、保存したファイルを画面にドロップすると、文書に合ったツールが表示されます。
 
 | 試したいこと | 操作 |
 |---|---|
@@ -72,6 +69,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 | 断面を取り出す | [Intersection](docs/manual/shape-operations.md) で 4 穴プレートの `PartBody` と高さ 5 mm の平面を指定し、`Preview` で外周と穴 4 つを確認 |
 | 補助平面を作る | 右端の [Plane](docs/manual/geometry.md) で `Offset from plane` を選択し、`XY plane` から 5 mm 離れた平面を作成。作った平面を選び `Sketch` を開始 |
 | 加工履歴ごと別の部品にコピーする | サンプルのツリーで `PartBody` を選んで ⌘C。`File > New Part` で新しい部品を開き、⌘V |
+| 部品を組み立てる | ツリー最上段の**部品名**を選んで ⌘C。`File > New Product` で ⌘V。[Fix で固定し、別部品を組み付ける](docs/manual/assembly.md) |
 | 完成した立体だけをコピーする | コピー後、貼り付け先のツリーで部品名を右クリックし、[`Paste... > As Result`](docs/manual/body-copy.md) を選択 |
 | 2つの立体を組み合わせる | ツリーで工具の `Body.2` を右クリックし、[Boolean Operations](docs/manual/boolean.md) から `Add` や `Remove` を選択 |
 | 円柱の片側だけを取り除く | [作例](docs/m27/Union%20Trim.watPart) を開き、`UnionTrim.1` をダブルクリック。[削除部分の半透明表示](docs/manual/boolean.md)を確認 |
@@ -98,6 +96,7 @@ uv run --locked --extra gui watcad view --holes 4
 - [Body の作成](docs/manual/bodies.md) · [ブーリアン演算と領域の選択](docs/manual/boolean.md)
 - [距離・角度・半径・質量の計測と結果の保存](docs/manual/measure.md)
 - [複数部品の表示](docs/manual/windows.md) · [Body のコピーと参照の修復](docs/manual/body-copy.md) · [保存とファイルの互換性](docs/manual/files.md)
+- [Assembly Design の部品配置・組立拘束・参照の更新](docs/manual/assembly.md)
 - [WATCAD AI の使い方と利用設定](docs/manual/ai.md) · [AI 連携の設計と検証手順](AI_INTEGRATION.md)
 - [Python Console とコード履歴](docs/manual/python.md) · [作図関数リファレンス](docs/development/python-api/README.md)
 - [操作で困ったとき](docs/manual/troubleshooting.md) · [開発・検証記録](docs/development/verification.md)

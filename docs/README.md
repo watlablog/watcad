@@ -49,7 +49,7 @@
 | 17　[色・透明度・表示スタイル](manual/appearance.md) | 1面だけを透かす、外観を戻す、7種類の表示を比べる |
 | 18　[再編集と履歴](manual/history.md) | 加工をやり直す、体積と重心を調べる、Undo / Redo を使う |
 | 19　<img src="assets/icons/measure-between.png" alt="Measure Between" width="26"> <img src="assets/icons/measure-item.png" alt="Measure Item" width="26"> <img src="assets/icons/measure-inertia.png" alt="Measure Inertia" width="26"> [計測と結果の保存](manual/measure.md) | 穴の間隔と隙間を測り分け、半径・面積・質量・慣性を調べる |
-| 20　[ファイルの操作](manual/files.md) | .watPart を開く、上書きと別名保存を使い分ける、まとめて閉じる |
+| 20　[ファイルの操作](manual/files.md) | .watPart と .watProduct を開く、上書きと別名保存を使い分ける、まとめて閉じる |
 | 21　[複数の部品を並べる](manual/windows.md) | タブと子ウィンドウを切り替え、違う角度で並べる |
 | 22　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
 | 23　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
@@ -64,6 +64,12 @@
 | 27　<img src="assets/icons/plane.png" alt="Plane" width="26"> <img src="assets/icons/spline.png" alt="Spline" width="26"> <img src="assets/icons/extrude.png" alt="Extrude" width="26"> [基準要素・3D 曲線・サーフェス](manual/geometry.md) | 補助平面にスケッチを描く、穴の中心を求める、スプラインや円筒面を作り、ShapeSet で整理する |
 | 28　<img src="assets/icons/shapeset.png" alt="ShapeSet" width="26"> [ShapeSet の整理](manual/shapeset-management.md) | 点・線・面をまとめて移動する、参照順に並べる、子のグループを解除する |
 | 29　<img src="assets/icons/intersection.png" alt="Intersection" width="26"> <img src="assets/icons/projection.png" alt="Projection" width="26"> <img src="assets/icons/split.png" alt="Split" width="26"> [断面・投影・曲線と面の加工](manual/shape-operations.md) | 4 穴プレートの外周を押し出す、円筒面に窓を開ける、交差する 2 面をトリムする |
+
+## 部品を組み立てる
+
+| 章 | 目的 |
+|---|---|
+| 30　<img src="assets/icons/assembly-product.png" alt="Assembly Design" width="26"> <img src="assets/icons/assembly-fix.png" alt="Fix" width="26"> [Assembly Design](manual/assembly.md) | 4 穴プレートにボルトを 4 本取り付ける。組立の階層を作り、拘束と参照を更新して保存する |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。

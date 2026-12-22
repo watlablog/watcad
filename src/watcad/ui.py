@@ -44,6 +44,8 @@ from .sketchui import SketchEditor
 from .sketchtools import SketchTools
 from .scriptui import ModelBridge
 from .worker import ModelingProcess
+from .workbenches import Workbenches
+from .product import ProductHistory
 
 
 class _RebuildNotice(QToolBar):
@@ -135,6 +137,7 @@ class ViewerWindow(QMainWindow):
         self._command_selection = ()
         self.appearance = AppearanceController(self)
         self.sketch_tools.add_radius_switch(self.appearance.toolbar)
+        self.benches = Workbenches(self, self.menus)
         self.kernel = ModelingProcess()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.kernel.poll)
@@ -147,6 +150,10 @@ class ViewerWindow(QMainWindow):
 
     # Commands and the shared toolbars always resolve the active document at
     # invocation time. No action retains a viewport after its tab is closed.
+    @property
+    def active_product(self):
+        return self.manager.active if isinstance(self.history, ProductHistory) else None
+
     @property
     def active_key(self):
         return self.manager.active.key if self.manager.active else None
@@ -249,19 +256,20 @@ class ViewerWindow(QMainWindow):
                            'QToolButton#BooleanPalette[activeTool="true"], QToolButton#FeaturePalette[activeTool="true"], QToolButton#DressUpPalette[activeTool="true"] '
                            "{ background: #ffb553; border: 1px solid #965014; }"
                            "QStatusBar { background: #d6dbe2; color: #243448; }")
-        menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Tools", "Window", "Help")}
+        self.menus = menus = {name: self.menuBar().addMenu(name) for name in ("File", "Edit", "View", "Insert", "Start", "Tools", "Window", "Help")}
         self.workspace = MdiWorkspace(self, menus["Window"])
         self.setCentralWidget(self.workspace)
         self.workspace.activated.connect(self.activate_document)
         self.workspace.close_requested.connect(self.files.close_document)
         self.workspace.blocked.connect(self._switch_blocked)
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
+        self.new_product_action = self._action("New Product", self.new_product)
         self.open_action = self._action("Open…", self.files.open, QKeySequence.StandardKey.Open)
         self.sample_action = self._action("Open Four-Hole Sample", self.open_sample)
         self.save_action = self._action("Save", self.files.save, QKeySequence.StandardKey.Save)
         self.save_as_action = self._action("Save As…", lambda: self.files.save(save_as=True),
                                            QKeySequence.StandardKey.SaveAs)
-        menus["File"].addActions([self.new_action, self.open_action, self.sample_action])
+        menus["File"].addActions([self.new_action, self.new_product_action, self.open_action, self.sample_action])
         menus["File"].addSeparator()
         self.close_action = self._action("Close", lambda: self.files.close_document(self.active_key),
                                          QKeySequence.StandardKey.Close)
@@ -449,7 +457,7 @@ class ViewerWindow(QMainWindow):
 
     def can_switch(self):
         return (self.state == "Idle" and self.panel is None and not self.busy
-                and not self.files.active)
+                and not self.files.active and not (getattr(self, "assembly", None) and self.assembly.busy))
 
     def _switch_blocked(self):
         if not self.busy:
@@ -460,7 +468,7 @@ class ViewerWindow(QMainWindow):
         return [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
 
     def dragEnterEvent(self, event):
-        if any(path.suffix.lower() == ".watpart" for path in self._drop_paths(event)):
+        if any(path.suffix.lower() in (".watpart", ".watproduct") for path in self._drop_paths(event)):
             if self.can_switch():
                 event.setDropAction(Qt.DropAction.CopyAction)
                 event.accept()
@@ -470,7 +478,7 @@ class ViewerWindow(QMainWindow):
 
     def dropEvent(self, event):
         paths = self._drop_paths(event)
-        if self.can_switch() and any(path.suffix.lower() == ".watpart" for path in paths):
+        if self.can_switch() and any(path.suffix.lower() in (".watpart", ".watproduct") for path in paths):
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
             self.files.open_paths(paths)
@@ -479,7 +487,11 @@ class ViewerWindow(QMainWindow):
 
     def _set_busy(self, busy):
         self.busy = busy
-        self.console_action.setEnabled(self.can_switch())
+        product = self.active_product
+        self.benches.set_active(bool(product))
+        if product:
+            self.assembly.refresh()
+        self.console_action.setEnabled(not product and self.can_switch())
         self.model_bridge.changed.emit()
         self.workspace.set_locked(not self.can_switch())
         has_document = self.history is not None
@@ -495,12 +507,12 @@ class ViewerWindow(QMainWindow):
             if self.feature_view:
                 self.feature_view.clear_hover()
         available = has_document and not busy
-        idle = self.panel is None and self.state == "Idle"
+        idle = self.panel is None and self.state == "Idle" and not product
         for kind, action in self.measure_actions.items():
             active = self.measure_command is not None and self.measure_command.kind == kind
             action.setEnabled(available and (idle or active))
             highlight_tool(self.view_toolbar.widgetForAction(action), active)
-        if has_document:
+        if has_document and not product:
             self.manager.active.measure_layer.refresh()
         self.body_action.setEnabled(available and idle)
         self.group_action.setEnabled(available and idle)
@@ -511,9 +523,9 @@ class ViewerWindow(QMainWindow):
                 palette.hide()
         for action in self.geometry_actions.values():
             action.setEnabled(available and idle)
-        self.delete_action.setEnabled(available and idle and self.part_tree.deletable())
+        self.delete_action.setEnabled(available and (product.deletable() if product else idle and self.part_tree.deletable()))
         self.body_commands.refresh()
-        for action in (self.new_action, self.open_action, self.sample_action):
+        for action in (self.new_action, self.new_product_action, self.open_action, self.sample_action):
             action.setEnabled(self.can_switch())
         for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
             action.setEnabled(has_document and self.can_switch())
@@ -537,7 +549,7 @@ class ViewerWindow(QMainWindow):
                 palette.hide()
         for action in self.feature_actions + self.dressup_actions + self.boolean_actions:
             action.setEnabled(available and idle)
-        self.mode_combo.setEnabled(available and (idle or isinstance(self.panel, (SketchEditor, DressUpPanel, GeometryPanel))))
+        self.mode_combo.setEnabled(available and (bool(product) or idle or isinstance(self.panel, (SketchEditor, DressUpPanel, GeometryPanel))))
         self._update_point_markers()
         self.sketch_toolbar.setEnabled(available)
         in_sketch = isinstance(self.panel, SketchEditor)
@@ -545,6 +557,7 @@ class ViewerWindow(QMainWindow):
         self.normal_action.setEnabled(available)
         self.sketch_tools.settings.setVisible(in_sketch)
         self.sketch_tools.settings.setEnabled(available)
+        idle = idle or bool(product and not self.assembly.busy)
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
         if defining or isinstance(self.panel, GeometryPanel):
@@ -628,18 +641,29 @@ class ViewerWindow(QMainWindow):
         self._evaluate(document, lambda snapshot: self.add_document(History(document, snapshot)),
                        f"Preparing {document.name}…")
 
-    def add_document(self, history, view=None):
-        part = self.manager.add(history)
+    def new_product(self):
+        if self.can_switch():
+            return self.add_document(ProductHistory())
+
+    def add_document(self, history, view=None, catalog=None):
+        if isinstance(history, ProductHistory):
+            from .productlinks import Catalog
+            catalog = catalog or Catalog()
+        part = self.manager.add(history, catalog)
         self._hint = None
         self.rebuild_warning.display(None)
         self._selection_mode(self.settings.selection_mode)
         if self.settings.style is None:
-            self.settings.style = view["style"] if view else "edges"
+            self.settings.style = (view or {}).get("style", "edges")
         self.viewport.set_render_style(self.settings.style)
         self.style_palette.sync(self.settings.style)
-        if view:
-            self.sketch_display.restore_visibility(view["visible_sketches"])
-        self._show_document()
+        if self.active_product:
+            part.refresh()
+            view = view.get("camera") if view else None
+        else:
+            if view:
+                self.sketch_display.restore_visibility(view["visible_sketches"])
+            self._show_document()
         if view:
             _restore_view(self, view)
         else:
@@ -661,10 +685,13 @@ class ViewerWindow(QMainWindow):
         self.selection_label.setText(part.selection_text)
         self._selection_mode(self.settings.selection_mode)
         self._sync_standard_view(self.viewport.standard_view)
-        self.part_tree.style_bodies()
+        if not self.active_product:
+            self.part_tree.style_bodies()
         diagnostic, error, visible = part.notice
         self.rebuild_warning.display(diagnostic, error=error, reopen=True)
         self.rebuild_warning.setVisible(visible)
+        if self.active_product:
+            part.activated()
         self.setWindowTitle(f"WATCAD — {part.label}")
         self._set_busy(self.busy)
         self._prompt()
@@ -814,6 +841,8 @@ class ViewerWindow(QMainWindow):
             return
         if not self.history:
             text = "Ready"
+        elif self.active_product:
+            text = self.active_product.prompt()
         elif self.geometry_command and isinstance(self.panel, GeometryPanel):
             text = self.panel.hint()
         elif self.measure_command:
@@ -1481,6 +1510,12 @@ class ViewerWindow(QMainWindow):
             return
         if self.files.active or not self.history:
             return
+        if self.active_product:
+            if self.assembly.busy:
+                self.assembly.cancel()
+            elif not self.busy:
+                self.active_product.set_selection([])
+            return
         if self.body_commands.dialog:
             self.body_commands.dialog.reject()
             return
@@ -1513,6 +1548,10 @@ class ViewerWindow(QMainWindow):
     def undo(self):
         if self.busy or not self.history:
             return
+        if self.active_product:
+            if self.can_switch() and self.history.undo():
+                self.active_product.changed(restored=True)
+            return
         if isinstance(self.panel, SketchEditor):
             self.panel.undo()
         elif self.state == "Idle":
@@ -1528,6 +1567,10 @@ class ViewerWindow(QMainWindow):
 
     def redo(self):
         if self.busy or not self.history:
+            return
+        if self.active_product:
+            if self.can_switch() and self.history.redo():
+                self.active_product.changed(restored=True)
             return
         if isinstance(self.panel, SketchEditor):
             self.panel.redo()
@@ -1623,6 +1666,8 @@ class ViewerWindow(QMainWindow):
         self.part_tree.set_visibility([("body", body_id)])
 
     def delete_selected(self):
+        if self.active_product:
+            return self.active_product.delete_selected()
         if not self.history or not self.part_tree.deletable():
             return
         self.preselection.clear()
@@ -1732,6 +1777,8 @@ class ViewerWindow(QMainWindow):
         dialog.open()
 
     def properties(self, body_id=None):
+        if self.active_product:
+            return self.active_product.properties()
         if not self.history:
             return
         if body_id is None and self.selected_key and self.selected_key[0] == "body":

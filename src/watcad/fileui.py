@@ -1,4 +1,4 @@
-"""Batch open, transactional saves and deferred close for Part workspaces."""
+"""Batch open, transactional saves and deferred close for Parts and Products."""
 
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -13,11 +13,17 @@ from PySide6.QtWidgets import (
 )
 
 from .partfile import save_candidate
+from . import productfile
+from .product import ProductHistory
+from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
 from .session import mark_saved
 from .storage import inspect_path
 
 
 PART_FILTER = "WATCAD Part (*.watPart *.watpart *.WATPART)"
+PRODUCT_FILTER = "WATCAD Product (*.watProduct *.watproduct *.WATPRODUCT)"
+DOCUMENT_FILTER = ("WATCAD (*.watPart *.watpart *.WATPART *.watProduct *.watproduct *.WATPRODUCT);;"
+                   + PART_FILTER + ";;" + PRODUCT_FILTER)
 BUTTON = QMessageBox.StandardButton
 
 
@@ -25,6 +31,13 @@ def _capture_view(w):
     viewport = w.viewport
     camera = viewport.camera
     doc = w.history.document
+    camera_data = {
+        "position": list(camera.position), "focal_point": list(camera.focal_point),
+        "up": list(camera.up), "parallel_scale": camera.parallel_scale,
+        "rotation_center": viewport.rotation_center.tolist(),
+    }
+    if isinstance(w.history, ProductHistory):
+        return dict(camera=camera_data, style=viewport.render_style, active_id=w.history.active_id)
     geometry = {g["id"] for g in (*doc.geometry_features, *doc.geometry_groups)}
     return {
         **({"hidden_geometry": sorted(geometry & w.history.hidden_geometry)} if geometry else {}),
@@ -32,11 +45,7 @@ def _capture_view(w):
         "hidden_bodies": sorted(w.hidden_bodies),
         "hidden_planes": sorted(w.history.hidden_planes),
         "visible_sketches": sorted(i for i, visible in w.sketch_display.visible.items() if visible),
-        "position": list(camera.position),
-        "focal_point": list(camera.focal_point),
-        "up": list(camera.up),
-        "parallel_scale": camera.parallel_scale,
-        "rotation_center": viewport.rotation_center.tolist(),
+        **camera_data,
         "style": viewport.render_style,
     }
 
@@ -50,9 +59,9 @@ def _restore_view(w, view):
     viewport.redraw()
 
 
-def _save_path(path, current):
-    if path.suffix.lower() != ".watpart":
-        path = path.with_name(path.name + ".watPart")
+def _save_path(path, current, suffix=".watPart"):
+    if path.suffix.lower() != suffix.lower():
+        path = path.with_name(path.name + suffix)
     if current is not None:
         if path == current:
             return current
@@ -63,7 +72,7 @@ def _save_path(path, current):
             return current
     # On a case-sensitive volume keep an existing mixed-case destination
     # intact. Normalize the suffix for new files.
-    return path if path.exists() else path.with_suffix(".watPart")
+    return path if path.exists() else path.with_suffix(suffix)
 
 
 class PartFiles:
@@ -157,7 +166,7 @@ class PartFiles:
 
     def close_all(self, *, exiting=False):
         w = self.window
-        if self.active or w.busy or (not exiting and not w.can_switch()):
+        if self.active or w.busy or w.assembly.busy or (not exiting and not w.can_switch()):
             return False
         if exiting and w.state in ("Dependencies", "Deleting", "Repairing"):
             # Dismiss the modal review while its owning viewport still exists.
@@ -191,14 +200,19 @@ class PartFiles:
             w.remove_documents(keys)
             return True
 
-        remaining = iter(to_save)
+        closing_all = set(keys) == set(w.documents)
+        remaining = iter(sorted(to_save, key=lambda key: isinstance(w.documents[key].history, ProductHistory)))
 
         def save_next():
             key = next(remaining, None)
             if key is None:
-                w.remove_documents(keys)
+                # Saving a Product can reopen a previously closed, unsaved Part.
+                w.remove_documents(list(w.documents) if closing_all else keys)
                 if exiting:
                     w.close()
+                return
+            if not w.documents[key].history.dirty:
+                save_next()
                 return
             if key != w.active_key and not w.activate_document(key):
                 return
@@ -268,8 +282,8 @@ class PartFiles:
         if not w.can_switch():
             return
         current = w.history.session.path if w.history else None
-        names, _ = QFileDialog.getOpenFileNames(w, "Open Parts", str(current.parent) if current else "",
-                                                PART_FILTER + ";;All files (*)")
+        names, _ = QFileDialog.getOpenFileNames(w, "Open Documents", str(current.parent) if current else "",
+                                                DOCUMENT_FILTER + ";;All files (*)")
         self.open_paths(names)
 
     def open_paths(self, paths, *, done=None):
@@ -283,14 +297,14 @@ class PartFiles:
         self._script_done = done
         pending = enumerate(paths, 1)
         errors, warnings = [], []
-        self._begin("Open", "Opening parts…")
+        self._begin("Open", "Opening documents…")
 
         def load_next():
             for index, path in pending:
                 w.statusBar().showMessage(f"Opening {index} of {len(paths)} — {path.name}…")
                 try:
-                    if path.suffix.lower() != ".watpart" or path.is_symlink():
-                        raise ValueError("Select an original .watPart file.")
+                    if path.suffix.lower() not in (".watpart", ".watproduct") or path.is_symlink():
+                        raise ValueError("Select an original .watPart or .watProduct file.")
                     existing = self._existing(path)
                 except (OSError, ValueError) as error:
                     errors.append(f"{path.name} — {error}")
@@ -298,13 +312,34 @@ class PartFiles:
                 if existing is not None:
                     w.activate_document(existing)
                     continue
-                w.kernel.open_part(path, partial(completed, path))
+                if path.suffix.lower() == ".watproduct":
+                    w.kernel.read_components([path], {}, partial(product_loaded, path))
+                else:
+                    w.kernel.open_part(path, partial(completed, path))
                 return
             self._finish(f"Opened {len(paths) - len(errors)} of {len(paths)}.", success=not errors)
             if errors or warnings:
                 self._report_open(errors, warnings)
 
-        def completed(path, result, error):
+        def product_loaded(path, result, error):
+            if error:
+                completed(path, None, error)
+                return
+            loaded, failed = result
+            product = loaded.pop(str(path), None)
+            if not product:
+                completed(path, None, failed.get(str(path), "Unable to open Product."))
+                return
+            catalog = Catalog()
+            catalog.accept(loaded, failed)
+            try:
+                catalog.resolve(product.history.document, product.history.session.document_id)
+            except ValueError as exc:
+                completed(path, None, str(exc))
+                return
+            completed(path, (product.history, product.view), None, catalog)
+
+        def completed(path, result, error, catalog=None):
             if error or result is None:
                 errors.append(f"{path.name} — {error or 'The part could not be rebuilt.'}")
             else:
@@ -314,7 +349,7 @@ class PartFiles:
                     if session.document_id == history.session.document_id:
                         warnings.append(f"{path.name} and {session.path}")
                         break
-                w.add_document(history, view)
+                w.add_document(history, view, catalog)
             load_next()
 
         load_next()
@@ -338,8 +373,8 @@ class PartFiles:
             dialog.show()
         if duplicates:
             details = f"{duplicates[0]} share the same document ID." if len(duplicates) == 1 else (
-                f"{len(duplicates)} files have the same document ID as another open part.")
-            lines.append(("Warning — " if errors else "") + details + " Use Save As to create an independent part.")
+                f"{len(duplicates)} files have the same document ID as another open document.")
+            lines.append(("Warning — " if errors else "") + details + " Use Save As to create an independent document.")
         self.window.rebuild_warning.display("\n".join(lines), error=bool(errors), reopen=True)
 
     def save(self, *, save_as=False, after=None, suggested_name=None, done=None):
@@ -351,14 +386,18 @@ class PartFiles:
         key = w.active_key
         part = w.documents[key]
         history = part.history
+        product = isinstance(history, ProductHistory)
+        if product and self._save_references(part, save_as, after, done):
+            return
+        suffix = ".watProduct" if product else ".watPart"
         current = history.session.path
         path = current
         if save_as or not current:
-            suggested = current or Path(history.document.name + ".watPart")
+            suggested = current or Path(history.document.name + suffix)
             if suggested_name:
                 suggested = suggested.with_name(suggested_name)
             name, _ = QFileDialog.getSaveFileName(
-                w, "Save Part As", str(suggested), PART_FILTER,
+                w, "Save Product As" if product else "Save Part As", str(suggested), PRODUCT_FILTER if product else PART_FILTER,
                 options=QFileDialog.Option.DontConfirmOverwrite)
             if not name:
                 if done:
@@ -366,7 +405,7 @@ class PartFiles:
                 return
             self._script_done = done
             try:
-                path = _save_path(Path(name).absolute(), current)
+                path = _save_path(Path(name).absolute(), current, suffix)
                 if done and path == current and QMessageBox.question(
                         w, "Overwrite Part", f"Replace the current file “{escape(path.name)}”?",
                         BUTTON.Save | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Save:
@@ -383,11 +422,18 @@ class PartFiles:
 
         def saved(result):
             record, stamp = result
-            mark_saved(history, path, record, stamp)
-            part.items["part", None].setText(0, history.document.name)
+            if product:
+                productfile.mark_saved(history, path, record, stamp)
+                part.items["node", "root"].setText(0, history.document.name)
+                part.update_work_label()
+            else:
+                mark_saved(history, path, record, stamp)
+                part.items["part", None].setText(0, history.document.name)
+            if not current:
+                self._first_save(history)
             part.tree.schedule_mask()
             w.update_title()
-            if w.rebuild_warning.error or (path != current and isinstance(w.rebuild_warning.diagnostic, str)):
+            if not product and (w.rebuild_warning.error or (path != current and isinstance(w.rebuild_warning.diagnostic, str))):
                 diagnostics = history.snapshot.get("rebuild_diagnostics", {})
                 w.rebuild_warning.display(diagnostics[max(diagnostics)] if diagnostics else None)
             self._finish(f"Saved {path.name}", success=True)
@@ -398,20 +444,82 @@ class PartFiles:
             if path != current and expected is not None and not self.confirm_replace(path):
                 self._finish()
                 return
-            self._run(saved, save_candidate, history, path, view, expected)
+            self._run(saved, productfile.save_candidate if product else save_candidate, history, path, view, expected)
 
         if path == current:
             write(history.session.stamp)
         else:
-            self._run(write, inspect_path, path)
+            self._run(write, productfile.inspect_path if product else inspect_path, path)
+
+    def _first_save(self, history):
+        # A new Part keeps its identity on first save. Save As on a previously
+        # saved document deliberately does not redirect any references.
+        uid, name = history_key(history)
+        w = self.window
+        for ws in w.documents.values():
+            if isinstance(ws.history, ProductHistory):
+                ws.catalog.saved_paths[uid] = name
+                if any(n["document_id"] == uid and not n["path"] for n in external_nodes(ws.history.document)):
+                    ws.catalog.register(Reference.capture(history))
+                    ws.catalog.normalize(ws.history.document)
+        clip = w.body_commands.component
+        if clip and history_key(clip.history) == (uid, ""):
+            w.body_commands.component = Reference.capture(history)
+
+    def _save_references(self, product, save_as, after, done):
+        w = self.window
+        doc = product.history.document
+        product.catalog.normalize(doc)
+        opened = {history_key(ws.history): ws for ws in w.documents.values()}
+        pending = {}
+        for node in external_nodes(doc):
+            key = link_key(node)
+            ws = opened.get(key)
+            if not node["path"] or ws and ws.history.dirty:
+                pending[key] = node
+        if not pending:
+            return False
+        if any("Circular Product" in s for s in product.errors.values()):
+            product.error("Remove the circular reference before saving linked documents.")
+            return True
+        labels = [node["path"] or node["name"] for node in pending.values()]
+        if QMessageBox.question(w, "Save Referenced Documents",
+                "Save these references before saving the Product?\n" + "\n".join(map(escape, labels)),
+                BUTTON.Save | BUTTON.Cancel, BUTTON.Save) != BUTTON.Save:
+            if done:
+                done(False)
+            return True
+        queue = iter(pending.items())
+
+        def save_next():
+            entry = next(queue, None)
+            if entry is None:
+                if w.activate_document(product.key):
+                    self.save(save_as=save_as, after=after, done=done)
+                return
+            key, node = entry
+            if key in opened:
+                if not w.activate_document(opened[key].key):
+                    return
+            else:
+                ref = product.catalog.current.get(key)
+                if not ref:
+                    product.error("Unable to recover " + node["name"] + ". Use Relink.")
+                    return
+                w.add_document(ref.editable(), ref.view)
+            self.save(after=save_next)
+
+        save_next()
+        return True
 
     def confirm_replace(self, path):
         box = QMessageBox(self.window)
-        box.setWindowTitle("Replace Part")
+        kind = "Product" if self.window.active_product else "Part"
+        box.setWindowTitle("Replace " + kind)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(f"Replace “{path.name}” with an independent part?")
-        box.setInformativeText("The existing part will be lost. Products and analyses that reference "
+        box.setText(f"Replace “{path.name}” with an independent {kind.lower()}?")
+        box.setInformativeText(f"The existing {kind.lower()} will be lost. Products and analyses that reference "
                                "its document ID will no longer find it here.")
         replace = box.addButton("Replace", QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(box.addButton(BUTTON.Cancel))

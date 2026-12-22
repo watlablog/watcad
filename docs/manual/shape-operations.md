@@ -120,4 +120,4 @@
 
 非表示の要素もツリーに残ります。ダブルクリックで元の寸法を変えると、参照する結果も再計算されます。形状変更によって選んだ輪郭の対応が曖昧になった場合は、該当する操作を開き直し、`Preview` で残す輪郭を選び直してください。参照そのものを入れ替えるには [Replace Reference...](geometry.md#参照元を変更するとき) を使います。
 
-[← ShapeSet の整理](shapeset-management.md) · [操作マニュアル](../README.md) · [計測](measure.md) · [保存と再読込](files.md)
+[← ShapeSet の整理](shapeset-management.md) · [操作マニュアル](../README.md) · [計測](measure.md) · [保存と再読込](files.md) · [部品を組み立てる →](assembly.md)
