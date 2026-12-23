@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def icons(folder, *, operations_only=False):
     folder.mkdir(parents=True, exist_ok=True)
     names = (
-        "Body", "Sketch", "Pad", "Pocket", "Shaft", "Groove", "EdgeFillet", "Chamfer", *BOOLEAN_KINDS,
+        "Body", "Sketch", "Pad", "Pocket", "Shaft", "Groove", "EdgeFillet", "Chamfer", "CircularPattern", *BOOLEAN_KINDS,
         "Select", *(key.title() for key in GEOMETRY), "Dimension", "Constraints", "Trim",
         "Construction", "Numeric", "Exit", "Cancel", "Fit All", "Normal View",
         *STANDARD_VIEWS.values(), *VIEW_MODES.values(), *(label for label, _ in SETTINGS),

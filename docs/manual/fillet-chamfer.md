@@ -1,4 +1,4 @@
-[← 回転と溝](shaft-groove.md) · [操作マニュアル](../README.md) · [複数のBody →](bodies.md)
+[← 回転と溝](shaft-groove.md) · [操作マニュアル](../README.md) · [円形パターン →](circular-pattern.md)
 
 # Edge Fillet / Chamfer で角を仕上げる
 
@@ -10,7 +10,7 @@
 
 ## 面を選ぶか、辺を選ぶか
 
-`File > Open Four-Hole Sample` で上図の元になる板を開きます。どこまで加工するかで選び方を変えます。
+`Help > Samples > Four-Hole Plate` で上図の元になる板を開きます。どこまで加工するかで選び方を変えます。
 
 | 仕上げたい範囲 | 選び方 | 後から穴を追加すると |
 |---|---|---|
@@ -84,4 +84,4 @@
 - 滑らかな面の継ぎ目や円筒の継ぎ目には加工できません。チャンファーは平面同士の直線境界と、平面と円筒が直交する円・円弧に対応します。
 - 個別指定した辺が消えたり、分割されて特定できなくなったりした場合は[親子関係](dependencies.md)を確認し、元の加工か対象を見直します。
 
-[← 回転と溝](shaft-groove.md) · [操作マニュアル](../README.md) · [複数のBody →](bodies.md)
+[← 回転と溝](shaft-groove.md) · [操作マニュアル](../README.md) · [円形パターン →](circular-pattern.md)

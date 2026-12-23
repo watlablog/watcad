@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .partfile import save_candidate
-from . import productfile
+from . import productfile, samples
 from .product import ProductHistory
 from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
 from .session import mark_saved
@@ -201,7 +201,14 @@ class PartFiles:
             return True
 
         closing_all = set(keys) == set(w.documents)
-        remaining = iter(sorted(to_save, key=lambda key: isinstance(w.documents[key].history, ProductHistory)))
+
+        def priority(key):
+            ws = w.documents[key]
+            if not isinstance(ws.history, ProductHistory):
+                return 1
+            return 0 if self._bundle(ws) else 2
+
+        remaining = iter(sorted(to_save, key=priority))
 
         def save_next():
             key = next(remaining, None)
@@ -312,7 +319,9 @@ class PartFiles:
                 if existing is not None:
                     w.activate_document(existing)
                     continue
-                if path.suffix.lower() == ".watproduct":
+                if samples.bundled(path):
+                    w.kernel.read_components([path], {}, partial(sample_loaded, path))
+                elif path.suffix.lower() == ".watproduct":
                     w.kernel.read_components([path], {}, partial(product_loaded, path))
                 else:
                     w.kernel.open_part(path, partial(completed, path))
@@ -320,6 +329,17 @@ class PartFiles:
             self._finish(f"Opened {len(paths) - len(errors)} of {len(paths)}.", success=not errors)
             if errors or warnings:
                 self._report_open(errors, warnings)
+
+        def sample_loaded(path, result, error):
+            if error:
+                completed(path, None, error)
+                return
+            try:
+                history, view, catalog = samples.detach(path, *result)
+            except (KeyError, ValueError, OSError) as exc:
+                completed(path, None, str(exc))
+                return
+            completed(path, (history, view), None, catalog)
 
         def product_loaded(path, result, error):
             if error:
@@ -389,6 +409,9 @@ class PartFiles:
         product = isinstance(history, ProductHistory)
         if product and self._save_references(part, save_as, after, done):
             return
+        if product and self._bundle(part):
+            self._save_bundle(part, after, suggested_name, done)
+            return
         suffix = ".watProduct" if product else ".watPart"
         current = history.session.path
         path = current
@@ -406,6 +429,8 @@ class PartFiles:
             self._script_done = done
             try:
                 path = _save_path(Path(name).absolute(), current, suffix)
+                if samples.bundled(path):
+                    raise ValueError("Choose a location outside the bundled samples.")
                 if done and path == current and QMessageBox.question(
                         w, "Overwrite Part", f"Replace the current file “{escape(path.name)}”?",
                         BUTTON.Save | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Save:
@@ -451,6 +476,75 @@ class PartFiles:
         else:
             self._run(write, productfile.inspect_path if product else inspect_path, path)
 
+    @staticmethod
+    def _bundle(ws):
+        return not ws.history.session.path and isinstance(ws.catalog, samples.SampleCatalog)
+
+    def _save_bundle(self, ws, after, suggested_name, done):
+        w = self.window
+        history = ws.history
+        name, _ = QFileDialog.getSaveFileName(
+            w, "Save Sample Product and Parts in a New Folder",
+            suggested_name or history.document.name + ".watProduct", PRODUCT_FILTER,
+            options=QFileDialog.Option.DontConfirmOverwrite)
+        if not name:
+            if done:
+                done(False)
+            return
+        self._script_done = done
+        folder = Path(name).absolute()
+        if folder.suffix.lower() == ".watproduct":
+            folder = folder.with_suffix("")
+        self._begin("Save", f"Saving {folder.name} and its Parts…")
+        opened = {history_key(tab.history): tab for tab in w.documents.values()}
+        sources = {}
+        for node in external_nodes(history.document):
+            key = link_key(node)
+            if key in sources or key[0] not in ws.catalog.templates:
+                continue
+            tab = opened.get(key)
+            ref = ws.catalog.current.get(key[1] or key)
+            if tab:
+                source = Reference.capture(tab.history, _capture_view(tab))
+            elif ref and history_key(ref.history) == key:
+                source = Reference.capture(ref.history, ref.view)
+            else:
+                self._error("Missing sample Part. Use Relink first.")
+                return
+            source.history.document.name = ws.catalog.templates[key[0]].history.document.name
+            sources[key] = source
+        bundle = samples.SampleBundle(folder, Reference.capture(history, _capture_view(ws)), sources)
+
+        def verified(result, error):
+            if error:
+                bundle.cleanup()
+                self._error(error)
+                return
+            try:
+                bundle.publish(*result)
+            except (OSError, ValueError, KeyError) as exc:
+                self._error(exc)
+                return
+            bundle.bind(history, ws.catalog)
+            for key, (path, record, stamp) in bundle.parts.items():
+                if key[1]:  # A previously saved Part was forked. Keep its tab on the original.
+                    continue
+                if tab := opened.get(key):
+                    mark_saved(tab.history, path, record, stamp)
+                    tab.items["part", None].setText(0, tab.history.document.name)
+                    tab.tree.schedule_mask()
+                self._first_save(sources[key].history)
+            self._first_save(history)
+            ws.refresh()
+            self._finish(f"Saved {bundle.path}", success=True)
+            if after:
+                after()
+
+        def verify(path):
+            w.kernel.read_components([path], {}, verified)
+
+        self._run(verify, bundle.stage)
+
     def _first_save(self, history):
         # A new Part keeps its identity on first save. Save As on a previously
         # saved document deliberately does not redirect any references.
@@ -474,6 +568,8 @@ class PartFiles:
         pending = {}
         for node in external_nodes(doc):
             key = link_key(node)
+            if self._bundle(product) and key[0] in product.catalog.templates:
+                continue
             ws = opened.get(key)
             if not node["path"] or ws and ws.history.dirty:
                 pending[key] = node

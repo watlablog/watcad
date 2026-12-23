@@ -1,0 +1,198 @@
+"""Bundled sample documents, independent working copies and first Product save."""
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from . import partfile, productfile
+from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
+from .session import DocumentSession, mark_saved
+
+
+ROOT = Path(__file__).resolve().parent / "assets" / "samples"
+
+
+@dataclass(frozen=True)
+class Sample:
+    title: str
+    description: str
+    file: str
+
+    @property
+    def path(self):
+        return ROOT / self.file
+
+    @property
+    def thumbnail(self):
+        return self.path.with_suffix(".png")
+
+
+PRODUCTS = (
+    Sample("Cooling Fan Unit", "Seven blades, four screws and a rotating impeller",
+           "fan/Cooling Fan Unit.watProduct"),
+    Sample("Bolted Plate", "One plate and four instances of a single bolt",
+           "basics/Assembly.watProduct"),
+)
+PARTS = (
+    Sample("Fan Bracket", "L-bracket with mounting slots", "fan/Fan Bracket.watPart"),
+    Sample("Fan Frame", "Shaft and support arms", "fan/Fan Frame.watPart"),
+    Sample("Impeller", "Pitched blades in a circular pattern", "fan/Impeller.watPart"),
+    Sample("Socket Screw", "Recessed hex socket", "fan/Socket Screw.watPart"),
+    Sample("Four-Hole Plate", "Start with Pad and Pocket", "basics/Plate.watPart"),
+    Sample("Simple Bolt", "The fastener in Bolted Plate", "basics/Bolt.watPart"),
+)
+
+
+def bundled(path):
+    return Path(path).resolve().is_relative_to(ROOT)
+
+
+def _detach(ref):
+    """Keep feature IDs and model revision, but sever the original file binding."""
+    h = ref.history
+    session = h.session
+    fresh = DocumentSession()
+    h.session = replace(session, document_id=fresh.document_id, created_at=fresh.created_at,
+                        path=None, stamp=None, save_revision=None,
+                        source=dict(source_document_id=session.document_id,
+                                    source_save_revision=session.save_revision))
+    ref.stamp = None
+
+
+class SampleCatalog(Catalog):
+    def __init__(self):
+        super().__init__()
+        self.templates = {}
+
+    def register(self, ref):
+        # A capture by Catalog.watch has no viewport. Keep the camera when a
+        # component is edited and closed before its Product's first save.
+        uid = ref.history.session.document_id
+        if ref.view is None and uid in self.templates:
+            h = ref.history
+            view = self.templates[uid].view
+            sketches = {s["id"] for s in h.document.sketches}
+            ref.view = dict(view, active_body=h.active_body_id, hidden_bodies=sorted(h.hidden_bodies),
+                            hidden_planes=sorted(h.hidden_planes), hidden_geometry=sorted(h.hidden_geometry),
+                            visible_sketches=sorted(sketches.intersection(view["visible_sketches"])))
+        super().register(ref)
+
+
+def detach(path, loaded, failed):
+    """Consume a fresh worker result. Each source Part gets one new identity."""
+    if failed:
+        raise ValueError(next(iter(failed.values())))
+    root = loaded.pop(str(path))
+    catalog = None
+    h = root.history
+    if path.suffix.lower() == ".watproduct":
+        catalog = SampleCatalog()
+        for node in external_nodes(h.document):
+            ref = loaded.get(node["path"])
+            if (node["kind"] != "Part" or not ref or not bundled(node["path"])
+                    or history_key(ref.history) != link_key(node)
+                    or ref.history.session.model_revision != node["revision"]):
+                raise ValueError("Invalid sample reference for " + node["name"])
+        for ref in loaded.values():
+            _detach(ref)
+            catalog.templates[ref.history.session.document_id] = ref
+            catalog.register(ref)
+        for node in external_nodes(h.document):
+            node["document_id"], node["path"] = history_key(loaded[node["path"]].history)
+        h.initial = h.draft()
+    _detach(root)
+    return h, root.view, catalog
+
+
+def _redirect(doc, paths):
+    for node in external_nodes(doc):
+        key = link_key(node)
+        if key in paths:
+            node["document_id"], node["path"] = paths[key]
+
+
+class SampleBundle:
+    """Stage, reopen and verify a whole assembly before publishing its folder."""
+
+    def __init__(self, destination, product, sources):
+        self.folder = Path(destination)
+        self.path = self.folder / (self.folder.name + ".watProduct")
+        self.product = product
+        self.sources = sources
+        self.parts = {}
+        self._temp = None
+
+    def _check_folder(self):
+        if bundled(self.folder) or self.folder.name in ("", ".", ".."):
+            raise ValueError("Choose a new folder outside the bundled samples.")
+        if self.folder.exists() or self.folder.is_symlink():
+            raise ValueError(f"“{self.folder.name}” already exists. Choose a new folder name.")
+
+    def stage(self):
+        self._check_folder()
+        self._temp = TemporaryDirectory(prefix=".watcad-", dir=self.folder.parent)
+        try:
+            # Keep the same depth as the destination. This preserves relative
+            # links to files the user inserted from outside the sample.
+            self.staging = Path(self._temp.name)
+            directory = self.staging / "Parts"
+            directory.mkdir()
+            staging_links = {}
+            for key, ref in self.sources.items():
+                name = ref.history.document.name
+                if not name or Path(name).name != name or name in (".", ".."):
+                    raise ValueError("Invalid sample Part name.")
+                path = directory / (name + ".watPart")
+                record, stamp = partfile.save_candidate(ref.history, path, ref.view, None)
+                self.parts[key] = (self.folder / "Parts" / path.name, record, stamp)
+                staging_links[key] = (record["document"]["document_id"], str(path))
+            staged = self.product.editable()
+            staged.document.name = self.folder.name
+            _redirect(staged.document, staging_links)
+            path = self.staging / self.path.name
+            self.record, self.stamp = productfile.save_candidate(staged, path, self.product.view)
+            return path
+        except Exception:
+            self.cleanup()
+            raise
+
+    def publish(self, loaded, failed):
+        try:
+            if failed:
+                raise ValueError(next(iter(failed.values())))
+            candidate = loaded[str(self.staging / self.path.name)].history
+            catalog = Catalog()
+            catalog.accept(loaded, failed)
+            result = catalog.resolve(candidate.document, candidate.session.document_id)
+            if result.errors:
+                raise ValueError(next(iter(result.errors.values())))
+            self._check_folder()
+            self.staging.rename(self.folder)
+        finally:
+            self.cleanup()
+
+    def cleanup(self):
+        if self._temp:
+            self._temp.cleanup()
+            self._temp = None
+
+    def bind(self, history, catalog):
+        """Only called after publication. Preserve the binding across Undo."""
+        paths = {}
+        for key, (path, record, stamp) in self.parts.items():
+            source = self.sources[key]
+            mark_saved(source.history, path, record, stamp)
+            catalog.register(Reference.capture(source.history, source.view))
+            paths[key] = history_key(source.history)
+            if not key[1]:
+                catalog.saved_paths[key[0]] = str(path)
+        # Update can precede Save. Keep earlier applied generations available
+        # under the new link so Undo still displays their earlier geometry.
+        for (key, revision), ref in list(catalog.versions.items()):
+            if key in paths:
+                catalog.versions.setdefault((paths[key], revision), ref)
+        _redirect(history.document, paths)
+        for doc, _, _ in history.undo_stack + history.redo_stack:
+            catalog.normalize(doc)
+            _redirect(doc, paths)
+        productfile.mark_saved(history, self.path, self.record, self.stamp)

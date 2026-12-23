@@ -1,6 +1,6 @@
 # WATCAD 操作マニュアル
 
-[ビルドと起動](../README.md#初回ビルド) · [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
+[ビルドと起動](../README.md#初回ビルド) · [サンプル一覧](manual/samples.md) · [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
 
 **[4穴プレートを一から作る →](manual/tutorial.md)**
 
@@ -8,7 +8,8 @@
 
 [![完成した4穴プレートと仕様ツリー。クリックすると作例を開きます](assets/tutorials/11-plate.jpg)](manual/tutorial.md)
 
-起動したら `File > New Part` を選びます。まず完成形を触りたい場合は `File > Open Four-Hole Sample` を開いてください。
+起動したら `File > New Part` を選びます。まず完成形を触りたい場合は `Help > Samples > Four-Hole Plate` を開いてください。
+冷却ファンやボルトの組立を動かしたいときは、[Help > Samples の使い方](manual/samples.md)から始められます。
 このマニュアルでは画面上の名前を英語で、操作の説明を日本語で記載しています。
 
 ## 初めて使う
@@ -37,6 +38,7 @@
 | 10　<img src="assets/icons/pad.png" alt="Pad" width="26"> <img src="assets/icons/pocket.png" alt="Pocket" width="26"> [Pad / Pocket](manual/pad-pocket.md) | 厚さを付ける、止まり穴と貫通穴を作る、押し出し方向を変える |
 | 11　<img src="assets/icons/shaft.png" alt="Shaft" width="26"> <img src="assets/icons/groove.png" alt="Groove" width="26"> [Shaft / Groove](manual/shaft-groove.md) | 回転軸を選び、段付き軸と溝を作る |
 | 12　<img src="assets/icons/edgefillet.png" alt="Edge Fillet" width="26"> <img src="assets/icons/chamfer.png" alt="Chamfer" width="26"> [Edge Fillet / Chamfer](manual/fillet-chamfer.md) | 複数の辺を丸める、角度や2方向の長さで面取りする |
+| 12a　<img src="assets/icons/circularpattern.png" alt="Circular Pattern" width="26"> [円形パターン](manual/circular-pattern.md) | 1 枚の羽根や 1 個の穴を軸の周りに繰り返す |
 | 13　<img src="assets/icons/body.png" alt="Body" width="26"> [複数の Body](manual/bodies.md) | 作図先を切り替え、別の Body の上面やエッジを使う |
 | 14　<img src="assets/icons/uniontrim.png" alt="Union Trim" width="26"> [ブーリアン演算](manual/boolean.md) | Body を足す・引く、交差した部分を残す、離れた立体や空洞を取り除く |
 | 15　[Body のコピーと貼り付け](manual/body-copy.md) | 別の部品に履歴付きで貼る、結果の立体だけを使う、失われた参照を修復する |

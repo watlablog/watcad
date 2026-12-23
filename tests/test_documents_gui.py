@@ -75,7 +75,7 @@ def test_blank_new_close_reopen_and_most_recent_document(window):
         assert w.isVisible() and w.workspace.tabs.count() == 0
         assert not w.style_palette.opener.property("activeTool")
         assert not w.selection_label.text() and w.statusBar().currentMessage() == "Ready"
-        assert all(a.isEnabled() for a in (w.new_action, w.open_action, w.sample_action))
+        assert all(a.isEnabled() for a in (w.new_action, w.open_action, w.samples_action))
         assert not any(a.isEnabled() for a in (
             w.save_action, w.save_as_action, w.close_action, w.close_all_action,
             w.undo_action, w.redo_action, w.sketch_action, w.body_action, w.mode_combo,
@@ -94,7 +94,7 @@ def test_blank_new_close_reopen_and_most_recent_document(window):
     ready(w)
     second = w.active_key
     assert w.history.document.name == "Part2" and w.documents[first].history.dirty
-    w.sample_action.trigger()
+    w.open_sample()
     ready(w)
     third = w.active_key
     assert len(w.history.document.features) == 2 and w.workspace.tabs.count() == 3
@@ -106,7 +106,7 @@ def test_blank_new_close_reopen_and_most_recent_document(window):
     assert not w.history.dirty
     w.close_all_action.trigger()
     check_blank()
-    w.sample_action.trigger()
+    w.open_sample()
     ready(w)
     assert w.viewport.isValid() and w.history.snapshot["metrics"]
     w.close_action.trigger()

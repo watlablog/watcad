@@ -136,7 +136,10 @@ class DependencyGraph:
                     self._link(source, key, role)
 
     def _profile_links(self, document, obj, key):
-        self._link(("sketch", obj["sketch_id"]), key, "Profile")
+        if obj["kind"] == "CircularPattern":
+            self._link(("feature", obj["seed_id"]), key, "Pattern seed")
+        else:
+            self._link(("sketch", obj["sketch_id"]), key, "Profile")
         ref = feature_reference(document, obj)
         role = "Direction" if obj["kind"] in LINEAR else "Axis"
         kind = ref["kind"]
@@ -147,6 +150,11 @@ class DependencyGraph:
                 self._link(("feature", fid), key, role + " · Edge")
         elif kind == "face":
             self._link(("feature", ref["feature"]), key, role + " · Face")
+        elif kind == "center_axis":
+            for fid in dict.fromkeys(pair[0] for pair in ref["target"]["key"][1]):
+                self._link(("feature", fid), key, "Axis · Center")
+        elif kind == "sketch_circle":
+            self._link(("sketch", ref["sketch_id"]), key, "Axis · Circle")
         elif kind in ("sketch_axis", "line"):
             detail = f'Line.{ref["entity_id"]}' if kind == "line" else ref["axis"]
             self._link(("sketch", ref["sketch_id"]), key, role + " · " + detail)
@@ -257,10 +265,10 @@ class Deletion:
                 return False
             return all(obj.get("external_refs", {}).get(i, {}).get("geometry")
                        for i in projections if i is not None)
-        if "sketch_id" not in obj:
+        if "sketch_id" not in obj and obj.get("kind") != "CircularPattern":
             return False
         ref = feature_reference(self.document, obj)
-        return (ref["kind"] in ("face", "edge", "line", "geometry") and
+        return (ref["kind"] in ("face", "edge", "line", "geometry", "center_axis", "sketch_circle") and
                 key[1] in self.snapshot.get("resolved_refs", {}))
 
     def _check(self):
@@ -275,11 +283,13 @@ class Deletion:
             lost = [link for link in self.graph.parents(key) if link.source in self.removed
                     and link.role not in (ORDER, TOOL_RESULT)
                     and (link.projection not in self._frozen.get(key, ())
-                         or (key[0] == "feature" and link.role == "Profile"))]
+                         or (key[0] == "feature" and link.role in ("Profile", "Pattern seed")))]
             if key[0] == "feature":
                 _track_material(polarity, obj)
             if key[0] == "feature" and any(link.role == "Profile" for link in lost):
                 self.issues.append(Issue(key, "The profile sketch will be removed.", False))
+            elif key[0] == "feature" and any(link.role == "Pattern seed" for link in lost):
+                self.issues.append(Issue(key, "The pattern seed will be removed.", False))
             elif key[0] == "geometry" and any(
                     link.source[0] == "body" and link.source[1] not in polarity
                     for link in self.graph.parents(key)):

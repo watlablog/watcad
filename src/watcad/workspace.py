@@ -105,6 +105,8 @@ class PartWorkspace(DocumentWorkspace):
     def _measure_tree_pick(self, item, column):
         if self.window.measure_command:
             self.window.measure_command.tree_pick(item)
+        elif self.window.pattern_command and not self.window.busy:
+            self.window.pattern_command.choose(item.data(0, Qt.ItemDataRole.UserRole))
         elif self.window.geometry_command and not self.window.busy:
             self.window.geometry_command.pick(item.data(0, Qt.ItemDataRole.UserRole))
 

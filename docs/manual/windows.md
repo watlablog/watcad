@@ -20,8 +20,8 @@
 
 ### 例　穴の位置と板の厚さを並べて見る
 
-1. `File > Open Four-Hole Sample` を選び、画面下部の `Standard Views` から <img src="../assets/icons/top.png" alt="Top" width="24"> **Top** を選びます。
-2. もう一度 `Open Four-Hole Sample` を選びます。別の部品が等角表示で開きます。
+1. `Help > Samples > Four-Hole Plate` を選び、画面下部の `Standard Views` から <img src="../assets/icons/top.png" alt="Top" width="24"> **Top** を選びます。
+2. もう一度 `Help > Samples > Four-Hole Plate` を選びます。別の部品が等角表示で開きます。
 3. `Window > Windowed Mode`、続けて <img src="../assets/icons/horizontal.png" alt="Horizontal" width="24"> **Window > Horizontal** を選びます。
 4. 全体が入らない側のタイトルバーをクリックし、<img src="../assets/icons/fit-all.png" alt="Fit All" width="24"> **Fit All** を押します。並べ直しても倍率は維持されるため、必要な部品ごとに調整できます。
 

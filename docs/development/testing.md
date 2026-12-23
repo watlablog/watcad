@@ -54,6 +54,22 @@ WATCAD_ASSEMBLY_ARTIFACTS=.local/assembly-artifacts uv run --locked --extra gui 
 
 `.local/assembly-artifacts` に完成画面と `Assembly.watProduct`、`Plate.watPart`、`Bolt.watPart` が出力されます。実行ごとに文書 ID が変わるため、作例を更新するときは 3 ファイルをまとめて差し替えます。
 
+## サンプルと円形パターンを確認する
+
+```sh
+uv run --locked --extra gui pytest -q tests/test_samples.py tests/test_samples_gui.py \
+    tests/test_fan_samples.py tests/test_circular_pattern.py tests/test_pattern_gui.py
+```
+
+[Help > Samples](../manual/samples.md) の部品と組立は [src/watcad/assets/samples](../../src/watcad/assets/samples/) に含まれます。テストでは、羽根車の回転、枚数の変更、Update、組立と参照部品の初回保存、再読込、フォルダの移動を確認します。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
+
+冷却ファンの設計を変更する場合だけ、次の 1 行目で `fan/` の 5 ファイルをまとめて再生成します。文書 ID が更新されるため、組立と部品を一緒に反映してください。サムネイルと README の画面を撮り直すときは 2 行目だけを実行します。
+
+```sh
+uv run --locked --extra gui python tools/fan_samples.py
+uv run --locked --extra gui python tools/sample_assets.py
+```
+
 ## Extract・Join・Fill の応答時間を測る
 
 Mac のデスクトップで次のコマンドを実行します。標準の 4 穴プレートと、フィレットを 4 回加えた [Plate R1](../m24/Plate%20R1.watPart) を使います。元ファイルには書き込みません。

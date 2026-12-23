@@ -85,7 +85,8 @@ def _links(graph, owner, snapshot):
         entry, target = link.target
         # Boolean operands travel inside their root group. They are never
         # treated as axes or replaced by a detached geometric reference.
-        if entry != "sketch" and "sketch_id" not in graph.nodes[link.target]:
+        if (entry != "sketch" and "sketch_id" not in graph.nodes[link.target]
+                and graph.nodes[link.target].get("kind") != "CircularPattern"):
             continue
         rid = link.projection
         if (target, rid) in seen:
@@ -222,14 +223,18 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
 
     draft.set_order(prefix + [ids[old] for old in source.step_ids()])
     walls = {f["id"]: legacy[f["sketch_id"]] for f in source.features if f.get("sketch_id") in legacy}
+    patterned = {f["id"]: f["seed_id"] for f in source.features if f.get("seed_id") in walls}
 
     def face(pair):
         fid, role = pair
         if not fid:  # untagged face, distinct from the PartBody ID
             return fid, role
-        if fid in walls and role >= 1100:
-            entity, segment = divmod(role - 100, 1000)
-            role = 100 + walls[fid][entity] * 1000 + segment
+        seed = patterned.get(fid, fid)
+        wall = role >> 9 if fid in patterned else role
+        if seed in walls and wall >= 1100:
+            entity, segment = divmod(wall - 100, 1000)
+            wall = 100 + walls[seed][entity] * 1000 + segment
+            role = (wall << 9) | (role & 511) if fid in patterned else wall
         return ids.get(fid, fid), role
 
     def topology(key):
@@ -244,6 +249,10 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
         return prefix + "/" + ",".join(f"{fid}:{role}" for fid, role in tags)
 
     def reference(ref):
+        if ref.get("kind") == "center_axis":
+            target = ref["target"]
+            target["body"] = bodies.get(target["body"], target["body"])
+            target["key"][1] = sorted(list(face(pair)) for pair in target["key"][1])
         if "feature" in ref:
             ref["feature"], ref["role"] = face((ref["feature"], ref["role"]))
         if "faces" in ref:
@@ -278,6 +287,10 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
             item["flipped"] = [topology(key) for key in item["flipped"]]
             for entry in item.get("role_map", ()):
                 entry["key"] = topology(entry["key"])
+        elif "seed_id" in item:
+            item["seed_id"] = ids[item["seed_id"]]
+            if (old, None) not in replacing:
+                reference(item["axis_ref"])
         elif "sketch_id" in item:
             item["sketch_id"] = ids[item["sketch_id"]]
             if (old, None) not in replacing:

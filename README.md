@@ -4,15 +4,15 @@ WATCAD は、機械部品を作り、組み立てる 3D CAD です。
 Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソリッドやサーフェスを生成します。
 **Part Design** では、スケッチや ShapeSet の曲線から部品を作り、寸法や加工履歴を `.watPart` に保存します。
 **Assembly Design** では、複数の部品を参照し、軸や面を合わせて配置します。
-同じボルトを 4 か所で使う場合も、元の部品は 1 ファイルで済みます。配置と組立拘束は `.watProduct` に保存します。
+下の冷却ファンは 4 種類の部品で構成し、ねじ 4 本は同じ部品を参照しています。配置と組立拘束は `.watProduct` に保存します。
 
 現在は Apple Silicon 搭載 Mac で動く開発版です。Python Console と WATCAD AI の Model モードから、
 共通の作図関数で穴を計測し、別の Body に簡易ボルトを作るなどの操作ができます。
 AI による部品の変更は 3D プレビューで確認し、Apply で確定します。将来は、形状に解析結果を紐付ける Analysis を構想しています。
 
-![WATCADで開いた4穴プレート。左のツリーに押し出し、穴加工、4段階のフィレットが並ぶ](docs/assets/screenshots/plate.png)
+[![WATCADのAssembly Designで開いた冷却ファン。7枚の羽根を持つ羽根車とフレームを、4本のねじでL字ブラケットに取り付けた組立](docs/assets/screenshots/cooling-fan.jpg)](docs/manual/samples.md)
 
-**[操作マニュアル](docs/README.md)** · [4穴プレートを作る](docs/manual/tutorial.md) · [ボルトを組み付ける](docs/manual/assembly.md) · [開発者向けガイド](docs/development/README.md)
+**[操作マニュアル](docs/README.md)** · [サンプルを開く](docs/manual/samples.md) · [4穴プレートを作る](docs/manual/tutorial.md) · [ボルトを組み付ける](docs/manual/assembly.md) · [開発者向けガイド](docs/development/README.md)
 
 ## 初回ビルド
 
@@ -47,7 +47,7 @@ WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準�
 
 ### 以前のバージョンから更新する場合
 
-3D スプライン、サーフェス、計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
+Circular Pattern、3D スプライン、サーフェス、計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
 WATCAD を閉じ、ソースの更新後に次のコマンドで一度再ビルドしてください。
 
 ```sh
@@ -56,13 +56,24 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 [環境の確認・再ビルド・エラー対処](docs/development/build.md) · [動作テスト・計測レポート](docs/development/testing.md)
 
+## サンプルを開く
+
+**Help > Samples** から画像をクリックすると、未保存の独立したコピーが開きます。上段の **Products** は組立、下段の **Parts** は個々の部品です。
+
+| [Cooling Fan Unit](src/watcad/assets/samples/fan) | [Bolted Plate](src/watcad/assets/samples/basics) |
+|---|---|
+| [![冷却ファンとL字ブラケット](src/watcad/assets/samples/fan/Cooling%20Fan%20Unit.png)](docs/manual/samples.md) | [![4穴プレートと4本のボルト](src/watcad/assets/samples/basics/Assembly.png)](docs/manual/assembly.md) |
+| `Impeller.1` を選んで [Manipulation](docs/manual/samples.md#羽根車だけを回す) で回転。部品を開き [Circular Pattern](docs/manual/circular-pattern.md) で羽根を増減できます。 | 4 穴プレートとボルトの組立です。[Fix・Coincidence・Contact](docs/manual/assembly.md) を順に試せます。 |
+
+組立の初回保存で、新しいフォルダに `.watProduct` と参照部品がまとまります。[サンプル一覧と保存方法](docs/manual/samples.md)
+
 ## 最初の操作
 
 起動時は白い作業領域の中央に、立方体と「WATCAD」の文字が淡いグレーで表示されます。`File` メニューから部品や組立を作成するか、保存したファイルを画面にドロップすると、文書に合ったツールが表示されます。
 
 | 試したいこと | 操作 |
 |---|---|
-| サンプルを回してみる | `File > Open Four-Hole Sample` を選び、3D 画面を左ドラッグ。ホイールで拡大・縮小 |
+| サンプルを回してみる | `Help > Samples > Four-Hole Plate` を選び、3D 画面を左ドラッグ。ホイールで拡大・縮小 |
 | 穴の間隔を測る | 下部の [Measure Between](docs/manual/measure.md) で短辺側の2穴の縁を選択。中心間は40 mm、両方を `Edge only` にすると隙間は34 mm |
 | 板の厚さを変える | ツリーの `Pad.1` をダブルクリックし、`Length` を `12` mm に変更。`Preview` で確認して `OK` |
 | 部品を一から作る | `File > New Part` で `XY plane` を選んで `Sketch` を開始。[図解付きの作例](docs/manual/tutorial.md)へ |
@@ -83,14 +94,14 @@ uv sync --locked --extra gui --reinstall-package watcad
 uv run --locked --extra gui watcad view --holes 4
 ```
 
-冒頭の画像は、標準サンプルに丸みを加えた [Plate R1.watPart](docs/m24/Plate%20R1.watPart) です。
+4 穴プレートに丸みを加えた例は [Plate R1.watPart](docs/m24/Plate%20R1.watPart) です。
 `File > Open…` から開けます。黄色い `Warning` は指定半径を保って再計算できたことを示します。
 変更を残すときは `Save As…` で自分用の部品を作成してください。
 
 ## ドキュメント
 
 - [マウスとトラックパッド](docs/manual/navigation.md) · [アイコン一覧](docs/manual/icons.md) · [ショートカット](docs/manual/shortcuts.md)
-- [スケッチの作図](docs/manual/sketcher.md) · [押し出しと切削](docs/manual/pad-pocket.md) · [フィレットと面取り](docs/manual/fillet-chamfer.md)
+- [スケッチの作図](docs/manual/sketcher.md) · [押し出しと切削](docs/manual/pad-pocket.md) · [フィレットと面取り](docs/manual/fillet-chamfer.md) · [円形パターン](docs/manual/circular-pattern.md)
 - [基準要素、3D 曲線、サーフェス](docs/manual/geometry.md) · [ShapeSet の整理](docs/manual/shapeset-management.md)
 - [断面の作成、円筒への投影、サーフェスの分割とトリム](docs/manual/shape-operations.md)
 - [Body の作成](docs/manual/bodies.md) · [ブーリアン演算と領域の選択](docs/manual/boolean.md)

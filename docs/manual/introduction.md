@@ -9,7 +9,7 @@
 
 ## 部品と加工履歴
 
-`File > Open Four-Hole Sample` でサンプルを開き、左上のツリーで `Pad.1` と `Pocket.1` の三角をクリックします。
+`Help > Samples > Four-Hole Plate` でサンプルを開き、左上のツリーで `Pad.1` と `Pocket.1` の三角をクリックします。
 このツリーは **Specification Tree** と呼ばれます。
 
 ```text

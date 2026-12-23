@@ -9,7 +9,7 @@
 
 | 状態 | 確認すること |
 |---|---|
-| 白い画面でアイコンがグレー | 部品が開いていません。`File > New Part` または `File > Open Four-Hole Sample` を選びます。 |
+| 白い画面でアイコンがグレー | 部品が開いていません。`File > New Part` または `Help > Samples > Four-Hole Plate` を選びます。 |
 | 背景は青いが板が見えない | <img src="../assets/icons/fit-all.png" alt="Fit All" width="22"> **Fit All** を押します。ツリーに加工がある場合は Body の右クリックから **Show** が選べるか確認します。 |
 | ツリーが消えた | F3 または `View > Specification Tree` で再表示します。Mac の設定によっては Fn キーを併用します。 |
 | 3D に戻ったらスケッチが消えた | 加工に使うと自動的に隠れます。ツリーで加工を展開し、スケッチを1つ選んで Space を押します。 |

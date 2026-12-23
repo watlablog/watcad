@@ -1,0 +1,100 @@
+"""Capture the sample browser, README and card previews from the WATCAD renderer."""
+
+from pathlib import Path
+import time
+
+import numpy as np
+from PySide6.QtCore import QLocale, QSize
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from watcad.chrome import tool_icon
+from watcad.samples import PARTS, PRODUCTS
+from watcad.sampleui import SampleGallery
+from watcad.ui import ViewerWindow
+
+ASSETS = Path(__file__).resolve().parents[1] / "docs/assets"
+
+
+def ready(w):
+    deadline = time.monotonic() + 90
+    while w.busy or w.files.active:
+        if time.monotonic() > deadline:
+            raise TimeoutError(w.statusBar().currentMessage())
+        QTest.qWait(15)
+    QTest.qWait(180)
+    if w.rebuild_warning.error:
+        raise ValueError(w.statusBar().currentMessage())
+
+
+def thumbnail(view, item):
+    view.renderer.axes_widget.SetEnabled(0)
+    for actor in view.datums.values():
+        actor.visibility = False
+    view.preselection.clear()
+    if item == PARTS[1]:
+        view.set_background("#47617e", top="#708da7")
+    # Size the orthographic frame from actual mesh vertices. A long screw needs
+    # a different amount of space than a flat plate at the same viewing angle.
+    camera = view.camera
+    points = np.asarray(view.surface.points)
+    forward = np.array(camera.direction)
+    right = np.cross(forward, camera.up)
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    if item in (PARTS[3], PARTS[5]):
+        camera.roll = -20 if item == PARTS[3] else -58
+        right = np.cross(forward, camera.up)
+        right /= np.linalg.norm(right)
+        up = np.cross(right, forward)
+    bounds = (points - camera.focal_point) @ np.column_stack((right, up))
+    dx, dy = (bounds.max(axis=0) + bounds.min(axis=0)) / 2
+    shift = dx * right + dy * up
+    eye = np.array(camera.position) + shift
+    camera.focal_point = np.array(camera.focal_point) + shift
+    camera.position = eye
+    width, height = np.ptp(bounds, axis=0)
+    ratio = view.width() / view.height()
+    target = 2.65 if item in PRODUCTS else 2.3
+    camera.parallel_scale = max(height, width / min(target, ratio)) * .60 * max(1, target / ratio)
+    view.render()
+    view.screenshot(str(item.thumbnail), return_img=False)
+    print(item.thumbnail.name, flush=True)
+
+
+def main():
+    QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
+    app = QApplication(["WATCAD"])
+    app.setApplicationName("WATCAD")
+    icon = tool_icon("CircularPattern")
+    size = max(icon.availableSizes(), key=QSize.width)
+    assert icon.pixmap(size, 1.0).save(str(ASSETS / "icons/circularpattern.png"))
+    w = ViewerWindow()
+    w.show()
+    try:
+        for item in (*PRODUCTS, *PARTS):
+            w.resize(1160, 750)
+            w.files.open_paths([item.path])
+            ready(w)
+            assert w.history
+            if item == PRODUCTS[0]:
+                assert w.grab().save(str(ASSETS / "screenshots/cooling-fan.jpg"), quality=94)
+            w.resize(720, 414 if item in PRODUCTS else 452)
+            QTest.qWait(150)
+            thumbnail(w.viewport, item)
+            w.close_action.trigger()
+            ready(w)
+        w.samples_action.trigger()
+        QTest.qWait(180)
+        gallery = w.findChild(SampleGallery)
+        assert gallery.grab().save(str(ASSETS / "screenshots/samples.png"))
+        gallery.reject()
+    finally:
+        w.confirm_discard = lambda: True
+        w.files.confirm_modified = lambda keys: []
+        w.close()
+        app.processEvents()
+
+
+if __name__ == "__main__":
+    main()

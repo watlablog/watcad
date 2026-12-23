@@ -134,11 +134,14 @@ def plane_frame(values, ref):
     return fixed_frame({"isolated": g["frame"]})
 
 
-def axis(values, ref, linear):
+def axis(values, ref, linear, *, pattern=False):
     g = values.get(ref["geometry"], {})
     if g.get("kind") == "Line":
         origin, end = np.asarray(g["points"], float)[[0, -1]]
         direction = end - origin
+    elif pattern and g.get("kind") in ("Circle", "Arc"):
+        frame = g["frame"]
+        origin, direction = np.asarray(frame["o"]), np.cross(frame["u"], frame["v"])
     elif linear:
         frame = plane_frame(values, ref)
         origin, direction = np.asarray(frame["o"]), np.cross(frame["u"], frame["v"])
@@ -365,7 +368,7 @@ def replay(doc, export_bodies=(), measure_context=None, exact_geometry=None):
             for field in ("direction_ref", "axis_ref"):
                 ref = f.get(field)
                 if ref and ref.get("kind") == "geometry":
-                    f[field] = axis(values, ref, field == "direction_ref")
+                    f[field] = axis(values, ref, field == "direction_ref", pattern=f["kind"] == "CircularPattern")
             prefix = None
             continue
         if ident in sketches:

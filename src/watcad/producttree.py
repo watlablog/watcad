@@ -97,6 +97,7 @@ class ProductTree(SpecificationTree):
         doc = ws.history.document
         with QSignalBlocker(self):
             self.expanded_keys = {k for k, row in ws.items.items() if row.isExpanded()}
+            existing_groups = {i for kind, i in ws.items if kind == "constraints"}
             self.clear()
             self.order = []
             ws.items.clear()
@@ -120,13 +121,15 @@ class ProductTree(SpecificationTree):
                     for g in source.history.document.geometry_features:
                         self._row(row, ("geometry", (node, path, g["id"])), g["name"], geometry_icon(g["kind"]))
             applied = {c["id"]: c for c in doc.applied}
+            shown = {c["parent"] for c in doc.constraints if c.get("visible", True)}
             for c in doc.constraints:
                 ident, parent = c["id"], c["parent"]
                 group = ws.items.get(("constraints", parent))
                 if group is None:
                     group = self._row(ws.items["node", parent], ("constraints", parent),
-                                      "Constraints", "Constraints")
-                    group.setExpanded(True)
+                                      "Constraints", "Constraints", hidden=parent not in shown)
+                    if parent not in existing_groups and parent in shown:
+                        group.setExpanded(True)
                 row = self._row(group, ("constraint", ident), c["name"] + ("" if c["enabled"] else " (inactive)"),
                                 c["kind"], error=ws.errors.get(ident), hidden=not c["enabled"] or not c.get("visible", True),
                                 pending=applied.get(ident) != c or ident in ws.warnings)
@@ -197,11 +200,23 @@ class ProductTree(SpecificationTree):
 
     def toggle(self, keys):
         draft = self.ws.history.draft()
-        rows = [draft.node(i) if kind == "node" else draft.constraint(i) for kind, i in keys]
+        rows = []
+        for kind, i in keys:
+            if kind == "constraints":
+                rows.extend(c for c in draft.constraints if c["parent"] == i)
+            else:
+                rows.append(draft.node(i) if kind == "node" else draft.constraint(i))
         visible = not all(n.get("visible", True) for n in rows)
+        ids = {n["id"] for n in rows}
         for n in rows:
             n["visible"] = visible
-        self.ws.commit(draft)
+        # Symbol visibility is independent of the last solve and any pending edits.
+        for c in draft.applied:
+            if c["id"] in ids:
+                c["visible"] = visible
+        if self.ws.history.commit(draft):
+            # Display-only edits do not invalidate solver warnings or DOF.
+            self.ws.refresh()
 
     def _rename(self, ident):
         draft = self.ws.history.draft()
@@ -225,7 +240,8 @@ class ProductTree(SpecificationTree):
             if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
                 self.ws.delete_selected()
                 return
-            if event.key() == Qt.Key.Key_Space and self.ws.deletable():
+            if event.key() == Qt.Key.Key_Space and (self.ws.deletable() or
+                    self.keys() and all(k == "constraints" for k, _ in self.keys())):
                 self.toggle(self.keys())
                 return
         super().keyPressEvent(event)
@@ -255,10 +271,11 @@ class ProductTree(SpecificationTree):
             c = ws.history.document.constraint(ident)
             menu.addAction("Edit…", lambda: ws.window.assembly.edit(ident))
             menu.addAction("Deactivate" if c["enabled"] else "Activate", lambda: self._enable(ident))
-        if ws.deletable():
+        if ws.deletable() or single and kind == "constraints":
             menu.addAction("Hide / Show", lambda: self.toggle(keys))
+        if ws.deletable():
             menu.addAction(ws.window.delete_action)
-        if single:
+        if single and kind != "constraints":
             menu.addAction(ws.window.properties_action)
         menu.exec(self.viewport().mapToGlobal(pos))
         menu.deleteLater()

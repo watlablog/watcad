@@ -1,4 +1,4 @@
-[← フィレットと面取り](fillet-chamfer.md) · [操作マニュアル](../README.md) · [ブーリアン演算 →](boolean.md)
+[← 円形パターン](circular-pattern.md) · [操作マニュアル](../README.md) · [ブーリアン演算 →](boolean.md)
 
 # Body を追加して作図先を切り替える
 
@@ -23,7 +23,7 @@ ShapeSet での作図後は、親の Body を右クリックして **Define In W
 
 ## 別のBodyにブロックを作る
 
-1. `File > Open Four-Hole Sample` を開き、**Insert > Body** を選びます。ツリーに空の <img src="../assets/icons/body.png" alt="Body" width="24"> `Body.2` が追加され、自動で作図先になります。
+1. `Help > Samples > Four-Hole Plate` を開き、**Insert > Body** を選びます。ツリーに空の <img src="../assets/icons/body.png" alt="Body" width="24"> `Body.2` が追加され、自動で作図先になります。
 2. `PartBody` のプレート上面を選んで `Sketch` を開始します。上面はスケッチの位置を決める支持面です。新しい `Sketch.3` は作図先の `Body.2` に入ります。
 3. `Rectangle` の始点を **(28, 15)**、対角点を **(64, 42)** mm にします。数値で指定する場合は始点を N で入力し、右上へ動かして再び N で幅 **36**、高さ **27** と入力します。
 4. `Exit Sketcher` → <img src="../assets/icons/pad.png" alt="Pad" width="24"> `Pad` の順に進みます。**Target body が Body.2** であることを確認し、`Length` に **18 mm** を入力します。`Preview` で上に伸びることを確認し、`OK` を押します。
@@ -70,4 +70,4 @@ Bodyを非表示にすると配下のスケッチや ShapeSet も画面から消
 
 作図先や参照の関係が分からなくなったら、[Parents/Children](dependencies.md) で加工ごとの親と子をたどれます。
 
-[← フィレットと面取り](fillet-chamfer.md) · [操作マニュアル](../README.md) · [ブーリアン演算 →](boolean.md)
+[← 円形パターン](circular-pattern.md) · [操作マニュアル](../README.md) · [ブーリアン演算 →](boolean.md)

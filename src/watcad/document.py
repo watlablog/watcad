@@ -503,6 +503,18 @@ class PartDocument:
         self._append_step(self.features, feature)
         return feature
 
+    def add_pattern(self, seed_id, axis_ref, instances=4, *, mode="complete", angle=90.,
+                    reverse=False, body_id=None):
+        """Repeat a Pad or Pocket, counting the original as the first instance."""
+        if body_id is None:
+            body_id = next((f.get("body_id", 0) for f in self.features if f["id"] == seed_id), 0)
+        kind = "CircularPattern"
+        feature = dict(id=self.allocate(), name=self._name(kind), kind=kind, body_id=body_id,
+                       seed_id=seed_id, axis_ref=deepcopy(axis_ref), instances=instances,
+                       mode=mode, angle=angle, reverse=reverse)
+        self._append_step(self.features, feature)
+        return feature
+
     def add_dress_up(self, kind, targets=(), *, body_id=0, **parameters):
         """Store the selected objects. Resolve the actual perimeter at each rebuild."""
         if kind not in DRESS_UP_KINDS:
@@ -662,6 +674,11 @@ class PartDocument:
                     prepared["tool_negative"] = polarity.get(feature["tool_body_id"], False)
                 _track_material(polarity, feature)
                 features.append(prepared)
+                seen.add(feature["id"])
+                continue
+            if feature["kind"] == "CircularPattern":
+                from .pattern import prepare_pattern
+                features.append(prepare_pattern(self, feature, seen, ranks))
                 seen.add(feature["id"])
                 continue
             if feature["kind"] == "Solid":

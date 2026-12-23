@@ -12,8 +12,9 @@ WATCADでは1つの部品を **`.watPart`** という1ファイルに保存し�
 |---|---|---|
 | **New Part** | ⌘N | 基準平面と空のPartBodyを持つ新規部品 |
 | **New Product** | — | 最上段に Product だけがある空の組立 |
-| **Open Four-Hole Sample** | — | [4穴プレート](tutorial.md)と同じ寸法・穴配置の編集可能な標準サンプル |
 | **Open…** | ⌘O | 保存済みの `.watPart` と `.watProduct`。ファイル選択画面で複数選択できます。 |
+
+[Help > Samples](samples.md) から開くと、組立や部品の原本を残したまま編集できます。組立サンプルの初回保存では、新しいフォルダに組立と付属の部品をまとめます。
 
 Finderから白紙の画面やモデル、ツリーへファイルをまとめてドロップしても開けます。いま作業中の文書は残ります。失敗したファイル名と理由は画面下部の `Error` で確認します。組立の参照先が見つからない場合、ツリーで該当する行の `Relink…` を使います。
 
@@ -33,7 +34,7 @@ Sketcherでは `Exit Sketcher`、加工パネルでは `OK` で先に確定し�
 
 ### 例　厚さ違いの部品を作る
 
-1. [入門で保存した Plate.watPart](tutorial.md#保存して再編集する) を開きます。まだ作っていなければ、`Open Four-Hole Sample` で標準サンプルを開き、`Save` で **Plate.watPart** として保存します。
+1. [入門で保存した Plate.watPart](tutorial.md#保存して再編集する) を開きます。まだ作っていなければ、`Help > Samples > Four-Hole Plate` で標準サンプルを開き、`Save` で **Plate.watPart** として保存します。
 2. `Pad.1` をダブルクリックし、`Length` を12 mmにします。`Preview` で確認して `OK` を押すとファイル名の横に `*` が付きます。
 3. 10 mmの元ファイルを残すため、ここで **Save As…** を選び、**Plate-12.watPart** に別名保存します。タブ名が変わり、`*` が消えます。以後の `⌘S` はこの新しいファイルに上書きします。
 4. `Open…` で元の **Plate.watPart** を開くと、[2つの部品を並べて](windows.md) 厚みを比較できます。
@@ -64,7 +65,7 @@ Sketcherでは `Exit Sketcher`、加工パネルでは `OK` で先に確定し�
 
 **ファイルを渡す前に**、変更記録には過去の寸法や削除した要素の情報も残る点を確認してください。完成形だけを使うには、新規部品に [As Result](body-copy.md#履歴と結果を選ぶ) で貼り付けて保存します。貼り付け先で行った操作はその部品の変更記録に残ります。
 
-**旧版との互換性**　現在のWATCADは `.watPart` の形式1〜7を読み込めます。保存時は履歴や変更記録に応じて形式を選びます。結果ソリッドや修復待ちのBodyには形式2以上、[ブーリアン演算](boolean.md)、負のBody、複数ソリッドなどには形式3以上、計測またはその変更記録には形式4以上、[Pythonコードとその履歴](python.md)には形式5以上、[ShapeSet と点・線・面](geometry.md)やその変更記録には形式6以上を使います。[ShapeSet 内の表示順の指定](shapeset-management.md)、投影・交線・境界抽出、拡張した Extract、Join・Split・Trim などには形式7を使います。旧版で開く必要がある場合は編集前のファイルも残してください。
+**旧版との互換性**　現在のWATCADは `.watPart` の形式1〜8を読み込めます。保存時は履歴や変更記録に応じて形式を選びます。結果ソリッドや修復待ちのBodyには形式2以上、[ブーリアン演算](boolean.md)、負のBody、複数ソリッドなどには形式3以上、計測またはその変更記録には形式4以上、[Pythonコードとその履歴](python.md)には形式5以上、[ShapeSet と点・線・面](geometry.md)やその変更記録には形式6以上を使います。[ShapeSet 内の表示順の指定](shapeset-management.md)、投影・交線・境界抽出、拡張した Extract、Join・Split・Trim などには形式7以上を使います。[Circular Pattern](circular-pattern.md) やその変更記録を含む場合は形式8です。旧版で開く必要がある場合は編集前のファイルも残してください。
 
 AI や Python Console で確定したコードは、コメントを含めて部品ファイルに入ります。配布前に `Properties > Source Code` で内容を確認してください。コードを添えずに形状だけを渡す場合は、新規部品に `As Result` で貼り付けて保存します。保存済みのコードは開いたときに自動実行されません。
 

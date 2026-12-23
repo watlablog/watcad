@@ -20,7 +20,7 @@
 
 ## 4 穴プレートの断面から外周を押し出す
 
-1. `File > Open Four-Hole Sample` を選びます。ツリーで `XY plane` を選び、[Plane](geometry.md) の `Offset from plane` で **5 mm** 離した平面を作ります。板厚 10 mm のちょうど中央です。
+1. `Help > Samples > Four-Hole Plate` を選びます。ツリーで `XY plane` を選び、[Plane](geometry.md) の `Offset from plane` で **5 mm** 離した平面を作ります。板厚 10 mm のちょうど中央です。
 2. **Intersection** を起動し、`Element 1` にツリーの **PartBody**、`Element 2` に **Plane.1** を指定します。立体全体を切った断面を取るため、ここではツリーの Body 行を選びます。
 3. `Preview` を押します。`Results` に 100 × 60 mm の外周と直径 6 mm の円 4 本、計 **5 本** が並びます。3D 画面で円をクリックするか、一覧のチェックを外すとその円を除外できます。
 4. この作例では `Select All` で 5 本すべてを選び、`OK` で確定します。ツリーに **Intersection.1** が 1 行できます。

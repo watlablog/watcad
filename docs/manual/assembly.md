@@ -6,11 +6,13 @@
 
 ![4 穴プレートと簡易ボルトの組立画面](images/assembly.png)
 
-**完成例を開く**　[作例フォルダ](../assets/parts/assembly) の [Assembly.watProduct](../assets/parts/assembly/Assembly.watProduct)、[Plate.watPart](../assets/parts/assembly/Plate.watPart)、[Bolt.watPart](../assets/parts/assembly/Bolt.watPart) を同じフォルダに置き、`File > Open…` で **Assembly.watProduct** を開きます。クローンした場合はそのまま開けます。編集を試すときはフォルダごと複製してください。
+**完成例を開く**　`Help > Samples` の **Products** から **Bolted Plate** を選ぶと、組立を編集できるコピーが開きます。[冷却ファンの組立](samples.md)でも拘束を試せます。
+
+ファイルから開く場合は、[作例フォルダ](../assets/parts/assembly) の [Assembly.watProduct](../assets/parts/assembly/Assembly.watProduct)、[Plate.watPart](../assets/parts/assembly/Plate.watPart)、[Bolt.watPart](../assets/parts/assembly/Bolt.watPart) を同じフォルダに置き、`File > Open…` で **Assembly.watProduct** を開きます。クローンした場合はそのまま開けます。編集を試すときはフォルダごと複製してください。
 
 ## プレートを固定する
 
-1. `File > Open…` で作例の **Plate.watPart** と **Bolt.watPart** を開きます。プレートには `File > Open Four-Hole Sample` の標準部品も使えます。
+1. `Help > Samples` の **Parts** から **Four-Hole Plate** と **Simple Bolt** を順に開きます。ファイルから始める場合は `File > Open…` で **Plate.watPart** と **Bolt.watPart** を開きます。
 2. プレートのツリーで**最上段の部品名**を選び、**⌘C** を押します。`PartBody` を選ぶと [Body のコピー](body-copy.md) になります。
 3. `File > New Product` を選びます。ツリーには **Product** が 1 行だけあります。**⌘V** でプレートを配置します。`Plate (Plate.1)` の括弧の中が、この組立でのインスタンス名です。
 4. **Plate.1** を選び、右側の <img src="../assets/icons/assembly-fix.png" alt="" width="24"> **Fix** を押します。先に Fix を押してからツリーの行か 3D 画面の部品をクリックしても指定できます。`Constraints` の下に `Fix.1` が入ります。
@@ -45,6 +47,7 @@
 - **対象が選びにくいとき**は 3D 画面を右クリックし、`Other Selection…` で候補を選びます。基準平面や [ShapeSet の要素](geometry.md) は部品の行を展開して選べます。Contact では面積を持つ実際の面を選びます。
 - **向きが逆のとき**は拘束をダブルクリックし、`Orientation` の `Same` または `Opposite`、角度の場合は `Sector` も確認します。修正後に `Update` を押します。
 - **一時的に無効にする**には、拘束を右クリックし `Deactivate`、再度使うには `Activate` を選んで `Update` します。`Hide / Show` や Space は記号の表示だけを切り替えます。
+- **拘束記号をまとめて切り替える**には、ツリーの `Constraints` を右クリックして `Hide / Show` を選ぶか、選択して Space を押します。その階層の記号が切り替わり、拘束の有効状態と配置は維持されます。
 - **動きを確認する**には `Manipulation` でドラッグするか、移動量や回転角を入力します。`With respect to constraints` がオンの間は、前回の Update で適用した拘束が効きます。自由に動かした場合も、再び Update すると有効な拘束に従って配置を計算します。
 
 ## 子 Product と編集する階層

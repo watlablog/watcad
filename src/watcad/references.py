@@ -115,10 +115,14 @@ def reference_name(document, ref):
         return "Normal to profile"
     if kind == "plane":
         return f'{ref["plane"]} plane'
-    if kind in ("sketch_axis", "line"):
+    if kind in ("sketch_axis", "line", "sketch_circle"):
         sketch = _sketch(document, ref["sketch_id"])
         if kind == "sketch_axis":
             label = "Construction Axis" if ref["axis"] == "construction" else f'{ref["axis"]} Direction'
+        elif kind == "sketch_circle":
+            eid = ref["entity_id"]
+            curve = next((e["kind"] for e in sketch["entities"] if e["id"] == eid), "missing")
+            label = f"{curve.title()}.{eid} axis"
         else:
             eid = ref["entity_id"]
             axis = any(e["id"] == eid and e.get("axis") for e in sketch["entities"])
@@ -129,20 +133,28 @@ def reference_name(document, ref):
         feature = next((f for f in document.features if f["id"] == fid), None)
         return object_name(document, feature) if feature else "Missing"
 
-    def face_label(role):
+    def face_label(fid, role):
+        feature = next((f for f in document.features if f["id"] == fid), None)
+        if feature and feature.get("kind") == "CircularPattern":
+            return f'Instance {(role & 511) + 1} · {face_label(feature["seed_id"], role >> 9)}'
         # The native wall tag encodes the source curve and segment ordinal.
         if role >= 1100:
             curve, segment = divmod(role - 100, 1000)
             return f"Wall {curve}" + (f".{segment + 1}" if segment else "")
         return {1: "Start", 2: "End"}.get(role, f"Face {role}")
 
+    if kind == "center_axis":
+        shape, roles = ref["target"]["key"]
+        label = "Cylinder" if shape == "face" else shape.title()
+        source = feature_name(roles[0][0]) + " / " + " × ".join(face_label(*pair) for pair in roles)
+        return f"{source} · {label} axis"
     if kind == "face":
-        return f'{feature_name(ref["feature"])} / {face_label(ref["role"])} face'
+        return f'{feature_name(ref["feature"])} / {face_label(ref["feature"], ref["role"])} face'
     if kind == "edge":
         (a, r), (b, s) = ref["faces"]
         first = feature_name(a)
         second = "" if a == b else feature_name(b) + " / "
-        return f"Edge {first} / {face_label(r)} × {second}{face_label(s)}"
+        return f"Edge {first} / {face_label(a, r)} × {second}{face_label(b, s)}"
     return "Unknown reference"
 
 

@@ -50,7 +50,7 @@ uv run --locked --extra gui watcad view
 ```
 
 GUI には PySide6、PyVista、PyVistaQt、VTK を使います。
-白紙で起動したら `File > New Part`、または `File > Open Four-Hole Sample` を選びます。
+白紙で起動したら `File > New Part`、または `Help > Samples > Four-Hole Plate` を選びます。
 最初からサンプルを開く場合のコマンドは次のとおりです。
 
 ```sh

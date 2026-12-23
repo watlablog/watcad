@@ -33,7 +33,7 @@
 
 ### 例1　穴を消して円を残す
 
-`File > Open Four-Hole Sample` で **Pocket.1** を削除します。板が穴のない状態に戻り、元の `Sketch.2` の円が白く再表示されます。この円は次の加工にも使えます。
+`Help > Samples > Four-Hole Plate` で **Pocket.1** を削除します。板が穴のない状態に戻り、元の `Sketch.2` の円が白く再表示されます。この円は次の加工にも使えます。
 
 ![Pocket.1を削除。板の上に元の円が白く残り、Sketch.2はPartBodyの直下に移った](../assets/screenshots/solid-pocket-kept.jpg)
 

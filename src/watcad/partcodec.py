@@ -475,6 +475,25 @@ def _feature(feature, ranks):
         return
     _require(type(feature["reverse"]) is bool)
     _number(feature["angle"])
+    if kind == "CircularPattern":
+        from .pattern import spacing
+        _fields(feature, base + "seed_id axis_ref instances mode")
+        _integer(feature["seed_id"])
+        spacing(feature)
+        axis = feature["axis_ref"]
+        if axis["kind"] == "center_axis":
+            _fields(axis, "kind target")
+            _fields(axis["target"], "kind body key")
+            _require(axis["target"]["kind"] in ("face", "edge"))
+            _measure_target(axis["target"], False, MAX_COUNTER)
+        elif axis["kind"] == "sketch_circle":
+            _fields(axis, "kind sketch_id entity_id")
+            _integer(axis["sketch_id"])
+            _integer(axis["entity_id"])
+        else:
+            _require(axis["kind"] in ("geometry", "global", "line", "edge", "isolated"))
+            _reference(axis)
+        return
     if kind in KINDS:
         ref = "direction_ref" if kind in LINEAR else "axis_ref"
         _fields(feature, base + "sketch_id length through_all axis_mode", ref)
@@ -567,7 +586,7 @@ def _issue(issue, sketches, features, owner):
             _projection(fallback)
     elif kind in ("direction", "axis"):
         operation = features[target]["kind"]
-        _require(operation in KINDS and (operation in LINEAR) == (kind == "direction"))
+        _require(operation in (*KINDS, "CircularPattern") and (operation in LINEAR) == (kind == "direction"))
         if fallback is not None:
             _require(fallback["kind"] == "isolated")
             _reference(fallback)
@@ -597,6 +616,10 @@ def _pending(body):
     # Incomplete references may point outside this group. Input profiles
     # and dress-up targets, however, are always local to their own body.
     for feature in local.features:
+        if feature["kind"] == "CircularPattern":
+            seed = features[feature["seed_id"]]
+            _require(seed["kind"] in LINEAR and seed["body_id"] == feature["body_id"]
+                     and ranks[seed["id"]] < ranks[feature["id"]])
         if "sketch_id" in feature:
             sid = feature["sketch_id"]
             _require(sid in sketches and sketches[sid]["body_id"] == feature["body_id"]
@@ -728,7 +751,7 @@ def _decode_definition(name, model, appearance, solids, *, pending):
         counters = document.name_counters
         _require(isinstance(counters, dict))
         for key, number in counters.items():
-            _require(key in ("Body", "Sketch", "Solid", *KINDS, *DRESS_UP_KINDS,
+            _require(key in ("Body", "Sketch", "Solid", "CircularPattern", *KINDS, *DRESS_UP_KINDS,
                              *BOOLEAN_KINDS, *MEASURE_NAMES.values(), "Geometry Group", "ShapeSet", *GEOMETRY_KINDS))
             _integer(number, 0)
         if "order" in model:
@@ -822,6 +845,9 @@ def replay_signature(document):
     # Keep the original v3 signature for files predating boundary cleanup.
     if refined:
         signature["refined"] = refined
+    patterns = [[fid, features[fid]["seed_id"]] for fid in order if fid in features and "seed_id" in features[fid]]
+    if patterns:
+        signature["patterns"] = patterns
     return signature
 
 
@@ -897,7 +923,7 @@ def _geometry_signature(snapshot):
 
 def _check_frames(document, snapshot, saved):
     sketches = {s["id"] for s in document.sketches}
-    sweeps = {f["id"] for f in document.features if f["kind"] in KINDS}
+    sweeps = {f["id"] for f in document.features if f["kind"] in (*KINDS, "CircularPattern")}
     for key, ids, fields in (("frames", sketches, "o u v"), ("resolved_refs", sweeps, "o d")):
         records = _table(saved[key])
         _require(records.keys() == ids == snapshot[key].keys(), "Missing support or direction.")

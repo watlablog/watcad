@@ -228,7 +228,7 @@ class PartTree(QObject):
             for f in doc.features:
                 key = ("feature", f["id"])
                 owner = f.get("body_id", 0)
-                ref = feature_reference(doc, f) if "sketch_id" in f else None
+                ref = feature_reference(doc, f) if "sketch_id" in f or "axis_ref" in f else None
                 item = _row(w.items["body", owner], key, f["name"], f["kind"],
                             isolated=ref and ref["kind"] == "isolated")
                 w.items[key] = item
@@ -531,9 +531,11 @@ class PartTree(QObject):
                 w.geometry_command.render()
             if w.dressup_command:
                 w.dressup_command.visibility_changed()
+            if w.pattern_command:
+                w.pattern_command.visibility_changed()
             if boolean:
                 boolean.visibility_changed(bodies, visible)
-            if w.preview_active and (w.feature_view or w.dressup_command):
+            if w.preview_active and (w.feature_view or w.dressup_command or w.pattern_command):
                 w._highlight_rows([("feature", w.panel.feature["id"])])
         finally:
             w._syncing = previous

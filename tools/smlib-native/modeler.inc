@@ -98,7 +98,7 @@ Point rotate_vector(Point v, Point axis, double angle)
 // Tag semantic cap/edge roles before Boolean operations. SMLib copies tags on
 // topology copy/split. Resolving a split role requires exactly one face.
 void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entities,
-              bool linear, const Axis& axis, double extent)
+              bool linear, const Axis& axis, double extent, long copy_index)
 {
     const double radians = extent*kPi/180.;
     const bool capped = linear || extent < 359.99999;
@@ -148,6 +148,14 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
         }
         else
             role = curved_wall_role(faces[i], f, entities);
+        // One feature owns all copies. Preserve both the profile role and
+        // the angular ordinal so references survive changes to the count.
+        if (copy_index && role > 0)
+        {
+            if (role > (std::numeric_limits<long>::max() >> 9))
+                throw std::runtime_error("Pattern face identifier out of range.");
+            role = (role << 9) | copy_index;
+        }
         if(auto* old=faces[i]->FindAttribute(SM_AI_TAG)) faces[i]->RemoveAttribute(old);
         faces[i]->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
     }
@@ -157,6 +165,52 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
 #include "solid.inc"
 #include "boolean.inc"
 #include "measure.inc"
+
+// Resolve against the intermediate solid immediately before the pattern,
+// including edits of the referenced feature earlier in this same rebuild.
+Axis pattern_center(SmBrep* body, const std::string& kind, const std::vector<FaceKey>& roles)
+{
+    if (!body) throw std::runtime_error("The pattern axis has no solid.");
+    py::dict item;
+    int matches = 0;
+    if (kind == "face" && roles.size() == 1)
+    {
+        SmTArray<SmFace*> faces;
+        check(SmApiGetFaces(body, faces), "Reading pattern faces");
+        for (auto* face : faces)
+        {
+            const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
+            if (!tag || FaceKey{tag->m_lPrimaryID, tag->m_lSecondaryID} != roles.front()) continue;
+            ++matches;
+            metrology::curved_face(face->GetSurface(), item);
+            if (item["kind"].cast<std::string>() != "cylinder")
+                throw std::runtime_error("Select a cylindrical face.");
+        }
+    }
+    else if (roles.size() == 2 && (kind == "circle" || kind == "arc"))
+    {
+        SmTArray<SmEdge*> edges;
+        check(SmApiGetEdges(body, edges), "Reading pattern edges");
+        for (auto* edge : edges)
+        {
+            if (incident_roles(edge) != roles) continue;
+            auto candidate = metrology::edge_item(edge, py::none());
+            if (candidate["kind"].cast<std::string>() == kind)
+            {
+                item = candidate;
+                ++matches;
+            }
+        }
+    }
+    if (matches != 1 || !item.contains("center"))
+        throw std::runtime_error("The circular edge or cylindrical face is missing or ambiguous.");
+    auto direction = unit(item[kind == "face" ? "axis" : "normal"].cast<Point>());
+    // A geometric axis has no inherent orientation. Use a deterministic sign.
+    const auto largest = std::max_element(direction.begin(), direction.end(),
+        [](double a, double b) { return std::abs(a) < std::abs(b); });
+    if (*largest < 0) direction = mul(direction, -1.);
+    return {item["center"].cast<Point>(), direction};
+}
 
 // A tool always retains its own exact BRep for editing, later references and export.
 class BodyState
@@ -195,7 +249,7 @@ public:
         last_metrics = validated_material(body.get());
     }
 
-    void apply(const py::dict& feature, const Frame& f, Axis axis)
+    void apply(const py::dict& feature, const Frame& f, Axis axis, long copy_index = 0)
     {
         const auto kind=feature["kind"].cast<std::string>();
         const long id=feature["id"].cast<long>();
@@ -285,7 +339,7 @@ public:
             ? SmApiCreateLinearSweep(curves, vec(axis.d), extent, TRUE, raw)
             : SmApiCreateRotationalSweep(curves, pt(axis.o), vec(axis.d), extent, TRUE, raw);
         BrepOwner tool(raw); check(status,"Profile sweep");
-        tag_tool(tool.get(), id, f, entities, linear, axis, extent);
+        tag_tool(tool.get(), id, f, entities, linear, axis, extent, copy_index);
         const double before=body ? last_metrics["volume"].cast<double>():0;
         if(!body) body=std::move(tool);
         else
@@ -399,6 +453,8 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     collect(features, false);
 
     std::map<long, BodyState> bodies;
+    struct PatternSeed { py::dict feature; Frame frame; Axis direction; long owner; };
+    std::map<long, PatternSeed> seeds;
     std::map<long, long> feature_owners, sketch_owners;
     py::dict frames, resolved_refs, input_bounds, regions, warnings, sources, role_maps;
     auto source = [&](long feature) {
@@ -453,6 +509,70 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                 }
                 if (target.solid()) input_bounds[py::int_(id)] = target.bounds();
                 target.combine(item, tool, regions, warnings, sources, role_maps);
+                feature_owners.emplace(id, owner);
+                continue;
+            }
+            if (kind == "CircularPattern")
+            {
+                const auto seed_it = seeds.find(item["seed_id"].cast<long>());
+                if (seed_it == seeds.end() || seed_it->second.owner != owner || !target.solid())
+                    throw std::runtime_error("Choose an earlier Pad or Pocket in this body.");
+                const auto& seed = seed_it->second;
+                const auto count = item["instances"].cast<long>();
+                const auto spacing = item["spacing"].cast<double>();
+                if (count < 2 || count > 360 || !std::isfinite(spacing) || spacing == 0.
+                    || std::abs(spacing) * (count-1) >= 360.)
+                    throw std::runtime_error("Invalid circular pattern angle or count.");
+                const auto ref = item["axis_ref"].cast<py::dict>();
+                const auto type = ref["kind"].cast<std::string>();
+                Axis axis;
+                if (type == "center_axis")
+                {
+                    const auto key = ref["target"].cast<py::dict>()["key"].cast<py::list>();
+                    const auto roles = key[1].cast<std::vector<FaceKey>>();
+                    if (roles.empty()) throw std::runtime_error("Missing circular reference.");
+                    auto* solid = source(roles.front()[0]);
+                    for (auto role : roles)
+                        if (source(role[0]) != solid) throw std::runtime_error("Inconsistent axis reference.");
+                    axis = pattern_center(solid, key[0].cast<std::string>(), roles);
+                }
+                else if (type == "sketch_circle")
+                {
+                    const auto frame = sketch_frame(frames, ref["sketch_id"]);
+                    const auto center = ref["center"].cast<PlanePoint>();
+                    axis = {world(frame, center[0], center[1]), frame.n()};
+                }
+                else
+                {
+                    SmBrep* solid = nullptr;
+                    if (type == "edge")
+                    {
+                        const auto faces = ref["faces"].cast<EdgeKey>();
+                        solid = source(faces[0][0]);
+                        if (source(faces[1][0]) != solid)
+                            throw std::runtime_error("Inconsistent axis reference.");
+                    }
+                    axis = resolve_axis(item, false, seed.frame, frames, solid);
+                }
+                py::dict resolved;
+                resolved["o"] = axis.o;
+                resolved["d"] = axis.d;
+                resolved_refs[py::int_(id)] = resolved;
+                input_bounds[py::int_(id)] = target.bounds();
+                auto copy = seed.feature.attr("copy")().cast<py::dict>();
+                copy["id"] = id;
+                for (long i = 1; i < count; ++i)
+                {
+                    const auto rotate = [&](Point v) { return rotate_vector(v, axis.d, i*spacing*kPi/180.); };
+                    const auto place = [&](Point p) { return add(axis.o, rotate(sub(p, axis.o))); };
+                    const Frame f{place(seed.frame.o), rotate(seed.frame.u), rotate(seed.frame.v)};
+                    const Axis direction{place(seed.direction.o), rotate(seed.direction.d)};
+                    try { target.apply(copy, f, direction, i); }
+                    catch (const std::exception& e)
+                    {
+                        throw std::runtime_error("Instance " + std::to_string(i+1) + ": " + e.what());
+                    }
+                }
                 feature_owners.emplace(id, owner);
                 continue;
             }
@@ -522,6 +642,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             if (target.solid())
                 input_bounds[py::int_(id)] = target.bounds();
             target.apply(item, f, axis);
+            if (linear) seeds.emplace(id, PatternSeed{item, f, axis, owner});
             feature_owners.emplace(id, owner);
         }
         catch (FilletFailure& failure)

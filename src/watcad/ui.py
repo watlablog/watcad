@@ -26,6 +26,7 @@ from .geometrypanel import GeometryPanel
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
 from .dressupui import DressUpCommand
 from .dressuppanel import DressUpPanel
+from .patternui import PatternCommand, PatternPanel
 from .panels import FeaturePanel
 from .pasteui import BodyCommands
 from .repairui import highlight_isolated
@@ -113,6 +114,7 @@ class ViewerWindow(QMainWindow):
         self.panel = None
         self.feature_view = None
         self.dressup_command = None
+        self.pattern_command = None
         self.boolean_command = None
         self.measure_command = None
         self.geometry_command = None
@@ -265,11 +267,11 @@ class ViewerWindow(QMainWindow):
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
         self.new_product_action = self._action("New Product", self.new_product)
         self.open_action = self._action("Open…", self.files.open, QKeySequence.StandardKey.Open)
-        self.sample_action = self._action("Open Four-Hole Sample", self.open_sample)
+        self.samples_action = self._action("Samples", self.show_samples)
         self.save_action = self._action("Save", self.files.save, QKeySequence.StandardKey.Save)
         self.save_as_action = self._action("Save As…", lambda: self.files.save(save_as=True),
                                            QKeySequence.StandardKey.SaveAs)
-        menus["File"].addActions([self.new_action, self.new_product_action, self.open_action, self.sample_action])
+        menus["File"].addActions([self.new_action, self.new_product_action, self.open_action])
         menus["File"].addSeparator()
         self.close_action = self._action("Close", lambda: self.files.close_document(self.active_key),
                                          QKeySequence.StandardKey.Close)
@@ -301,6 +303,9 @@ class ViewerWindow(QMainWindow):
         self.part_toolbar.addAction(self.sketch_action)
         self.feature_palette = ToolPalette(self.part_toolbar, "FeaturePalette", "Sketch-Based Features")
         self.dressup_palette = ToolPalette(self.part_toolbar, "DressUpPalette", "Dress-Up Features")
+        self.pattern_action = self._action("Circular Pattern", lambda: self.start_feature("CircularPattern"),
+                                           icon="CircularPattern")
+        self.part_toolbar.addAction(self.pattern_action)
         self.boolean_palette = ToolPalette(self.part_toolbar, "BooleanPalette", "Boolean Operations")
         self.feature_actions, self.dressup_actions, self.boolean_actions = [], [], []
         for palette, actions, kinds in ((self.feature_palette, self.feature_actions, KINDS),
@@ -381,6 +386,7 @@ class ViewerWindow(QMainWindow):
         menus["Tools"].addAction(self.properties_action)
         self.console_action = self._action("Python Console", self.model_bridge.show_console)
         menus["Tools"].addAction(self.console_action)
+        menus["Help"].addAction(self.samples_action)
         menus["Help"].addAction(self._action("Navigation", lambda: QMessageBox.information(
             self, "Navigation", "Select multiple objects with Ctrl or Command + click. Click again with the same key to remove one.\n"
             "Rotate: left drag, or middle + left/right drag.\n"
@@ -415,7 +421,8 @@ class ViewerWindow(QMainWindow):
             self.viewport.cancel_navigation()
             return True
         if (obj is self.viewport and event.type() == QEvent.Type.KeyPress
-                and (self.dressup_command or self.boolean_command or self.measure_command or self.geometry_command)
+                and (self.dressup_command or self.pattern_command or self.boolean_command
+                     or self.measure_command or self.geometry_command)
                 and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not self.busy and not event.isAutoRepeat():
                 self.panel.ok.click()
@@ -525,7 +532,7 @@ class ViewerWindow(QMainWindow):
             action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and (product.deletable() if product else idle and self.part_tree.deletable()))
         self.body_commands.refresh()
-        for action in (self.new_action, self.new_product_action, self.open_action, self.sample_action):
+        for action in (self.new_action, self.new_product_action, self.open_action, self.samples_action):
             action.setEnabled(self.can_switch())
         for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
             action.setEnabled(has_document and self.can_switch())
@@ -540,7 +547,9 @@ class ViewerWindow(QMainWindow):
             for button in palette.buttons.values():
                 button.defaultAction().setEnabled(enabled)
         self.sketch_action.setEnabled(available and idle)
-        defining = isinstance(self.panel, (FeaturePanel, DressUpPanel))
+        self.pattern_action.setEnabled(available and idle)
+        highlight_tool(self.part_toolbar.widgetForAction(self.pattern_action), self.pattern_command is not None)
+        defining = isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel))
         selected = self.panel.feature["kind"] if defining else getattr(self.boolean_command, "kind", None)
         for palette in (self.feature_palette, self.dressup_palette, self.boolean_palette):
             palette.sync(selected)
@@ -549,7 +558,8 @@ class ViewerWindow(QMainWindow):
                 palette.hide()
         for action in self.feature_actions + self.dressup_actions + self.boolean_actions:
             action.setEnabled(available and idle)
-        self.mode_combo.setEnabled(available and (bool(product) or idle or isinstance(self.panel, (SketchEditor, DressUpPanel, GeometryPanel))))
+        self.mode_combo.setEnabled(available and (bool(product) or idle or isinstance(
+            self.panel, (SketchEditor, DressUpPanel, GeometryPanel, PatternPanel))))
         self._update_point_markers()
         self.sketch_toolbar.setEnabled(available)
         in_sketch = isinstance(self.panel, SketchEditor)
@@ -598,9 +608,18 @@ class ViewerWindow(QMainWindow):
             os.makedirs(".local/m3", exist_ok=True)
             with open(".local/m3/modeling-errors.log", "a", encoding="utf-8") as stream:
                 stream.write(message + "\n")
-            message = ("The selected edges could not be built. Try a smaller size or fewer edges."
-                       if self.dressup_command else
-                       "The profile could not be built. Check its shape, direction and dimensions.")
+            if self.pattern_command:
+                # Keep the failed instance number while hiding raw kernel diagnostics.
+                _, marker, rest = message.partition("Instance ")
+                step = marker + rest.partition(":")[0] + ". " if marker else ""
+                message = step + "Cannot repeat the feature. Check the axis, count and angle."
+            elif self.dressup_command:
+                message = "The selected edges could not be built. Try a smaller size or fewer edges."
+            else:
+                message = "The profile could not be built. Check its shape, direction and dimensions."
+        if self.pattern_command:
+            self.pattern_command.show_error(message)
+            return
         if self.dressup_command:
             self.dressup_command.show_error(message)
             # A proposal changes the requested design. It cannot count as a
@@ -743,7 +762,7 @@ class ViewerWindow(QMainWindow):
     def _display_owner(self):
         # Re-editing a consumed step temporarily reveals its own geometry,
         # independently of the work object for new operations.
-        if isinstance(self.panel, (FeaturePanel, DressUpPanel)):
+        if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel)):
             return self.panel.feature["body_id"]
         if isinstance(self.panel, SketchEditor):
             return self.panel.sketch.get("body_id", 0)
@@ -861,6 +880,8 @@ class ViewerWindow(QMainWindow):
             text = self.boolean_command.prompt()
         elif self.dressup_command:
             text = self.dressup_command.prompt()
+        elif self.pattern_command:
+            text = self.pattern_command.prompt()
         elif isinstance(self.panel, FeaturePanel):
             kind = self.panel.feature["kind"]
             if self.panel.target == "direction":
@@ -986,7 +1007,7 @@ class ViewerWindow(QMainWindow):
             self.part_tree.refresh_timer.start(0)
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
-        if self.geometry_command:
+        if self.geometry_command or self.pattern_command:
             return  # itemClicked also supports two successive clicks on the same input.
         if self.state == "Repairing":
             if not self.busy and key[0] == "plane":
@@ -1287,6 +1308,10 @@ class ViewerWindow(QMainWindow):
         if kind in BOOLEAN_LABELS:
             BooleanPanel(self, kind, identifier).start()
             return
+        if kind == "CircularPattern":
+            self._command_selection = self.part_selection.capture()
+            PatternCommand(self).start(identifier)
+            return
         if kind in DRESS_UP_KINDS:
             if identifier is None and not self.history.snapshot["bodies"][self.active_body_id]["mesh"]:
                 self.statusBar().showMessage("Create a solid in the work body before selecting edges or faces.")
@@ -1384,6 +1409,9 @@ class ViewerWindow(QMainWindow):
         self._evaluate(document, completed, f"Updating {name}…")
 
     def evaluate_feature(self, commit):
+        if self.pattern_command:
+            self.pattern_command.evaluate(commit)
+            return
         if self.dressup_command:
             self.dressup_command.evaluate(commit)
             return
@@ -1458,6 +1486,9 @@ class ViewerWindow(QMainWindow):
         if self.dressup_command:
             self.dressup_command.close()
             self.dressup_command = None
+        if self.pattern_command:
+            self.pattern_command.close()
+            self.pattern_command = None
         if isinstance(self.panel, SketchEditor):
             with QSignalBlocker(self.mode_combo):
                 self.mode_combo.setItemText(1, "Face")
@@ -1483,7 +1514,7 @@ class ViewerWindow(QMainWindow):
             self.viewport.camera_position = camera
             self.viewport.camera.parallel_scale = scale
             self.viewport.rotation_center = np.array(self.viewport.camera.focal_point)
-        if isinstance(panel, (FeaturePanel, DressUpPanel, GeometryPanel)):
+        if isinstance(panel, (FeaturePanel, DressUpPanel, GeometryPanel, PatternPanel)):
             panel.hide()
         if panel:
             panel.deleteLater()
@@ -1537,7 +1568,7 @@ class ViewerWindow(QMainWindow):
             return
         if isinstance(self.panel, SketchEditor):
             self.panel.escape()
-        elif isinstance(self.panel, (FeaturePanel, DressUpPanel, BooleanPanel, GeometryPanel)):
+        elif isinstance(self.panel, (FeaturePanel, DressUpPanel, BooleanPanel, GeometryPanel, PatternPanel)):
             self.panel.reject()
         elif self.state == "AwaitSupport":
             self.cancel_command()
@@ -1583,6 +1614,11 @@ class ViewerWindow(QMainWindow):
     def new_part(self):
         if self.can_switch():
             self._reset(PartDocument())
+
+    def show_samples(self):
+        if self.can_switch():
+            from .sampleui import SampleGallery
+            SampleGallery(self).open()
 
     def open_sample(self):
         if self.can_switch():

@@ -97,7 +97,7 @@
 
 ### Point と Line で穴中心に軸を立てる
 
-1. `File > Open Four-Hole Sample` を選択します。上面の穴の円周を選び、**Point** の `Circle / Sphere center` を確定します。
+1. `Help > Samples > Four-Hole Plate` を選択します。上面の穴の円周を選び、**Point** の `Circle / Sphere center` を確定します。
 2. **Line** の `Point-Direction` で `Point.1` を指定します。`Direction` のメニューで `Z Axis` を選び、`End` を **20 mm** にして確定します。
 3. 穴のスケッチを編集すると、作成した点と軸が穴中心に追従します。直線を [Shaft / Groove](shaft-groove.md) の回転軸にも使えます。
 

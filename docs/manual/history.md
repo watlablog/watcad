@@ -21,7 +21,7 @@
 
 ## 板を厚くしても穴が貫通することを確かめる
 
-1. `File > Open Four-Hole Sample` を開きます。ツリーの `PartBody` に `Pad.1` と `Pocket.1` が並んでいます。
+1. `Help > Samples > Four-Hole Plate` を開きます。ツリーの `PartBody` に `Pad.1` と `Pocket.1` が並んでいます。
 2. `Pad.1` をダブルクリックし、`Length` を **10 → 12 mm** に変更します。まず矢印と点線で変更後の範囲が示されます。
 3. `Preview` を押します。`Preview active` が表示され、`Pad.1` でできた面がオレンジになります。上面に追従する `Sketch.2` と、`Through All` の `Pocket.1` も再計算されます。
 

@@ -36,8 +36,9 @@ class Preselection(QObject):
 
     def _active(self):
         w = self.window
+        command = w.dressup_command or w.pattern_command
         picking = w.state in ("Idle", "AwaitSupport", "GeometryDefinition") or (
-            w.dressup_command and w.dressup_command.ready and not w.preview_active)
+            command and command.ready and not w.preview_active)
         return self.view is w.viewport and picking and w.history and not w.busy and not self.view.navigating
 
     def _side(self, key, x, y):
@@ -55,8 +56,9 @@ class Preselection(QObject):
                 return side
 
     def _pick(self, x, y):
-        if self.window.dressup_command:
-            return self.window.dressup_command.pick(x, y)
+        command = self.window.dressup_command or self.window.pattern_command
+        if command:
+            return command.pick(x, y)
         support = self.window.state == "AwaitSupport"
         mode = "face" if support else self.view.mode
         if mode == "all":
@@ -85,6 +87,8 @@ class Preselection(QObject):
         item = self.tree.itemAt(pos)
         if item is not None:
             key = item.data(0, Qt.ItemDataRole.UserRole)
+            if self.window.pattern_command:
+                return key if key[0] in ("geometry", "feature") else None
             if key[0] in ("plane", "geometry") or (self.window.state == "Idle" and key[0] in ("feature", "sketch", "body")):
                 return key
 
@@ -205,8 +209,9 @@ class Preselection(QObject):
         self.hover_part = part
         self.generation = self.view.generation
         message = ""
-        if self.window.dressup_command:
-            self.error, message = self.window.dressup_command.hover(key)
+        command = self.window.dressup_command or self.window.pattern_command
+        if command:
+            self.error, message = command.hover(key)
         if self.window.state == "AwaitSupport" and key[0] == "face":
             self.error = support_error(self.view.snapshot, self.view.snapshot["faces"][key[1]])
         if self.error:
@@ -245,6 +250,9 @@ class Preselection(QObject):
         if self.window.state == "GeometryDefinition":
             if key:
                 self.window.geometry_command.pick(key, x, y)
+        elif self.window.pattern_command:
+            if key:
+                self.window.pattern_command.choose(key)
         elif command:
             if key:
                 command.toggle(key, self._side(key, x, y))

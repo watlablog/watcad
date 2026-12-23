@@ -136,7 +136,7 @@ def test_chat_lifetime_is_independent_of_parts_and_close_cancellation(monkeypatc
         dock.toggleViewAction().trigger()
         editor = dock.panel
         editor.setPlainText("draft")
-        window.sample_action.trigger()
+        window.open_sample()
         ready(window)
         assert window.viewport.isValid() and window.can_switch()
         first = window.active_key

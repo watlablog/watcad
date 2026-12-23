@@ -6,7 +6,7 @@
 
 ## 4穴プレートを別の部品に貼り付ける
 
-1. `File > Open Four-Hole Sample` を開き、ツリーの **PartBody** の行をクリックします。
+1. `Help > Samples > Four-Hole Plate` を開き、ツリーの **PartBody** の行をクリックします。
 2. **⌘C**（`Edit > Copy`）を押します。下部に `Copied 1 body.` と出たらコピー完了です。
 3. `File > New Part` で新しい部品を開き、**⌘V**（`Edit > Paste`）を押します。空の `PartBody` の下に、同じ階層で `Body.2` が追加されます。全体が見えないときは `Fit All` を押します。
 4. `Body.2` の `Pad.1` をダブルクリックし、`Length` を **10 → 12 mm** に変更して `OK` を押します。4個の穴は貫通したままです。コピー元のタブに戻ると、元の板厚は10 mmです。

@@ -37,7 +37,7 @@
 
 ### 例　上面と下面の辺をまとめて丸める
 
-1. `File > Open Four-Hole Sample` でプレートを開き、下の `Selection` を `Face` にします。上面をクリックします。
+1. `Help > Samples > Four-Hole Plate` でプレートを開き、下の `Selection` を `Face` にします。上面をクリックします。
 2. `Edge` に切り替えます。必要なら板を回転し、**⌘ を押したまま**下面の外周の辺を1本クリックします。下部の `2 selected · 1 Face · 1 Edge` で確認します。
 3. 右側の <img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="24"> [Edge Fillet](fillet-chamfer.md) を起動します。上面の外周4本と穴の縁4本に、下面の1本を加えた **9 edges** が対象になります。
 4. `Preview` で結果を確認します。選択の練習だけなら `Cancel` で起動前の選択に戻します。作成を確定した後で `Undo` すると、確定時に直接指定した面や辺が再選択されます。

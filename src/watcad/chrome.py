@@ -218,6 +218,16 @@ _SHAPES = {
     "Groove": _shaft((5, 12, 8, False), (12, 20, 5, True), (20, 27, 8, False)),
     "EdgeFillet": _dressed_corner(True),
     "Chamfer": _dressed_corner(False),
+    "CircularPattern": (
+        _path("M5 12a12 12 0 1 1 2 12", _BLUE, 2.3)
+        + _path("M5 23l6-1-1 6", _BLUE, 2.3)
+        + _path("M13 16h6m-3-3v6", _INK, 1.5)
+        + "".join(f'<g transform="translate({x} {y})">'
+                  + _path("M-4 -2l4-2 4 2v4L0 4l-4-2Z", _INK, 1.35, fill)
+                  + _path("M-4 -2L0 0l4-2M0 0v4", _INK, 1.1)
+                  + "</g>" for x, y, fill in ((5, 16, _GOLD), (16, 5, "#8ad9fa"),
+                                               (27, 16, "#8ad9fa"), (16, 27, "#8ad9fa")))
+    ),
     "Solid": _view_cube("Front"),
     "Isolated": (_path("M16 2 30 16 16 30 2 16Z", fill="#f8dc86")
                  + _path("M10 14V8h12v6M8 14h16v9H8z", _INK, 2, "#5a91ad")),

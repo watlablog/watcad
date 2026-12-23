@@ -2,7 +2,7 @@
 
 # マウスとトラックパッドで視点を変える
 
-まず `File > Open Four-Hole Sample` を開きましょう。**左ドラッグで回転、中ドラッグでパン、ホイールでズーム**できます。部品を見失ったら画面左下の <img src="../assets/icons/fit-all.png" alt="Fit All" width="24"> **Fit All** で、今の向きのまま全体を表示します。
+まず `Help > Samples > Four-Hole Plate` を開きましょう。**左ドラッグで回転、中ドラッグでパン、ホイールでズーム**できます。部品を見失ったら画面左下の <img src="../assets/icons/fit-all.png" alt="Fit All" width="24"> **Fit All** で、今の向きのまま全体を表示します。
 
 ## 3ボタンマウス
 

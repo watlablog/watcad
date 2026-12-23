@@ -15,7 +15,7 @@ import tempfile
 from uuid import UUID
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -53,7 +53,7 @@ _SCHEMA_V5 = (*_SCHEMA_V2,
     "REFERENCES code_versions(scope,source_id,version)) STRICT",
 )
 _SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, 4: _SCHEMA_V2,
-            5: _SCHEMA_V5, 6: _SCHEMA_V5, 7: _SCHEMA_V5}
+            5: _SCHEMA_V5, 6: _SCHEMA_V5, 7: _SCHEMA_V5, 8: _SCHEMA_V5}
 
 
 class StorageError(ValueError):

@@ -25,7 +25,7 @@
 
 新しい穴を作るには板の上面に円を描き、`Exit Sketcher` → `Pocket` と進みます。複数の円を1枚のスケッチに描くと、同じ深さでまとめて加工できます。
 
-設定の違いは `File > Open Four-Hole Sample` ですぐに試せます。
+設定の違いは `Help > Samples > Four-Hole Plate` ですぐに試せます。1 個の穴や突起を円周上に繰り返す手順は [Circular Pattern](circular-pattern.md) を参照してください。
 
 1. ツリーの `Pocket.1` をダブルクリックします。輪郭の `Selection` は4個の円を含む `Sketch.2` です。
 2. `Through All` をオフにし、`Length` を **4 mm** にします。`Preview` を押し、板を裏返します。厚さ10 mmの板には底が6 mm残ります。

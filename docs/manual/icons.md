@@ -16,6 +16,7 @@
 | [<img src="../assets/icons/groove.png" alt="Groove" width="32">](shaft-groove.md) | [Groove](shaft-groove.md) | 断面を回して溝を削る |
 | [<img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="32">](fillet-chamfer.md) | [Edge Fillet](fillet-chamfer.md) | 選んだエッジを同じ半径で丸める |
 | [<img src="../assets/icons/chamfer.png" alt="Chamfer" width="32">](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | [Chamfer](fillet-chamfer.md#chamfer-で2方向の長さを指定する) | 長さと角度、または2方向の長さで面取りする |
+| [<img src="../assets/icons/circularpattern.png" alt="Circular Pattern" width="32">](circular-pattern.md) | [Circular Pattern](circular-pattern.md) | Pad や Pocket を軸のまわりに繰り返す |
 | [<img src="../assets/icons/body.png" alt="Body" width="32">](bodies.md) | [Body](bodies.md) | Insert メニューから空の Body を追加する |
 
 ## 部品を組み立てる · Assembly Design

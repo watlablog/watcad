@@ -209,6 +209,15 @@ def _schema_version(model, operations, validation):
                 or any((f.get(key) or {}).get("kind") == "geometry" for f in definition["features"]
                        for key in ("direction_ref", "axis_ref")))
 
+    def patterns(definition):
+        return ("CircularPattern" in definition["name_counters"]
+                or any(f["kind"] == "CircularPattern" for f in definition["features"]))
+
+    if (patterns(model) or any(patterns(b["pending"]["model"]) for b in model["bodies"] if "pending" in b)
+            or any(item and item.get("kind") == "CircularPattern"
+                   for op in operations for t in op["targets"] if t["kind"] == "feature"
+                   for item in (t["before"], t["after"]))):
+        return 8
     if _requires_v7(model, operations):
         return 7
     if (construction(model)
