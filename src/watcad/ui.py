@@ -1010,7 +1010,9 @@ class ViewerWindow(QMainWindow):
         if self.geometry_command or self.pattern_command:
             return  # itemClicked also supports two successive clicks on the same input.
         if self.state == "Repairing":
-            if not self.busy and key[0] == "plane":
+            if not self.busy and self.body_commands.workflow:
+                self.body_commands.workflow.pick_tree(key)
+            elif not self.busy and key[0] == "plane":
                 self.body_commands.dialog.pick_plane(key[1])
             elif not self.busy and key[0] == "geometry":
                 self.body_commands.dialog.pick_geometry(key[1])
@@ -1300,30 +1302,30 @@ class ViewerWindow(QMainWindow):
             self.sketch_display.after_exit(sketch["id"])
         self._evaluate(document, committed, "Updating sketch and dependent features…")
 
-    def start_feature(self, kind, identifier=None):
+    def start_feature(self, kind, identifier=None, *, pasted=None, inputs=None):
         if self.state != "Idle" or self.panel or self.busy or not self.history:
             return
         self.preselection.clear()
         self.viewport.cancel_navigation()
         if kind in BOOLEAN_LABELS:
-            BooleanPanel(self, kind, identifier).start()
+            BooleanPanel(self, kind, identifier, pasted=pasted).start()
             return
         if kind == "CircularPattern":
             self._command_selection = self.part_selection.capture()
-            PatternCommand(self).start(identifier)
+            PatternCommand(self).start(identifier, pasted_document=pasted)
             return
         if kind in DRESS_UP_KINDS:
             if identifier is None and not self.history.snapshot["bodies"][self.active_body_id]["mesh"]:
                 self.statusBar().showMessage("Create a solid in the work body before selecting edges or faces.")
                 return
             self._command_selection = self.part_selection.capture()
-            DressUpCommand(self).start(kind, identifier)
+            DressUpCommand(self).start(kind, identifier, pasted=pasted)
             return
         self._command_selection = self.part_selection.capture()
         sid = self.part_selection.profile() if identifier is None else None
         self.viewport.select(None)
-        document = self.history.document
-        self.draft_document = self.history.draft()
+        document = self.history.document if pasted is None else pasted
+        self.draft_document = self.history.draft() if pasted is None else pasted
         if identifier is None:
             feature = self.draft_document.add_feature(kind, sid, body_id=self.active_body_id)
             if kind in ("Shaft", "Groove"):
@@ -1331,8 +1333,8 @@ class ViewerWindow(QMainWindow):
         else:
             feature = next(f for f in self.draft_document.features if f["id"] == identifier)
         self._reveal_target(feature)
-        self.reference_snapshot = self._work_snapshot(feature["body_id"])
-        self._prefix_ready = identifier is None
+        self.reference_snapshot = inputs if inputs is not None else self._work_snapshot(feature["body_id"])
+        self._prefix_ready = identifier is None or inputs is not None
         self._predecessors = document.predecessors(feature)
         self._profile_curves = {}
         self.panel = FeaturePanel(document, feature, self)
@@ -1354,7 +1356,7 @@ class ViewerWindow(QMainWindow):
         sid = panel.sketch.currentData()
         if sid is None:
             raise ValueError("Select a profile first.")
-        document = self.history.document
+        document = panel.document
         if sid not in self._profile_curves:
             sketch = document.sketch(sid)
             self._profile_curves[sid] = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
@@ -1395,6 +1397,9 @@ class ViewerWindow(QMainWindow):
         def completed(snapshot):
             if commit:
                 self._end_panel()
+                if self.body_commands.workflow:
+                    self.body_commands.workflow.edited(document, snapshot)
+                    return
                 self.history.commit(document, snapshot)
                 self._show_document()
             else:
@@ -1423,6 +1428,8 @@ class ViewerWindow(QMainWindow):
             self._resolve_reference(self.panel.reference())
             feature = next(f for f in document.features if f["id"] == values["id"])
             feature.update(values)
+            if (workflow := self.body_commands.workflow) and workflow.single:
+                workflow.plan.prune_inputs(document)
             self.panel.set_target("")
 
             def show_preview(snapshot):
@@ -1460,7 +1467,8 @@ class ViewerWindow(QMainWindow):
 
             self._evaluate(previous, prepared, "Preparing selectable geometry…")
             return
-        snapshot = self.reference_snapshot if selecting else self._work_snapshot(panel.feature["body_id"])
+        snapshot = (self.reference_snapshot if selecting or self.body_commands.workflow
+                    else self._work_snapshot(panel.feature["body_id"]))
         if (self.preview_active or self.manager.active.source_snapshot is not snapshot
                 or self.manager.active.display_hidden != self._display_hidden(snapshot)):
             self.preview_active = False
@@ -1530,6 +1538,9 @@ class ViewerWindow(QMainWindow):
         self.kernel.cancel()
         self._end_panel()
         self.busy = False
+        if self.body_commands.workflow:
+            self.body_commands.workflow.edit_cancelled()
+            return
         if self.history:
             self._show_document()
             if original:

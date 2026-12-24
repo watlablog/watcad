@@ -504,14 +504,16 @@ class PartDocument:
         return feature
 
     def add_pattern(self, seed_id, axis_ref, instances=4, *, mode="complete", angle=90.,
-                    reverse=False, body_id=None):
-        """Repeat a Pad or Pocket, counting the original as the first instance."""
+                    reverse=False, body_id=None, variable_pitch=False, pitches=None):
+        """Repeat a Pad/Pocket, or the current solid when seed_id is None."""
         if body_id is None:
             body_id = next((f.get("body_id", 0) for f in self.features if f["id"] == seed_id), 0)
         kind = "CircularPattern"
         feature = dict(id=self.allocate(), name=self._name(kind), kind=kind, body_id=body_id,
                        seed_id=seed_id, axis_ref=deepcopy(axis_ref), instances=instances,
                        mode=mode, angle=angle, reverse=reverse)
+        if variable_pitch or pitches:
+            feature.update(variable_pitch=variable_pitch, pitches=deepcopy(pitches or {}))
         self._append_step(self.features, feature)
         return feature
 
@@ -678,6 +680,8 @@ class PartDocument:
                 continue
             if feature["kind"] == "CircularPattern":
                 from .pattern import prepare_pattern
+                if feature["seed_id"] is None and owner not in polarity:
+                    raise ValueError(f"{feature['name']}: Select a body with an earlier solid.")
                 features.append(prepare_pattern(self, feature, seen, ranks))
                 seen.add(feature["id"])
                 continue
@@ -892,7 +896,8 @@ def _resolved_document(document, snapshot):
     # deleted predecessor may have invalidated some of their original sources.
     for feature in draft.features:
         if "role_map" in feature:
-            maps = "boolean_role_maps" if feature["kind"] in BOOLEAN_KINDS else "role_maps"
+            maps = ("boolean_role_maps" if feature["kind"] in BOOLEAN_KINDS else
+                    "pattern_role_maps" if feature["kind"] == "CircularPattern" else "role_maps")
             if feature["id"] in snapshot.get(maps, {}):
                 feature["role_map"] = deepcopy(snapshot[maps][feature["id"]])
     for sid, resolved in snapshot.get("resolved_sketches", {}).items():

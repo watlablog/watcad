@@ -212,6 +212,90 @@ Axis pattern_center(SmBrep* body, const std::string& kind, const std::vector<Fac
     return {item["center"].cast<Point>(), direction};
 }
 
+// SMLib may keep any contributor's tag when it merges coincident planar
+// faces. Resolve ownership from the *trimmed* geometry, independently of
+// face iteration order. A shared supporting plane alone is insufficient:
+// two disjoint copies of the same cap must retain different identities.
+void bind_pattern_planes(SmBrep* result, SmBrep* original, const Axis& axis,
+                         const std::vector<double>& angles, const std::vector<size_t>& redundant,
+                         long id, const std::map<FaceKey, long>& roles)
+{
+    struct Source { SmFace* face; Point origin, normal; FaceKey key; SmExtent3d bounds; };
+    SmTArray<SmFace*> inputs, outputs;
+    original->GetFaces(inputs);
+    result->GetFaces(outputs);
+    std::vector<Source> sources;
+    SmPoint3d origin;
+    SmVector3d normal;
+    for (auto* face : inputs)
+    {
+        const auto key = source_key(face);
+        if (!roles.count(key) || !face->GetSurface()->IsPlanar(1e-7, &origin, &normal)) continue;
+        SmExtent3d bounds;
+        check(face->CalculateBoundingBox(bounds), "Reading pattern face limits");
+        sources.push_back({face, xyz(origin), unit(xyz(normal)), key, bounds});
+    }
+    std::sort(sources.begin(), sources.end(), [](const Source& a, const Source& b) { return a.key < b.key; });
+    auto inside = [](SmFace* face, const SmPoint3d& point) {
+        SmPointClassification hit;
+        return face->Point3DClassify(point, SmZoneTol3d(kDistanceTol), TRUE, hit) == SM_SUCCESS &&
+               hit.GetPointClass() == SM_PC_FACE;
+    };
+    for (auto* face : outputs)
+    {
+        if (!face->GetSurface()->IsPlanar(1e-7, &origin, &normal)) continue;
+        const auto n = unit(xyz(normal));
+        // An inward offset from each trimmed edge gives witnesses from
+        // different parts of a merged face, even for non-convex contours.
+        std::vector<Point> probes;
+        SmTArray<SmEdge*> edges;
+        face->GetEdges(edges);
+        for (auto* edge : edges)
+        {
+            if (!edge->GetCurve()) continue;
+            const auto span = edge->GetInterval();
+            const double t = .5 * (span.GetMin() + span.GetMax());
+            SmPoint3d point;
+            SmVector3d tangent;
+            if (edge->GetCurve()->EvaluatePoint(t, point) != SM_SUCCESS ||
+                SmApiEdgeTangent(edge, t, tangent) != SM_SUCCESS) continue;
+            const auto delta = mul(cross(n, xyz(tangent)), 20 * kDistanceTol);
+            for (auto probe : {add(xyz(point), delta), sub(xyz(point), delta)})
+                if (inside(face, pt(probe))) probes.push_back(probe);
+        }
+        if (probes.empty()) continue;
+        FaceKey owner{};
+        // Earlier placements take precedence. Inverse-rotate each probe
+        // so all trim tests use the unchanged original BRep.
+        for (size_t i = 0; i < angles.size() && !owner[0]; ++i)
+        {
+            if (std::binary_search(redundant.begin(), redundant.end(), i+1)) continue;
+            auto invert = [&](Point p) {
+                return add(axis.o, rotate_vector(sub(p, axis.o), axis.d, -angles[i]*kPi/180.));
+            };
+            const auto direction = rotate_vector(n, axis.d, -angles[i]*kPi/180.);
+            const auto plane = invert(xyz(origin));
+            for (const auto& source : sources)
+            {
+                const auto tilt = cross(direction, source.normal);
+                if (dot(tilt, tilt) > 1e-14 || std::abs(dot(sub(plane, source.origin), direction)) > 1e-7)
+                    continue;
+                if (!std::any_of(probes.begin(), probes.end(), [&](Point probe) {
+                    const auto point = pt(invert(probe));
+                    return !source.bounds.AreDisjoint(SmExtent3d(point), kDistanceTol) &&
+                           inside(source.face, point);
+                })) continue;
+                owner = i ? FaceKey{id, (roles.at(source.key) << 9) | static_cast<long>(i)} : source.key;
+                break;
+            }
+        }
+        if (!owner[0] || owner == source_key(face)) continue;
+        if (auto* old = face->FindAttribute(SM_AI_TAG)) face->RemoveAttribute(old);
+        face->AddAttribute(new(*result->GetContext())
+            SmTagAttribute(SM_AI_TAG, owner[0], 0, SM_TI_ORDINAL, owner[1]));
+    }
+}
+
 // A tool always retains its own exact BRep for editing, later references and export.
 class BodyState
 {
@@ -247,6 +331,102 @@ public:
         if (!body) throw std::runtime_error("Select an edge of an existing solid.");
         dress_solid(body.get(), feature, previous, ranks);
         last_metrics = validated_material(body.get());
+    }
+
+    // Repeat the input BRep, including its cavities and disconnected regions.
+    // Never rotate the result of the previous union. Every placement is
+    // relative to the same geometry at this point in the body's history.
+    py::list repeat_solid(const py::dict& feature, const Axis& axis,
+                          const std::vector<double>& angles, py::dict& warnings)
+    {
+        const long id = feature["id"].cast<long>();
+        const auto original = copy_solid(body.get());
+        // Store a compact role per source (feature, face), leaving nine bits
+        // for the angular ordinal. Copies of a history remap the source keys
+        // but keep the roles so subsequent operations follow the same faces.
+        constexpr long max_role = std::numeric_limits<long>::max() >> 9;
+        std::map<FaceKey, long> preserved, roles;
+        std::set<long> used;
+        if (feature.contains("role_map"))
+            for (auto value : feature["role_map"].cast<py::list>())
+            {
+                auto record = py::cast<py::dict>(value);
+                const auto key = record["source"].cast<FaceKey>();
+                const auto role = record["role"].cast<long>();
+                if (role <= 0 || role > max_role || !preserved.emplace(key, role).second || !used.insert(role).second)
+                    throw std::runtime_error("Invalid circular pattern face mapping.");
+            }
+        std::vector<size_t> redundant;
+        for (size_t i = 1; i < angles.size(); ++i)
+        {
+            try
+            {
+                auto tool = copy_solid(original.get());
+                check(SmApiRotate(tool.get(), vec(axis.o), vec(axis.d), angles[i]), "Rotating current solid");
+                SmTArray<SmFace*> faces;
+                check(SmApiGetFaces(tool.get(), faces), "Reading pattern faces");
+                for (auto* face : faces)
+                {
+                    const auto key = source_key(face);
+                    if (key[0] <= 0 || key[1] <= 0) continue;
+                    if (!roles.count(key))
+                    {
+                        const auto role = preserved.count(key) ? preserved.at(key) :
+                            ((boolean_role({key, {}}) & (max_role >> 1)) | ((max_role >> 1) + 1));
+                        if (!preserved.count(key) && !used.insert(role).second)
+                            throw std::runtime_error("Ambiguous circular pattern face mapping.");
+                        roles.emplace(key, role);
+                    }
+                    const long role = (roles.at(key) << 9) | static_cast<long>(i);
+                    face->RemoveAttribute(face->FindAttribute(SM_AI_TAG));
+                    face->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,id,0,SM_TI_ORDINAL,role));
+                }
+                // A symmetric placement can be wholly inside the accumulated
+                // solid. Discard the union in that case: even an identical
+                // BRep can split a seam and invalidate an existing support.
+                auto combined = copy_solid(body.get());
+                merge_tool(combined.get(), tool, false);
+                auto metrics = validated_material(combined.get());
+                const double delta = metrics["volume"].cast<double>() - last_metrics["volume"].cast<double>();
+                if (delta < -1e-8) throw std::runtime_error("The union unexpectedly removed material.");
+                if (delta <= 1e-8)
+                    redundant.push_back(i+1);
+                else
+                {
+                    body = std::move(combined);
+                    last_metrics = std::move(metrics);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                throw std::runtime_error("Instance " + std::to_string(i+1) + ": " + e.what());
+            }
+        }
+        if (!redundant.empty())
+        {
+            std::string message = "No additional material at ";
+            message += redundant.size() == 1 ? "instance " : "instances ";
+            for (size_t i=0; i<redundant.size(); ++i)
+            {
+                if (i) message += ", ";
+                const auto first = redundant[i];
+                message += std::to_string(first);
+                while (i+1 < redundant.size() && redundant[i+1] == redundant[i]+1) ++i;
+                if (first != redundant[i]) message += "-" + std::to_string(redundant[i]);
+            }
+            warnings[py::int_(id)] = message + ". Overlapping material is counted once.";
+        }
+        if (redundant.size() + 1 < angles.size())
+            bind_pattern_planes(body.get(), original.get(), axis, angles, redundant, id, roles);
+        py::list result;
+        for (const auto& [key, role] : roles)
+        {
+            py::dict record;
+            record["source"] = key;
+            record["role"] = role;
+            result.append(record);
+        }
+        return result;
     }
 
     void apply(const py::dict& feature, const Frame& f, Axis axis, long copy_index = 0)
@@ -342,18 +522,21 @@ public:
         tag_tool(tool.get(), id, f, entities, linear, axis, extent, copy_index);
         const double before=body ? last_metrics["volume"].cast<double>():0;
         if(!body) body=std::move(tool);
-        else
-        {
-            SmBrep* result=nullptr;
-            status=subtract ? SmApiBooleanDifference(body.get(),tool.get(),result):SmApiBooleanUnion(body.get(),tool.get(),result);
-            if(status==SM_SUCCESS) tool.release();
-            check(status,"Feature Boolean");
-            if(result!=body.get()) throw std::runtime_error("Unexpected Boolean ownership.");
-        }
+        else merge_tool(body.get(), tool, subtract);
         last_metrics=validated_material(body.get());
         const double after=last_metrics["volume"].cast<double>();
         if((subtract && after>=before-1e-8) || (!subtract && after<=before+1e-8))
             throw std::runtime_error(subtract ? "The profile removes no material.":"The profile adds no material.");
+    }
+
+    static void merge_tool(SmBrep* target, BrepOwner& tool, bool subtract)
+    {
+        SmBrep* result = nullptr;
+        const auto status = subtract ? SmApiBooleanDifference(target, tool.get(), result)
+                                     : SmApiBooleanUnion(target, tool.get(), result);
+        if (status == SM_SUCCESS) tool.release();
+        check(status, "Feature Boolean");
+        if (result != target) throw std::runtime_error("Unexpected Boolean ownership.");
     }
 
     py::dict snapshot(py::dict* exported = nullptr, metrology::Topology* topology = nullptr) const
@@ -456,7 +639,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     struct PatternSeed { py::dict feature; Frame frame; Axis direction; long owner; };
     std::map<long, PatternSeed> seeds;
     std::map<long, long> feature_owners, sketch_owners;
-    py::dict frames, resolved_refs, input_bounds, regions, warnings, sources, role_maps;
+    py::dict frames, resolved_refs, input_bounds, regions, warnings, sources, role_maps, pattern_roles;
     auto source = [&](long feature) {
         const auto it = feature_owners.find(feature);
         if (it == feature_owners.end())
@@ -514,15 +697,20 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             }
             if (kind == "CircularPattern")
             {
-                const auto seed_it = seeds.find(item["seed_id"].cast<long>());
-                if (seed_it == seeds.end() || seed_it->second.owner != owner || !target.solid())
+                if (!target.solid()) throw std::runtime_error("The pattern needs an earlier solid in this body.");
+                const bool current = item["seed_id"].is_none();
+                const auto seed_it = current ? seeds.end() : seeds.find(item["seed_id"].cast<long>());
+                if (!current && (seed_it == seeds.end() || seed_it->second.owner != owner))
                     throw std::runtime_error("Choose an earlier Pad or Pocket in this body.");
-                const auto& seed = seed_it->second;
                 const auto count = item["instances"].cast<long>();
-                const auto spacing = item["spacing"].cast<double>();
-                if (count < 2 || count > 360 || !std::isfinite(spacing) || spacing == 0.
-                    || std::abs(spacing) * (count-1) >= 360.)
+                const auto angles = item["angles"].cast<std::vector<double>>();
+                if (count < 2 || count > 360 || angles.size() != static_cast<size_t>(count) || angles[0] != 0.)
                     throw std::runtime_error("Invalid circular pattern angle or count.");
+                const double direction = item["reverse"].cast<bool>() ? -1. : 1.;
+                for (long i = 1; i < count; ++i)
+                    if (!std::isfinite(angles[i]) || direction * (angles[i]-angles[i-1]) <= 0.
+                        || std::abs(angles[i]) >= 360.)
+                        throw std::runtime_error("Invalid circular pattern placement.");
                 const auto ref = item["axis_ref"].cast<py::dict>();
                 const auto type = ref["kind"].cast<std::string>();
                 Axis axis;
@@ -552,18 +740,25 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                         if (source(faces[1][0]) != solid)
                             throw std::runtime_error("Inconsistent axis reference.");
                     }
-                    axis = resolve_axis(item, false, seed.frame, frames, solid);
+                    axis = resolve_axis(item, false, Frame{}, frames, solid);
                 }
                 py::dict resolved;
                 resolved["o"] = axis.o;
                 resolved["d"] = axis.d;
                 resolved_refs[py::int_(id)] = resolved;
                 input_bounds[py::int_(id)] = target.bounds();
+                feature_owners.emplace(id, owner);
+                if (current)
+                {
+                    pattern_roles[py::int_(id)] = target.repeat_solid(item, axis, angles, warnings);
+                    continue;
+                }
+                const auto& seed = seed_it->second;
                 auto copy = seed.feature.attr("copy")().cast<py::dict>();
                 copy["id"] = id;
                 for (long i = 1; i < count; ++i)
                 {
-                    const auto rotate = [&](Point v) { return rotate_vector(v, axis.d, i*spacing*kPi/180.); };
+                    const auto rotate = [&](Point v) { return rotate_vector(v, axis.d, angles[i]*kPi/180.); };
                     const auto place = [&](Point p) { return add(axis.o, rotate(sub(p, axis.o))); };
                     const Frame f{place(seed.frame.o), rotate(seed.frame.u), rotate(seed.frame.v)};
                     const Axis direction{place(seed.direction.o), rotate(seed.direction.d)};
@@ -573,7 +768,6 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                         throw std::runtime_error("Instance " + std::to_string(i+1) + ": " + e.what());
                     }
                 }
-                feature_owners.emplace(id, owner);
                 continue;
             }
             if (kind == "Solid")
@@ -684,6 +878,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     result["boolean_warnings"] = warnings;
     result["boolean_sources"] = sources;
     result["boolean_role_maps"] = role_maps;
+    result["pattern_role_maps"] = pattern_roles;
     if (!export_bodies.empty()) result["exports"] = exports;
     if (PyCallable_Check(measure_pairs.ptr()) || py::len(measure_pairs))
     {

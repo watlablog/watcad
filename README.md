@@ -47,7 +47,7 @@ WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準�
 
 ### 以前のバージョンから更新する場合
 
-Circular Pattern、3D スプライン、サーフェス、計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
+Circular Pattern の不等ピッチと Body 全体の繰り返し、3D スプライン、サーフェス、計測ツール、ブーリアン演算、複数ソリッドの処理には新しいネイティブ拡張が必要です。以前のビルドを使っている場合は、
 WATCAD を閉じ、ソースの更新後に次のコマンドで一度再ビルドしてください。
 
 ```sh
@@ -79,6 +79,8 @@ uv sync --locked --extra gui --reinstall-package watcad
 | 部品を一から作る | `File > New Part` で `XY plane` を選んで `Sketch` を開始。[図解付きの作例](docs/manual/tutorial.md)へ |
 | 断面を取り出す | [Intersection](docs/manual/shape-operations.md) で 4 穴プレートの `PartBody` と高さ 5 mm の平面を指定し、`Preview` で外周と穴 4 つを確認 |
 | 補助平面を作る | 右端の [Plane](docs/manual/geometry.md) で `Offset from plane` を選択し、`XY plane` から 5 mm 離れた平面を作成。作った平面を選び `Sketch` を開始 |
+| 羽根の間隔を個別に変える | `Help > Samples > Impeller` の `CircularPattern.1` を開き、[Variable pitch](docs/manual/circular-pattern.md#羽根の間隔を個別に変える) をオンにして画面の角度値をダブルクリック |
+| 加工を別の Body に適用する | ツリーで [加工をコピー](docs/manual/body-copy.md#加工を別の部品で使う) して貼り付け先を選び、⌘V。パターンを Body に貼るとその立体全体を、Pocket に貼るとその切削を繰り返せます |
 | 加工履歴ごと別の部品にコピーする | サンプルのツリーで `PartBody` を選んで ⌘C。`File > New Part` で新しい部品を開き、⌘V |
 | 部品を組み立てる | ツリー最上段の**部品名**を選んで ⌘C。`File > New Product` で ⌘V。[Fix で固定し、別部品を組み付ける](docs/manual/assembly.md) |
 | 完成した立体だけをコピーする | コピー後、貼り付け先のツリーで部品名を右クリックし、[`Paste... > As Result`](docs/manual/body-copy.md) を選択 |

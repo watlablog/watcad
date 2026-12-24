@@ -1,4 +1,4 @@
-"""Body commands shared by all document windows in one workbench."""
+"""Part Design clipboard commands shared by all windows in one workbench."""
 
 from html import escape
 
@@ -56,6 +56,7 @@ class BodyCommands:
         self.window = window
         self.clipboard = self.source = self.component = None
         self.dialog = None
+        self.elements = self.workflow = None
         self.copy_action = window._action("Copy", self.copy, QKeySequence.StandardKey.Copy)
         self.paste_action = window._action("Paste", self.paste, QKeySequence.StandardKey.Paste)
         self.special_action = window._action("Paste Special...", lambda: self.paste(special=True))
@@ -81,16 +82,31 @@ class BodyCommands:
         return (w.history and w.can_switch() and not w.active_product and not w.part_tree.linked
                 and list(w.part_tree.keys()) == [("part", None)])
 
+    def _element_keys(self):
+        w = self.window
+        if not w.history or not w.can_switch() or w.active_product or w.part_tree.linked:
+            return ()
+        keys = w.part_tree.keys()
+        allowed = {"feature", "sketch", "group", "geometry", "plane", "measure", "measures", "body"}
+        if (not keys or all(k == "body" for k, _ in keys)
+                or any(k not in allowed or k == "body" and "pending" in w.history.document.body(i)
+                       for k, i in keys)):
+            return ()
+        if ("measures", None) in keys:
+            keys.remove(("measures", None))
+            keys.extend(("measure", m["id"]) for m in w.history.document.measures)
+        return tuple(dict.fromkeys(keys))
+
     def refresh(self):
         if self.window.active_product:
             self.copy_action.setEnabled(False)
             self.paste_action.setEnabled(bool(self.component and self.window.can_switch()))
             self.special_action.setEnabled(False)
             return
-        self.copy_action.setEnabled(bool(self._selection() or self._root()))
-        available = bool(self.clipboard and self.window.history and self.window.can_switch())
+        self.copy_action.setEnabled(bool(self._selection() or self._root() or self._element_keys()))
+        available = bool((self.clipboard or self.elements) and self.window.history and self.window.can_switch())
         self.paste_action.setEnabled(available)
-        self.special_action.setEnabled(available)
+        self.special_action.setEnabled(available and self.clipboard is not None)
 
     def _source_key(self):
         # A Finder duplicate can share a document UUID. A Save As can also
@@ -121,18 +137,37 @@ class BodyCommands:
         if self._root():
             from .productlinks import Reference
             self.component = Reference.capture(self.window.history)
-            self.clipboard = self.source = None
+            self.clipboard = self.source = self.elements = None
             self.refresh()
             self.window.statusBar().showMessage("Part copied. Paste into a Product to place an instance.")
             return
-        ids = self._selection()
+        if keys := self._element_keys():
+            from .elementcopy import capture
+            w = self.window
+            try:
+                clip = capture(w.history.document, w.history.snapshot, keys)
+            except (ValueError, RuntimeError) as error:
+                w.rebuild_warning.display(str(error), error=True, reopen=True)
+                return
+            if clip.keys and all(k == "body" for k, i in clip.keys):
+                self._copy_bodies(tuple(i for k, i in clip.keys))
+                return
+            self.clipboard = self.component = None
+            self.elements, self.source = clip, self._source_key()
+            self.refresh()
+            count = len(clip.keys)
+            w.statusBar().showMessage(f"Copied {count} element{'s' if count != 1 else ''}. Select a destination and paste.")
+            return
+        self._copy_bodies(self._selection())
+
+    def _copy_bodies(self, ids):
         if not ids:
             return
         w = self.window
         solids = tuple(i for i in ids if w.history.snapshot["bodies"][i]["metrics"])
 
         def copied(clipboard, warning):
-            self.component = None
+            self.component = self.elements = None
             self.clipboard, self.source = clipboard, self._source_key()
             self.refresh()
             if warning:
@@ -175,7 +210,16 @@ class BodyCommands:
             if not special and w.can_switch() and self.component:
                 w.active_product.paste(self.component)
             return
-        if not self.clipboard or not w.history or not w.can_switch():
+        if not w.history or not w.can_switch():
+            return
+        if self.elements:
+            from .elementpaste import paste_elements
+            try:
+                paste_elements(w, self.elements, self.source == self._source_key())
+            except (ValueError, RuntimeError, StopIteration) as exc:
+                w.rebuild_warning.display(str(exc) or "Select a compatible destination.", error=True, reopen=True)
+            return
+        if not self.clipboard:
             return
         after = self._anchor() if anchor is _CURRENT_SELECTION else anchor
         mode = "history"

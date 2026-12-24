@@ -9,8 +9,9 @@ import numpy as np
 
 from . import codehistory
 from .dependencies import DependencyGraph
-from .document import PartDocument, evaluate
+from .document import MEASURE_NAMES, PartDocument, evaluate
 from .external import CIRCLE_POINTS
+from .geohistory import group_body
 from .graphics import TOPOLOGY
 from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids, region_key
 from .references import LINEAR
@@ -63,12 +64,16 @@ def _members(document, ids):
     """Keep even unused sketches. Profiles shared by several features occur once."""
     sketches = [s for s in document.sketches if s.get("body_id", 0) in ids]
     features = [f for f in document.features if f.get("body_id", 0) in ids]
-    owned = {s["id"] for s in sketches}
-    styles = {k: v for k, v in document.appearance.items()
-              if k[1] in (owned if k[0] == "sketch" else ids)}
+    groups = [g for g in document.geometry_groups if group_body(document, "group", g["id"]) in ids]
+    gids = {g["id"] for g in groups}
+    geometry = [g for g in document.geometry_features if g["group_id"] in gids]
+    owned = ids | gids | {s["id"] for s in (*sketches, *geometry)}
+    styles = {k: v for k, v in document.appearance.items() if k[1] in owned}
     result = PartDocument(name=document.name, sketches=deepcopy(sketches), features=deepcopy(features),
                           next_id=document.next_id, bodies=deepcopy([b for b in document.bodies if b["id"] in ids]),
                           name_counters=document.name_counters.copy(), appearance=deepcopy(styles),
+                          geometry_groups=deepcopy(groups), geometry_features=deepcopy(geometry),
+                          active_geometry_group_id=groups[0]["id"] if groups else None,
                           order=document.order.copy(),
                           solids={f["solid_id"]: document.solids[f["solid_id"]] for f in features if "solid_id" in f})
     result.retain_order()
@@ -76,13 +81,31 @@ def _members(document, ids):
     return result
 
 
-def _links(graph, owner, snapshot):
+def _links(graph, owner, snapshot, geometry_owners):
     """The fallback is the resolved geometric input at the consuming history step."""
     seen = set()
-    for link in graph.parents(("body", owner), solid_history=True):
+    for link in graph.parents(("body", owner)):
         if link.source[0] in ("global", "plane"):
             continue
         entry, target = link.target
+        if entry == "geometry":
+            from .construction import isolate
+            # A primitive can freeze its evaluated definition. Never approximate
+            # a derived surface using display triangles.
+            if link.source[0] == "body":
+                parent = link.source[1]
+            elif link.source[0] == "geometry":
+                parent = geometry_owners.get(link.source[1])
+            else:
+                parent = graph.nodes[link.source].get("body_id", 0)
+            if parent == owner or (parent, target) in seen:
+                continue
+            seen.add((parent, target))
+            value = snapshot.get("geometries", {}).get(target)
+            yield parent, dict(id=f"{target}/geometry", kind="geometry", target=target,
+                               label=f"{graph.label(link.target)} · {link.role} from {graph.label(link.source)}",
+                               fallback=deepcopy(isolate(value)) if value else None, projection=None, frame=None)
+            continue
         # Boolean operands travel inside their root group. They are never
         # treated as axes or replaced by a detached geometric reference.
         if (entry != "sketch" and "sketch_id" not in graph.nodes[link.target]
@@ -110,7 +133,8 @@ def _links(graph, owner, snapshot):
                 ref = snapshot["resolved_refs"][target]
                 fallback = dict(kind="isolated", o=list(ref["o"]), d=list(ref["d"]))
         label = f"{graph.label(link.target)} · {link.role} from {graph.label(link.source)}"
-        yield (None if link.source[0] == "geometry" else graph.nodes[link.source].get("body_id", 0)), dict(
+        yield (geometry_owners.get(link.source[1]) if link.source[0] == "geometry"
+               else graph.nodes[link.source].get("body_id", 0)), dict(
             id=f"{target}/{kind}/{rid or 0}", kind=kind, target=target, label=label,
             fallback=deepcopy(fallback), projection=rid, frame=deepcopy(frame))
 
@@ -157,16 +181,8 @@ def _result(snapshot, owner, styles):
     return export["data"], appearance
 
 
-def capture(document, snapshot, ids):
-    """Freeze the selected bodies in tree order, independent of the open source file."""
-    ids = set(ids)
-    groups = _groups(document, ids)
-    members = {owner for group in groups.values() for owner in group}
-    source = _members(document, members)
-    if not ids or not ids <= members or any("pending" in b for b in source.bodies):
-        raise ValueError("Select one or more healthy bodies to copy.")
-    by_id = {b["id"]: b for b in source.bodies}
-    source.bodies = [by_id[i] for group in groups.values() for i in group]
+def _resolved_inputs(source, snapshot):
+    """Capture solved profiles and the roles used by downstream references."""
     for sketch in source.sketches:
         solved = snapshot.get("resolved_sketches", {}).get(sketch["id"])
         if solved:
@@ -177,11 +193,27 @@ def capture(document, snapshot, ids):
             feature["role_map"] = deepcopy(snapshot["role_maps"][feature["id"]])
         elif "tool_body_id" in feature:
             feature["role_map"] = deepcopy(snapshot["boolean_role_maps"][feature["id"]])
+        elif feature["kind"] == "CircularPattern" and feature["seed_id"] is None:
+            feature["role_map"] = deepcopy(snapshot["pattern_role_maps"][feature["id"]])
+
+
+def capture(document, snapshot, ids):
+    """Freeze the selected bodies in tree order, independent of the open source file."""
+    ids = set(ids)
+    groups = _groups(document, ids)
+    members = {owner for group in groups.values() for owner in group}
+    source = _members(document, members)
+    if not ids or not ids <= members or any("pending" in b for b in source.bodies):
+        raise ValueError("Select one or more healthy bodies to copy.")
+    by_id = {b["id"]: b for b in source.bodies}
+    source.bodies = [by_id[i] for group in groups.values() for i in group]
+    _resolved_inputs(source, snapshot)
     graph = DependencyGraph(document)
+    geometry_owners = {g["id"]: group_body(document, "geometry", g["id"]) for g in document.geometry_features}
     links, metrics, results = [], {}, {}
     for item in source.bodies:
         owner = item["id"]
-        links.extend(_links(graph, owner, snapshot))
+        links.extend(_links(graph, owner, snapshot, geometry_owners))
         values = snapshot["bodies"][owner]["metrics"]
         metrics[owner] = ({k: deepcopy(values[k]) for k in ("volume", "centroid", "bounds", "face_count")}
                           if values else None)
@@ -192,20 +224,60 @@ def capture(document, snapshot, ids):
     return BodyClipboard(source, groups, tuple(links), results, metrics)
 
 
-def _history(draft, source, bodies, *, repair=False, replacing=()):
+def _history(draft, source, bodies, *, repair=False, replacing=(), before=None,
+             parent_group=None, parent_body=None, loose_group=None, profiles=None, same_part=False):
     """Allocate in global history order, independently of the tree insertion point."""
     ids = dict(bodies)
+    profiles = profiles or {}
     by_id = {}
     legacy = {}
     draft.solids.update(source.solids)
     # Boolean-generated roles depend on the ordering of their parent tags.
     # Keep ID order stable even for an edit inserted before its consumer.
     prefix = draft.step_ids()
-    for original in sorted(source.sketches + source.features, key=lambda obj: obj["id"]):
+    # Body-owned ShapeSets are independent of solid order. Allocate every
+    # parent first, including cases where reparenting inverted the ID order.
+    for group in source.geometry_groups:
+        ids[group["id"]] = draft.allocate()
+    active = draft.active_geometry_group_id
+    for group in source.geometry_groups:
+        parent = group["parent_id"]
+        owner = group.get("body_id")
+        item = deepcopy(group)
+        name = item["name"]
+        if any(g["name"] == name for g in draft.geometry_groups):
+            name = draft._name("ShapeSet")
+        item.update(id=ids[group["id"]], name=name, parent_id=ids.get(parent, parent_group if owner is None else None))
+        item.pop("body_id", None)
+        if item["parent_id"] is None:
+            owner = bodies[owner] if owner is not None else parent_body
+            if owner is not None:
+                item["body_id"] = owner
+            elif draft.tree_order:
+                draft.tree_order.append(item["id"])
+        elif item["parent_id"] == parent_group:
+            parent = draft.group(parent_group)
+            if "child_order" in parent:
+                parent["child_order"].append(item["id"])
+        draft.geometry_groups.append(item)
+        by_id[group["id"]] = item
+    if active is None and source.geometry_groups:
+        draft.active_geometry_group_id = ids[source.geometry_groups[0]["id"]]
+    for original in sorted(source.sketches + source.features + source.geometry_features, key=lambda obj: obj["id"]):
         item = deepcopy(original)
         old = original["id"]
         by_id[old] = item
         item["id"] = ids[old] = draft.allocate()
+        if "group_id" in item:
+            item["group_id"] = ids.get(item["group_id"], loose_group)
+            if any(g["name"] == item["name"] for g in draft.geometry_features):
+                item["name"] = draft._name(item["kind"])
+            if item["group_id"] == loose_group:
+                group = draft.group(loose_group)
+                if "child_order" in group:
+                    group["child_order"].append(item["id"])
+            draft.geometry_features.append(item)
+            continue
         item["body_id"] = bodies[item.get("body_id", 0)]
         if not repair:
             item["name"] = draft._name(item.get("kind", "Sketch"))
@@ -221,9 +293,24 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
         else:
             draft.features.append(item)
 
-    draft.set_order(prefix + [ids[old] for old in source.step_ids()])
+    insert = prefix.index(before) if before is not None else len(prefix)
+    draft.set_order(prefix[:insert] + [ids[old] for old in source.step_ids()] + prefix[insert:])
+    for original in source.measures:
+        item = deepcopy(original)
+        item["id"] = ids[original["id"]] = draft.allocate()
+        item["name"] = draft._name(MEASURE_NAMES[item["kind"]])
+        draft.measures.append(item)
+        by_id[original["id"]] = item
     walls = {f["id"]: legacy[f["sketch_id"]] for f in source.features if f.get("sketch_id") in legacy}
     patterned = {f["id"]: f["seed_id"] for f in source.features if f.get("seed_id") in walls}
+
+    def entity_id(mapping, old):
+        # Fixed or broken annotations can outlive the original sketch curve.
+        # Reserve a missing local identity rather than rebinding a recycled
+        # foreign number to an unrelated new curve or sweep wall.
+        if old not in mapping:
+            mapping[old] = draft.allocate()
+        return mapping[old]
 
     def face(pair):
         fid, role = pair
@@ -233,12 +320,14 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
         wall = role >> 9 if fid in patterned else role
         if seed in walls and wall >= 1100:
             entity, segment = divmod(wall - 100, 1000)
-            wall = 100 + walls[seed][entity] * 1000 + segment
+            wall = 100 + entity_id(walls[seed], entity) * 1000 + segment
             role = (wall << 9) | (role & 511) if fid in patterned else wall
         return ids.get(fid, fid), role
 
     def topology(key):
-        if not key or key[0] == "geometry" or key[1] not in bodies:
+        if key and key[0] == "geometry":
+            return "geometry", ids.get(key[1], key[1])
+        if not key or key[1] not in bodies or not all(fid in ids for fid, _ in key[3]):
             return key
         kind, owner, shape, adjacent = key
         return kind, bodies[owner], shape, tuple(sorted(map(face, adjacent)))
@@ -249,24 +338,90 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
         return prefix + "/" + ",".join(f"{fid}:{role}" for fid, role in tags)
 
     def reference(ref):
+        if "geometry" in ref:
+            ref["geometry"] = ids.get(ref["geometry"], ref["geometry"])
         if ref.get("kind") == "center_axis":
-            target = ref["target"]
-            target["body"] = bodies.get(target["body"], target["body"])
-            target["key"][1] = sorted(list(face(pair)) for pair in target["key"][1])
+            remap_target(ref["target"])
         if "feature" in ref:
             ref["feature"], ref["role"] = face((ref["feature"], ref["role"]))
         if "faces" in ref:
             ref["faces"] = sorted(list(face(pair)) for pair in ref["faces"])
         if "sketch_id" in ref:
             sid = ref["sketch_id"]
-            ref["sketch_id"] = ids.get(sid, sid)
+            ref["sketch_id"] = ids.get(sid, profiles.get(sid, sid))
             if "entity_id" in ref and sid in legacy:
-                ref["entity_id"] = legacy[sid][ref["entity_id"]]
+                ref["entity_id"] = entity_id(legacy[sid], ref["entity_id"])
+
+    # Fixed annotations retain their original reading, even when the
+    # referenced element is not present in the destination. Reserve local
+    # IDs for these inert references to avoid binding a foreign identity.
+    tombstones = {}
+
+    def fixed_id(old):
+        if old in ids:
+            return ids[old]
+        if same_part:
+            return old
+        if old not in tombstones:
+            tombstones[old] = draft.allocate()
+        return tombstones[old]
+
+    copied_bodies = {b["id"] for b in source.bodies}
+
+    def remap_target(ref, fixed=False):
+        if "id" in ref:
+            old = ref["id"]
+            if ref["kind"] == "body" and old not in copied_bodies and not fixed:
+                return  # Partial histories do not include their owner Body.
+            ref["id"] = fixed_id(old) if fixed else ids.get(old, old)
+            if ref["kind"] == "sketch" and old in legacy:
+                role, eid = ref["ref"]
+                ref["ref"] = [role, entity_id(legacy[old], eid)]
+        elif "body" in ref:
+            tags = ref["key"][1] if "key" in ref else ()
+            if fixed:
+                ref["body"] = fixed_id(ref["body"])
+            elif all(fid in ids for fid, _ in tags):
+                ref["body"] = bodies.get(ref["body"], ref["body"])
+            if tags:
+                ref["key"][1] = sorted([fixed_id(fid), role] if fixed and fid not in ids else list(face((fid, role)))
+                                       for fid, role in tags)
+
+    def construction(value):
+        if isinstance(value, (tuple, list)):
+            for v in value:
+                construction(v)
+        elif isinstance(value, dict):
+            if value.get("kind") in ("face", "point", "edge") and "body" in value:
+                remap_target(value)
+            elif "sketch" in value:
+                old = value["sketch"]
+                value["sketch"] = ids.get(old, old)
+                if old in legacy and "entity" in value:
+                    value["entity"] = entity_id(legacy[old], value["entity"])
+            elif "geometry" in value and isinstance(value["geometry"], int):
+                value["geometry"] = ids.get(value["geometry"], value["geometry"])
+            elif "solid" in value:
+                if value["solid"] in copied_bodies:
+                    value["solid"] = bodies[value["solid"]]
+            else:
+                for v in value.values():
+                    construction(v)
 
     # Pending foreign references may have the very same numbers as local
     # members. Replacements belong to the destination, never remap them.
     for old, item in by_id.items():
-        if "support" in item:
+        if "parent_id" in item:
+            if "child_order" in item:
+                item["child_order"] = [ids[i] for i in item["child_order"]]
+        elif "group_id" in item:
+            construction(item["params"])
+        elif "modes" in item:
+            for target in item["targets"]:
+                remap_target(target, item["fixed"])
+            if "bodies" in item["result"]:
+                item["result"]["bodies"] = [fixed_id(i) for i in item["result"]["bodies"]]
+        elif "support" in item:
             if (old, None) not in replacing:
                 reference(item["support"])
             for rid, record in item.get("external_refs", {}).items():
@@ -288,11 +443,15 @@ def _history(draft, source, bodies, *, repair=False, replacing=()):
             for entry in item.get("role_map", ()):
                 entry["key"] = topology(entry["key"])
         elif "seed_id" in item:
-            item["seed_id"] = ids[item["seed_id"]]
-            if (old, None) not in replacing:
+            if item["seed_id"] is not None:
+                item["seed_id"] = ids[item["seed_id"]]
+            for record in item.get("role_map", ()):
+                record["source"] = list(face(record["source"]))
+            if (old, None) not in replacing and item["axis_ref"]:
                 reference(item["axis_ref"])
         elif "sketch_id" in item:
-            item["sketch_id"] = ids[item["sketch_id"]]
+            sid = item["sketch_id"]
+            item["sketch_id"] = profiles[sid] if sid in profiles else ids[sid]
             if (old, None) not in replacing:
                 reference(item.get("direction_ref") or item.get("axis_ref") or {})
     for key, props in source.appearance.items():
@@ -306,6 +465,8 @@ def _assign(target, issue, ref):
     kind = issue["kind"]
     if kind == "projection":
         target["external_refs"][issue["projection"]] = deepcopy(ref)
+    elif kind == "geometry":
+        target["params"] = deepcopy(ref)
     else:
         field = "support" if kind == "support" else kind + "_ref"
         target[field] = deepcopy(ref)
@@ -352,6 +513,10 @@ def _quarantine(draft, owner, members, clipboard, original, issues, failure):
     source = _members(draft, members)
     source.bodies.insert(0, dict(id=0, name="PartBody"))
     model, styles = encode_document(source)
+    # Pending Part format stores unresolved construction replay as an
+    # operation failure. Disallow silently relinking a foreign element ID.
+    issues = [dict(issue, kind="rebuild", fallback=None) if issue["kind"] == "geometry"
+              else issue for issue in issues]
     if not issues:
         issues.append(dict(id="rebuild", kind="rebuild", target=target, label=reason,
                            fallback=None, projection=None, frame=None))
@@ -366,11 +531,26 @@ def _quarantine(draft, owner, members, clipboard, original, issues, failure):
     draft.bodies = [b for b in draft.bodies if b["id"] not in members or b["id"] == owner]
     draft.sketches = [s for s in draft.sketches if s.get("body_id", 0) not in members]
     draft.features = [f for f in draft.features if f["body_id"] not in members]
-    # Pending members keep their own source until repair or conversion to Solid.
-    draft.source_versions = codehistory.transfer(draft, draft, exclude_bodies=members)
+    _remove_groups(draft, source)
     draft.retain_order()
     for key in source.appearance:
         draft.appearance.pop(key)
+
+
+def _remove_groups(draft, source):
+    """Discard a removed subtree's layout and its temporary script bindings."""
+    groups = {g["id"] for g in source.geometry_groups}
+    draft.geometry_groups = [g for g in draft.geometry_groups if g["id"] not in groups]
+    draft.geometry_features = [g for g in draft.geometry_features if g["group_id"] not in groups]
+    if draft.active_geometry_group_id in groups:
+        draft.active_geometry_group_id = draft.geometry_groups[0]["id"] if draft.geometry_groups else None
+    owners = {b["id"] for b in source.bodies if b["id"] != 0}
+    geometry = {g["id"] for g in source.geometry_features}
+    draft.source_versions = codehistory.transfer(draft, draft, exclude_bodies=owners, exclude_ids=groups | geometry)
+
+
+def _owner(doc, obj):
+    return group_body(doc, "geometry", obj["id"]) if "group_id" in obj else obj["body_id"]
 
 
 def _failed_item(draft, items, error):
@@ -397,7 +577,7 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots, 
         for source, issue in clipboard.links:
             if roots.get(source) in failures:
                 target = items[issue["target"]]
-                owner = origins[target["body_id"]]
+                owner = origins[_owner(draft, target)]
                 failures.setdefault(owner, ("A copied parent body needs repair.", target["id"]))
         if blocked != set(failures):
             continue
@@ -405,19 +585,20 @@ def _evaluate_paste(draft, clipboard, bodies, items, failures, tracking, roots, 
         for original, failure in failures.items():
             owner = bodies[original]
             members = {bodies[i] for i in clipboard.groups[original]}
-            issues = []
+            issues = {}
             for source, issue in clipboard.links:
                 target = items[issue["target"]]
-                if (target["body_id"] in members and roots.get(source) != original
+                if (_owner(draft, target) in members and roots.get(source) != original
                         and (source not in bodies or roots[source] in failures)):
-                    issues.append(dict(issue, target=target["id"]))
-            _quarantine(trial, owner, members, clipboard, original, issues, failure)
+                    issues[issue["id"]] = dict(issue, target=target["id"])
+            _quarantine(trial, owner, members, clipboard, original, list(issues.values()), failure)
         try:
             snapshot = evaluator(trial)
         except (ValueError, RuntimeError) as error:
-            active = (item for item in items.values() if origins[item["body_id"]] not in failures)
+            active = (item for item in items.values() if "parent_id" not in item
+                      and origins[_owner(draft, item)] not in failures)
             item = _failed_item(trial, list(active), error)
-            failures[origins[item["body_id"]]] = (str(error), item["id"])
+            failures[origins[_owner(draft, item)]] = (str(error), item["id"])
             continue
         for original, owner in bodies.items():
             root = roots[original]
@@ -476,18 +657,18 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
             continue
         target = items[issue["target"]]
         if same_part and not isolate:
-            tracking.add(origins[target["body_id"]])
+            tracking.add(origins[_owner(draft, target)])
         elif isolate and issue["fallback"] is not None:
             _assign(target, issue, issue["fallback"])
         else:
             reason = "No isolated geometry is available." if isolate else "Missing external reference."
-            failures[origins[target["body_id"]]] = (reason, target["id"])
+            failures[origins[_owner(draft, target)]] = (reason, target["id"])
     # A live parent can legitimately change between Copy and Paste. Its
     # downstream bodies must follow the new geometry rather than the old volume.
     if tracking:
         while True:
             count = len(tracking)
-            tracking.update(origins[items[i["target"]]["body_id"]]
+            tracking.update(origins[_owner(draft, items[i["target"]])]
                             for s, i in clipboard.links if roots.get(s) in tracking)
             if len(tracking) == count:
                 break

@@ -213,6 +213,23 @@ def _schema_version(model, operations, validation):
         return ("CircularPattern" in definition["name_counters"]
                 or any(f["kind"] == "CircularPattern" for f in definition["features"]))
 
+    def extended_pattern(item):
+        # Updates in the change log only contain fields which changed.
+        return item and ("variable_pitch" in item or "pitches" in item
+                         or ("seed_id" in item and item["seed_id"] is None))
+
+    def extended_pending(item):
+        if not item or "pending" not in item:
+            return False
+        definition = item["pending"]["model"]
+        return ("geometry_groups" in definition or
+                any(extended_pattern(f) for f in definition["features"]))
+
+    if (any(extended_pattern(f) for f in model["features"]) or any(extended_pending(b) for b in model["bodies"])
+            or any(extended_pattern(item) if t["kind"] == "feature" else extended_pending(item)
+                   for op in operations for t in op["targets"] if t["kind"] in ("feature", "body")
+                   for item in (t["before"], t["after"]))):
+        return 9
     if (patterns(model) or any(patterns(b["pending"]["model"]) for b in model["bodies"] if "pending" in b)
             or any(item and item.get("kind") == "CircularPattern"
                    for op in operations for t in op["targets"] if t["kind"] == "feature"

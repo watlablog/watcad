@@ -65,7 +65,7 @@ Sketcherでは `Exit Sketcher`、加工パネルでは `OK` で先に確定し�
 
 **ファイルを渡す前に**、変更記録には過去の寸法や削除した要素の情報も残る点を確認してください。完成形だけを使うには、新規部品に [As Result](body-copy.md#履歴と結果を選ぶ) で貼り付けて保存します。貼り付け先で行った操作はその部品の変更記録に残ります。
 
-**旧版との互換性**　現在のWATCADは `.watPart` の形式1〜8を読み込めます。保存時は履歴や変更記録に応じて形式を選びます。結果ソリッドや修復待ちのBodyには形式2以上、[ブーリアン演算](boolean.md)、負のBody、複数ソリッドなどには形式3以上、計測またはその変更記録には形式4以上、[Pythonコードとその履歴](python.md)には形式5以上、[ShapeSet と点・線・面](geometry.md)やその変更記録には形式6以上を使います。[ShapeSet 内の表示順の指定](shapeset-management.md)、投影・交線・境界抽出、拡張した Extract、Join・Split・Trim などには形式7以上を使います。[Circular Pattern](circular-pattern.md) やその変更記録を含む場合は形式8です。旧版で開く必要がある場合は編集前のファイルも残してください。
+**旧版との互換性**　現在のWATCADは `.watPart` の形式1〜9を読み込めます。保存時は履歴や変更記録に応じて形式を選びます。結果ソリッドや修復待ちのBodyには形式2以上、[ブーリアン演算](boolean.md)、負のBody、複数ソリッドなどには形式3以上、計測またはその変更記録には形式4以上、[Pythonコードとその履歴](python.md)には形式5以上、[ShapeSet と点・線・面](geometry.md)やその変更記録には形式6以上を使います。[ShapeSet 内の表示順の指定](shapeset-management.md)、投影・交線・境界抽出、拡張した Extract、Join・Split・Trim などには形式7以上を使います。[Circular Pattern](circular-pattern.md) は形式8以上、不等ピッチ、Current Solid、ShapeSet を含む修復待ちの Body やそれらの変更記録は形式9を使います。旧版で開く必要がある場合は編集前のファイルも残してください。
 
 AI や Python Console で確定したコードは、コメントを含めて部品ファイルに入ります。配布前に `Properties > Source Code` で内容を確認してください。コードを添えずに形状だけを渡す場合は、新規部品に `As Result` で貼り付けて保存します。保存済みのコードは開いたときに自動実行されません。
 

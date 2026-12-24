@@ -40,9 +40,9 @@ class DressUpCommand:
         self.view = window.viewport
         self.ready = False
 
-    def start(self, kind, identifier):
+    def start(self, kind, identifier, *, pasted=None):
         w = self.window
-        draft = w.draft_document = w.history.draft()
+        draft = w.draft_document = w.history.draft() if pasted is None else pasted
         skipped = ""
         if identifier is None:
             self.feature = draft.add_dress_up(kind, body_id=w.active_body_id)
@@ -51,6 +51,8 @@ class DressUpCommand:
             skipped = _initial_targets(self.view.snapshot, self.feature, w.part_selection.items)
         else:
             self.feature = next(f for f in draft.features if f["id"] == identifier)
+            if pasted is not None and not self.feature["targets"]:
+                skipped = _initial_targets(self.view.snapshot, self.feature, w.part_selection.items)
         w._reveal_target(self.feature)
         self.view.select(None)
         w._saved_mode = self.view.mode

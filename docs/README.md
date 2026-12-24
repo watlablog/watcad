@@ -38,10 +38,10 @@
 | 10　<img src="assets/icons/pad.png" alt="Pad" width="26"> <img src="assets/icons/pocket.png" alt="Pocket" width="26"> [Pad / Pocket](manual/pad-pocket.md) | 厚さを付ける、止まり穴と貫通穴を作る、押し出し方向を変える |
 | 11　<img src="assets/icons/shaft.png" alt="Shaft" width="26"> <img src="assets/icons/groove.png" alt="Groove" width="26"> [Shaft / Groove](manual/shaft-groove.md) | 回転軸を選び、段付き軸と溝を作る |
 | 12　<img src="assets/icons/edgefillet.png" alt="Edge Fillet" width="26"> <img src="assets/icons/chamfer.png" alt="Chamfer" width="26"> [Edge Fillet / Chamfer](manual/fillet-chamfer.md) | 複数の辺を丸める、角度や2方向の長さで面取りする |
-| 12a　<img src="assets/icons/circularpattern.png" alt="Circular Pattern" width="26"> [円形パターン](manual/circular-pattern.md) | 1 枚の羽根や 1 個の穴を軸の周りに繰り返す |
+| 12a　<img src="assets/icons/circularpattern.png" alt="Circular Pattern" width="26"> [円形パターン](manual/circular-pattern.md) | 加工や Body 全体を軸の周りに並べる、3D 寸法で不等ピッチを設定する |
 | 13　<img src="assets/icons/body.png" alt="Body" width="26"> [複数の Body](manual/bodies.md) | 作図先を切り替え、別の Body の上面やエッジを使う |
 | 14　<img src="assets/icons/uniontrim.png" alt="Union Trim" width="26"> [ブーリアン演算](manual/boolean.md) | Body を足す・引く、交差した部分を残す、離れた立体や空洞を取り除く |
-| 15　[Body のコピーと貼り付け](manual/body-copy.md) | 別の部品に履歴付きで貼る、結果の立体だけを使う、失われた参照を修復する |
+| 15　[ツリーの要素をコピーして貼り付ける](manual/body-copy.md) | 加工、Sketch、ShapeSet、計測を再利用する、Body を複製して参照を修復する |
 | 16　[依存関係と削除](manual/dependencies.md) | Parents/Children で参照を調べ、削除や切り離しの影響を判断する |
 
 ## 見直す・残す・比較する

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidgetItem
 
 from .booleanui import MULTIPLE
 from .chrome import TreeInsertion, tool_icon
+from .document import PartDocument
 from .geometryicons import geometry_icon
 from .geometryview import visible as geometry_visible
 from .measurepanel import measure_icon
@@ -62,7 +63,8 @@ def _pending_rows(parent, body):
         ident = obj["id"]
         key = "pending", (body["id"], ident)
         entries = issues.get(ident, ())
-        item = _row(parent, key, obj["name"], icon or obj.get("kind", "Sketch"), error=bool(entries or blocked))
+        item = _row(parent, key, obj["name"])
+        item.setIcon(0, geometry_icon(icon or obj.get("kind", "Sketch"), error=bool(entries or blocked)))
         item.setToolTip(0, pending["message"] if entries else "Waiting for the body to be repaired.")
         for issue in entries:
             child = _row(item, key, "Missing " + issue["kind"].title(), "Isolated", error=True)
@@ -86,6 +88,20 @@ def _pending_rows(parent, body):
     for sid, sketch in sketches.items():
         if sid not in used:
             member(rows[sketch["body_id"]], sketch)
+    # Keep the source tree readable while the copied geometry is unavailable.
+    # Its temporary IDs must stay out of the live document's selection map.
+    if model.get("geometry_groups"):
+        local = PartDocument(geometry_groups=model["geometry_groups"], geometry_features=model["geometry_features"])
+        todo = [(member(rows[g["body_id"]], g, icon="ShapeSet"), g["id"])
+                for g in local.geometry_groups if "body_id" in g]
+        while todo:
+            row, group_id = todo.pop()
+            for key, ident in local.group_children(group_id):
+                if key == "group":
+                    todo.append((member(row, local.group(ident), icon="ShapeSet"), ident))
+                else:
+                    member(row, local.geometry(ident))
+            row.setExpanded(True)
 
 
 class PartTree(QObject):
@@ -652,7 +668,10 @@ class PartTree(QObject):
         commands = w.body_commands
         if commands.copy_action.isEnabled():
             menu.addAction(commands.copy_action)
-        if single and kind in ("part", "body"):
+        if single and commands.elements and not pending and kind in (
+                "part", "body", "feature", "sketch", "group", "geometry", "plane", "measure", "measures"):
+            menu.addAction(commands.paste_action)
+        elif single and kind in ("part", "body"):
             paste = menu.addAction("Paste...", lambda: commands.paste(special=True, anchor=ident))
             paste.setEnabled(commands.paste_action.isEnabled())
         if not single and all(k in ("group", "geometry") for k, _ in keys):

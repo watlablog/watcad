@@ -94,6 +94,18 @@ def _reference_type(ref, kind, document):
     return kind
 
 
+def accepts_reference(command, method, key, kind):
+    if key == "curve" and command == "Point" and method == "center":
+        return kind in ("circle", "arc", "edge", "face", "surface", "sketch")
+    if key == "surface" and command == "Extract":
+        return kind in ("face", "surface")
+    if key == "elements" and command == "Join" and kind == "point":
+        return False
+    if key == "cutter" and command == "Trim" and kind in ("point", "plane"):
+        return False
+    return kind in _TYPES.get(key, "").split() or (kind == "sketch" and key == "curve")
+
+
 class GeometryPanel(QDialog):
     """Edit a disposable feature, leaving history and nested drafts to the controller."""
 
@@ -571,15 +583,7 @@ class GeometryPanel(QDialog):
         return self.target in ("center", "origin", "point", "points")
 
     def _accepts(self, key, kind):
-        if key == "curve" and self.kind == "Point" and self.method.currentData() == "center":
-            return kind in ("circle", "arc", "edge", "face", "surface", "sketch")
-        if key == "surface" and self.kind == "Extract":
-            return kind in ("face", "surface")
-        if key == "elements" and self.kind == "Join" and kind == "point":
-            return False
-        if key == "cutter" and self.kind == "Trim" and kind in ("point", "plane"):
-            return False
-        return kind in _TYPES[key].split() or (kind == "sketch" and key == "curve")
+        return accepts_reference(self.kind, self.method.currentData(), key, kind)
 
     def preselect(self, selections):
         """Infer common definition types once, before the user chooses a Type."""

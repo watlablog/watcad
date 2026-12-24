@@ -414,7 +414,7 @@ class SketchDisplay(QObject):
         if self.window.state != "FeatureDefinition" or panel is None:
             return
         sid = panel.sketch.currentData()
-        if sid is not None:
+        if sid is not None and sid in self.items:
             self.select(sid)
         elif self.selected is not None:
             self.view.select(None)
@@ -422,7 +422,7 @@ class SketchDisplay(QObject):
     def pick(self, x, y):
         window = self.window
         if not self.actors or window.busy or window.state not in (
-                "Idle", "FeatureDefinition", "PatternDefinition", "Measuring", "GeometryDefinition"):
+                "Idle", "FeatureDefinition", "PatternDefinition", "Measuring", "GeometryDefinition", "Repairing"):
             return None
         view = self.view
         if window.state == "Idle" and view.mode != "all":

@@ -93,172 +93,8 @@ def highlight_isolated(window, slot):
     _draw(window.viewport, issue, window.history.document)
 
 
-class RepairDialog(QDialog):
-    """Remain modeless for 3D picking. Only OK can commit a validated result."""
-
-    def __init__(self, window, body_id, slot):
-        super().__init__(window, Qt.WindowType.Tool)
-        self.owner, self.body_id = window, body_id
-        body = window.history.document.body(body_id)
-        self.pending = body.get("pending")
-        self.document = (decode_pending(self.pending["model"], self.pending["appearance"])
-                         if self.pending else window.history.document)
-        self.issues = self.pending["issues"] if self.pending else [_fixed(window, slot)]
-        self.replacements = {}
-        self.preview = None
-        self.picking = self.result = self.auto = False
-        self.setWindowTitle("Repair References" if self.pending else "Replace Reference")
-        self.setMinimumWidth(395)
-        layout = QVBoxLayout(self)
-        title = QLabel(body["name"])
-        title.setTextFormat(Qt.TextFormat.PlainText)
-        title.setStyleSheet("font-weight: bold;")
-        layout.addWidget(title)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Element", "Reference", "Status"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setColumnWidth(0, 110)
-        self.tree.setColumnWidth(1, 100)
-        self.tree.setMaximumHeight(155)
-        names = {}
-        grouped = self.pending and len(self.document.bodies) > 2
-        if grouped:
-            self.setMinimumWidth(455)
-            self.tree.setColumnWidth(0, 178)
-        for obj in self.document.features + self.document.sketches:
-            prefix = self.document.body(obj["body_id"])["name"] + " / " if grouped else ""
-            names[obj["id"]] = prefix + obj["name"]
-        for issue in self.issues:
-            name = names.get(issue["target"], issue["label"].split(" · ")[0])
-            row = QTreeWidgetItem(self.tree, [name, issue["kind"].title(), "Missing" if self.pending else "Isolated"])
-            row.setToolTip(0, issue["label"])
-            row.setToolTip(1, issue["label"])
-            if self.pending:
-                row.setForeground(2, QColor("#d64036"))
-        self.tree.setCurrentItem(self.tree.topLevelItem(0))
-        layout.addWidget(self.tree)
-        self.detail = QLabel()
-        self.message = QLabel()
-        for label in (self.detail, self.message):
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            layout.addWidget(label)
-        self.message.setStyleSheet("color: #c13326;")
-        self.message.setText(self.pending["message"] if self.pending else "")
-        self.choices = QComboBox()
-        self.choices.activated.connect(self._choose)
-        layout.addWidget(self.choices)
-
-        def line():
-            row = QHBoxLayout()
-            layout.addLayout(row)
-            return row
-
-        def button(row, title, action):
-            b = QPushButton(title)
-            b.setAutoDefault(False)
-            b.clicked.connect(action)
-            row.addWidget(b)
-            return b
-
-        row = line()
-        self.replace = button(row, "Replace Reference", self.begin_pick)
-        self.isolate = button(row, "Isolate", self._isolate)
-        row = line()
-        self.retry = button(row, "Auto Repair", self._auto)
-        self.convert = button(row, "Convert to Result", self._result)
-        for b in (self.isolate, self.retry, self.convert):
-            b.setVisible(bool(self.pending))
-        self.convert.setEnabled(bool(self.pending and self.pending["result"]))
-        row = line()
-        self.show_preview = button(row, "Preview", lambda: self.evaluate(False))
-        self.ok = button(row, "OK", lambda: self.evaluate(True))
-        self.ok.setDefault(True)
-        self.cancel = button(row, "Cancel", self.reject)
-        self.tree.currentItemChanged.connect(self._row)
-        self._buttons()
-
-    @property
-    def issue(self):
-        return self.issues[self.tree.indexOfTopLevelItem(self.tree.currentItem())]
-
-    def start(self):
-        self._row()
-        if not self.pending:
-            self.begin_pick()
-
-    def _buttons(self):
-        busy = self.owner.busy
-        ready = self.result or all(i["kind"] == "rebuild" or i["id"] in self.replacements
-                                   or self.auto and i["fallback"] is not None for i in self.issues)
-        self.tree.setEnabled(not busy)
-        self.replace.setEnabled(not busy and self.issue["kind"] != "rebuild")
-        self.isolate.setEnabled(not busy and self.issue["fallback"] is not None)
-        self.retry.setEnabled(not busy)
-        self.convert.setEnabled(not busy and bool(self.pending and self.pending["result"]))
-        self.choices.setEnabled(not busy and self.picking)
-        self.ok.setEnabled(ready and not busy)
-        self.show_preview.setEnabled(ready and not busy)
-
-    def _busy(self, busy):
-        self.owner._set_busy(busy)
-        self._buttons()
-
-    def _show(self, snapshot):
-        w = self.owner
-        with _sync(w):
-            w._show_snapshot(snapshot)
-            w.sketch_display.refresh()
-
-    def _row(self, *_):
-        self.picking = False
-        issue = self.issue
-        self.choices.hide()
-        if not self.result:
-            self.detail.setText(issue["label"])
-        self.detail.setToolTip(describe(issue["fallback"]) if issue["fallback"] else "")
-        if self.preview is None:
-            _draw(self.owner.viewport, issue, self.document)
-        self._buttons()
-        self.owner._prompt()
-
-    def prompt(self):
-        if not self.picking:
-            return "Select a reference to replace or isolate. Preview the result and choose OK."
-        return {
-            "support": "Pick a planar face or a reference plane.",
-            "direction": "Pick a plane, planar face, line or straight edge, or choose an axis.",
-            "axis": "Pick a line or straight edge, or choose an axis from the list.",
-            "projection": "Pick a compatible point, vertex, curve or edge. For a center, select a circle or arc.",
-        }[self.issue["kind"]]
-
-    def begin_pick(self):
-        if self.owner.busy or self.issue["kind"] == "rebuild":
-            return
-        self.preview = None
-        self.result = False
-        self.picking = True
-        self.message.clear()
-        w = self.owner
-
-        def ready(snapshot, error):
-            self._busy(False)
-            if error:
-                self.message.setText(str(error))
-                self.picking = False
-                self._buttons()
-                return
-            self._show(snapshot)
-            self._options()
-            self._buttons()
-            self.detail.setText(self.prompt())
-            w._prompt()
-        if self.pending:
-            ready(w.history.snapshot, None)
-        else:
-            # An isolated input in a live feature may only bind to its prefix.
-            self._busy(True)
-            w.kernel.submit(w.history.document.before_feature(self.issue["target"]), ready)
+class ReferencePicker(QDialog):
+    """Shared typed picks for sketch supports, projections, axes and directions."""
 
     def _options(self):
         self.choices.clear()
@@ -424,6 +260,174 @@ class RepairDialog(QDialog):
             self.message.setText(self.prompt())
         except ValueError as exc:
             self.message.setText(str(exc))
+
+
+class RepairDialog(ReferencePicker):
+    """Remain modeless for 3D picking. Only OK can commit a validated result."""
+
+    def __init__(self, window, body_id, slot):
+        super().__init__(window, Qt.WindowType.Tool)
+        self.owner, self.body_id = window, body_id
+        body = window.history.document.body(body_id)
+        self.pending = body.get("pending")
+        self.document = (decode_pending(self.pending["model"], self.pending["appearance"])
+                         if self.pending else window.history.document)
+        self.issues = self.pending["issues"] if self.pending else [_fixed(window, slot)]
+        self.replacements = {}
+        self.preview = None
+        self.picking = self.result = self.auto = False
+        self.setWindowTitle("Repair References" if self.pending else "Replace Reference")
+        self.setMinimumWidth(395)
+        layout = QVBoxLayout(self)
+        title = QLabel(body["name"])
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setStyleSheet("font-weight: bold;")
+        layout.addWidget(title)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Element", "Reference", "Status"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setColumnWidth(0, 110)
+        self.tree.setColumnWidth(1, 100)
+        self.tree.setMaximumHeight(155)
+        names = {}
+        grouped = self.pending and len(self.document.bodies) > 2
+        if grouped:
+            self.setMinimumWidth(455)
+            self.tree.setColumnWidth(0, 178)
+        for obj in self.document.features + self.document.sketches:
+            prefix = self.document.body(obj["body_id"])["name"] + " / " if grouped else ""
+            names[obj["id"]] = prefix + obj["name"]
+        for issue in self.issues:
+            name = names.get(issue["target"], issue["label"].split(" · ")[0])
+            row = QTreeWidgetItem(self.tree, [name, issue["kind"].title(), "Missing" if self.pending else "Isolated"])
+            row.setToolTip(0, issue["label"])
+            row.setToolTip(1, issue["label"])
+            if self.pending:
+                row.setForeground(2, QColor("#d64036"))
+        self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        layout.addWidget(self.tree)
+        self.detail = QLabel()
+        self.message = QLabel()
+        for label in (self.detail, self.message):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            layout.addWidget(label)
+        self.message.setStyleSheet("color: #c13326;")
+        self.message.setText(self.pending["message"] if self.pending else "")
+        self.choices = QComboBox()
+        self.choices.activated.connect(self._choose)
+        layout.addWidget(self.choices)
+
+        def line():
+            row = QHBoxLayout()
+            layout.addLayout(row)
+            return row
+
+        def button(row, title, action):
+            b = QPushButton(title)
+            b.setAutoDefault(False)
+            b.clicked.connect(action)
+            row.addWidget(b)
+            return b
+
+        row = line()
+        self.replace = button(row, "Replace Reference", self.begin_pick)
+        self.isolate = button(row, "Isolate", self._isolate)
+        row = line()
+        self.retry = button(row, "Auto Repair", self._auto)
+        self.convert = button(row, "Convert to Result", self._result)
+        for b in (self.isolate, self.retry, self.convert):
+            b.setVisible(bool(self.pending))
+        self.convert.setEnabled(bool(self.pending and self.pending["result"]))
+        row = line()
+        self.show_preview = button(row, "Preview", lambda: self.evaluate(False))
+        self.ok = button(row, "OK", lambda: self.evaluate(True))
+        self.ok.setDefault(True)
+        self.cancel = button(row, "Cancel", self.reject)
+        self.tree.currentItemChanged.connect(self._row)
+        self._buttons()
+
+    @property
+    def issue(self):
+        return self.issues[self.tree.indexOfTopLevelItem(self.tree.currentItem())]
+
+    def start(self):
+        self._row()
+        if not self.pending:
+            self.begin_pick()
+
+    def _buttons(self):
+        busy = self.owner.busy
+        ready = self.result or all(i["kind"] == "rebuild" or i["id"] in self.replacements
+                                   or self.auto and i["fallback"] is not None for i in self.issues)
+        self.tree.setEnabled(not busy)
+        self.replace.setEnabled(not busy and self.issue["kind"] != "rebuild")
+        self.isolate.setEnabled(not busy and self.issue["fallback"] is not None)
+        self.retry.setEnabled(not busy)
+        self.convert.setEnabled(not busy and bool(self.pending and self.pending["result"]))
+        self.choices.setEnabled(not busy and self.picking)
+        self.ok.setEnabled(ready and not busy)
+        self.show_preview.setEnabled(ready and not busy)
+
+    def _busy(self, busy):
+        self.owner._set_busy(busy)
+        self._buttons()
+
+    def _show(self, snapshot):
+        w = self.owner
+        with _sync(w):
+            w._show_snapshot(snapshot)
+            w.sketch_display.refresh()
+
+    def _row(self, *_):
+        self.picking = False
+        issue = self.issue
+        self.choices.hide()
+        if not self.result:
+            self.detail.setText(issue["label"])
+        self.detail.setToolTip(describe(issue["fallback"]) if issue["fallback"] else "")
+        if self.preview is None:
+            _draw(self.owner.viewport, issue, self.document)
+        self._buttons()
+        self.owner._prompt()
+
+    def prompt(self):
+        if not self.picking:
+            return "Select a reference to replace or isolate. Preview the result and choose OK."
+        return {
+            "support": "Pick a planar face or a reference plane.",
+            "direction": "Pick a plane, planar face, line or straight edge, or choose an axis.",
+            "axis": "Pick a line or straight edge, or choose an axis from the list.",
+            "projection": "Pick a compatible point, vertex, curve or edge. For a center, select a circle or arc.",
+        }[self.issue["kind"]]
+
+    def begin_pick(self):
+        if self.owner.busy or self.issue["kind"] == "rebuild":
+            return
+        self.preview = None
+        self.result = False
+        self.picking = True
+        self.message.clear()
+        w = self.owner
+
+        def ready(snapshot, error):
+            self._busy(False)
+            if error:
+                self.message.setText(str(error))
+                self.picking = False
+                self._buttons()
+                return
+            self._show(snapshot)
+            self._options()
+            self._buttons()
+            self.detail.setText(self.prompt())
+            w._prompt()
+        if self.pending:
+            ready(w.history.snapshot, None)
+        else:
+            # An isolated input in a live feature may only bind to its prefix.
+            self._busy(True)
+            w.kernel.submit(w.history.document.before_feature(self.issue["target"]), ready)
 
     def _isolate(self):
         self.assign(self.issue["fallback"], "Isolated")

@@ -96,3 +96,32 @@ def test_edit_blades_and_pitch_keeps_clearance_and_shaft_reference(fan, count, p
     assert axes[0][1] - r.max() == pytest.approx(2., abs=.01)
     blade_z = points[r > 13.5001, 2] + 14.
     assert blade_z.min() > 3. and blade_z.max() < 25.
+
+
+def test_copy_impeller_pattern_to_entire_bracket(fan, tmp_path):
+    from watcad.document import History
+    from watcad.elementcopy import capture, prepare
+    from watcad.partfile import load_history, save_candidate
+    from test_bodyfile import VIEW
+
+    _, parts = fan
+    models = {part.name: (part, snap) for part, snap, pose in parts.values()}
+    rotor, initial = models["Impeller"]
+    bracket, before = models["Fan Bracket"]
+    pattern = rotor.features[-1]
+    clip = capture(rotor, initial, [("feature", pattern["id"])])
+    plan = prepare(bracket, clip, target=("body", 0))
+    repeated = plan.draft.features[-1]
+    assert repeated["seed_id"] is None and repeated["instances"] == 7
+    assert len(plan.draft.sketches) == len(bracket.sketches)
+    history = History(bracket, before)
+    result = evaluate(plan.draft)
+    metrics = result["metrics"]
+    assert metrics["valid"] and metrics["manifold"] and metrics["solid_count"] == 1
+    assert before["metrics"]["volume"] < metrics["volume"] < 7 * before["metrics"]["volume"]
+    history.commit(plan.draft, result)
+    path = tmp_path / "Bracket Pattern.watPart"
+    save_candidate(history, path, VIEW, None)
+    opened, _ = load_history(path)
+    assert opened.document.features[-1]["seed_id"] is None
+    assert opened.snapshot["metrics"]["volume"] == pytest.approx(metrics["volume"])

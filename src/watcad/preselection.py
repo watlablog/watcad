@@ -88,7 +88,7 @@ class Preselection(QObject):
         if item is not None:
             key = item.data(0, Qt.ItemDataRole.UserRole)
             if self.window.pattern_command:
-                return key if key[0] in ("geometry", "feature") else None
+                return key if key[0] in ("geometry", "feature", "body") else None
             if key[0] in ("plane", "geometry") or (self.window.state == "Idle" and key[0] in ("feature", "sketch", "body")):
                 return key
 

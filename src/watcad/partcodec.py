@@ -476,10 +476,22 @@ def _feature(feature, ranks):
     _require(type(feature["reverse"]) is bool)
     _number(feature["angle"])
     if kind == "CircularPattern":
-        from .pattern import spacing
-        _fields(feature, base + "seed_id axis_ref instances mode")
-        _integer(feature["seed_id"])
-        spacing(feature)
+        from .pattern import intervals
+        _fields(feature, base + "seed_id axis_ref instances mode", "variable_pitch pitches role_map")
+        if feature["seed_id"] is not None:
+            _integer(feature["seed_id"])
+            _require("role_map" not in feature)
+        sources, roles = set(), set()
+        for record in _array(feature.get("role_map", [])):
+            _fields(record, "source role")
+            source = tuple(map(_integer, _array(record["source"], 2)))
+            role = _integer(record["role"])
+            _require(source[0] in ranks and ranks[source[0]] < ranks[feature["id"]]
+                     and source not in sources and role not in roles and role < 1 << 54,
+                     "Invalid circular pattern face mapping.")
+            sources.add(source)
+            roles.add(role)
+        intervals(feature)
         axis = feature["axis_ref"]
         if axis["kind"] == "center_axis":
             _fields(axis, "kind target")
@@ -564,7 +576,7 @@ def decode_result_appearance(appearance):
     return document.appearance
 
 
-def _issue(issue, sketches, features, owner):
+def _issue(issue, sketches, features, owner, geometry):
     _fields(issue, "id kind target label fallback projection frame")
     _name(issue["id"])
     _name(issue["label"])
@@ -592,7 +604,7 @@ def _issue(issue, sketches, features, owner):
             _reference(fallback)
     else:
         _require(kind == "rebuild" and fallback is None
-                 and (target == owner or target in sketches or target in features))
+                 and (target == owner or target in sketches or target in features or target in geometry))
 
 
 def _pending(body):
@@ -611,12 +623,22 @@ def _pending(body):
     local._check_operands(ranks, members)
     sketches = {s["id"]: s for s in local.sketches}
     features = {f["id"]: f for f in local.features}
+    geometry = {g["id"] for g in local.geometry_features}
+    groups = {g["id"] for g in local.geometry_groups}
+    if geometry or groups:
+        # The input geometry can refer to missing objects while awaiting
+        # repair. The *ownership* tree must nevertheless be complete.
+        from .geohistory import group_body
+        _require(local.active_geometry_group_id in groups)
+        _require(all(group_body(local, "group", i) in members for i in groups))
+        _require(all(g["parent_id"] is None or "body_id" not in g for g in local.geometry_groups))
+        _require(all(g["group_id"] in groups for g in local.geometry_features))
     _require(all(item.get("body_id") in members and item["body_id"] < item["id"]
                  for item in (*local.sketches, *local.features)))
     # Incomplete references may point outside this group. Input profiles
     # and dress-up targets, however, are always local to their own body.
     for feature in local.features:
-        if feature["kind"] == "CircularPattern":
+        if feature["kind"] == "CircularPattern" and feature["seed_id"] is not None:
             seed = features[feature["seed_id"]]
             _require(seed["kind"] in LINEAR and seed["body_id"] == feature["body_id"]
                      and ranks[seed["id"]] < ranks[feature["id"]])
@@ -627,12 +649,13 @@ def _pending(body):
         for target in feature.get("targets", ()):
             _require(target["key"][1] == feature["body_id"] and all(
                 fid in features and ranks[fid] < ranks[feature["id"]] for fid, _ in target["key"][3]))
+    appearance_owners = {"sketch": sketches, "group": groups, "geometry": geometry}
     for kind, key, *_ in local.appearance:
-        _require(key in sketches if kind == "sketch" else key in members)
+        _require(key in appearance_owners.get(kind, members))
     issues = _array(record["issues"])
     _require(issues and len({issue["id"] for issue in issues}) == len(issues))
     for issue in issues:
-        _issue(issue, sketches, features, owner)
+        _issue(issue, sketches, features, owner, geometry)
     _require(len({(i["target"], i["projection"]) for i in issues}) == len(issues))
     metrics = record["metrics"]
     _require((metrics is not None) == any(f["kind"] in (*KINDS, "Solid") for f in features.values()))
@@ -655,8 +678,8 @@ def _pending(body):
                      or all(role <= metrics["face_count"] for _, role in key[3])))
     # Repair candidates reserve IDs even though they are not part of the
     # active model. Keep them disjoint from other candidates and live objects.
-    return [*(members - {owner}), *sketches, *features, *(e["id"] for s in local.sketches if "version" not in s
-                                   for e in s["entities"])]
+    legacy = (e["id"] for s in local.sketches if "version" not in s for e in s["entities"])
+    return [*(members - {owner}), *sketches, *features, *groups, *geometry, *legacy]
 
 
 def decode_pending(model, appearance):
@@ -745,7 +768,7 @@ def _decode_definition(name, model, appearance, solids, *, pending):
     try:
         _name(name)
         _fields(model, "bodies sketches features next_id name_counters",
-                "order source_versions" if pending else
+                "order source_versions geometry_groups geometry_features active_geometry_group_id" if pending else
                 "order tree_order measures source_versions geometry_groups geometry_features active_geometry_group_id")
         document = PartDocument(name=name, **_plain(model))
         counters = document.name_counters

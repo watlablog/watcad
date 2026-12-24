@@ -267,7 +267,7 @@ def sources(history, key=None):
     return results
 
 
-def transfer(source, destination, ids=None, *, exclude_bodies=()):
+def transfer(source, destination, ids=None, *, exclude_bodies=(), exclude_ids=()):
     """Scope the clipboard or remap a pasted group once per shared source."""
     if not source.source_versions:
         return []
@@ -275,10 +275,13 @@ def transfer(source, destination, ids=None, *, exclude_bodies=()):
     new_ids = {}
     copied = []
     for row in source.source_versions:
-        if exclude_bodies:
+        if exclude_bodies or exclude_ids:
             # Moving an unresolved paste into its pending body must leave any
             # unrelated provenance intact, including previously deleted items.
-            selected = [o for o in row["outputs"] if o["body_id"] not in exclude_bodies]
+            # ShapeSet outputs carry the part-level owner 0 irrespective of
+            # a group's location. Remove those by their actual element IDs.
+            selected = [o for o in row["outputs"] if o["body_id"] not in exclude_bodies
+                        and o["id"] not in exclude_ids]
         else:
             selected = [o for o in row["outputs"] if _key(o) in old and
                         (_key(o) in new if ids is None else o["id"] in ids)]

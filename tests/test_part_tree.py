@@ -139,7 +139,7 @@ def test_hidden_plane_remains_a_tree_support_and_multiple_planes_share_visibilit
     click(w, zx, Qt.KeyboardModifier.ShiftModifier)
     menu = context(w, yz)
     assert set(w.part_tree.keys()) == {xy, yz, zx}
-    assert set(actions(menu)) == {"Show", "Hide"}
+    assert set(actions(menu)) == {"Copy", "Show", "Hide"}
     choose(menu, "Hide")
     assert w.history.hidden_planes == {"XY", "YZ", "ZX"} and not view.overlays
     assert not any(actor.visibility for actor in view.datums.values())
@@ -296,12 +296,12 @@ def test_mixed_tree_rows_offer_only_shared_commands(window):
     click(w, body)
     click(w, sketch, Qt.KeyboardModifier.ControlModifier)
     menu = context(w, body)
-    assert set(actions(menu)) == {"Show", "Hide", "Color", "Transparency", "Reset Property"}
+    assert set(actions(menu)) == {"Copy", "Show", "Hide", "Color", "Transparency", "Reset Property"}
     choose(menu, "Show")
     assert sketch[1] in w.sketch_display.actors
     click(w, plane, Qt.KeyboardModifier.ControlModifier)
     menu = context(w, sketch)
-    assert set(actions(menu)) == {"Hide"}
+    assert set(actions(menu)) == {"Copy", "Hide"}
     choose(menu, "Hide")
     assert not w.viewport.datums["XY"].visibility and not w.sketch_display.visible[sketch[1]]
     assert w.hidden_bodies == {0} and not w.appearance.color.isEnabled()
@@ -312,7 +312,7 @@ def test_mixed_tree_rows_offer_only_shared_commands(window):
     click(w, feature)
     click(w, sketch, Qt.KeyboardModifier.ControlModifier)
     menu = context(w, sketch)
-    assert set(actions(menu)) == {"Delete"}
+    assert set(actions(menu)) == {"Copy", "Delete"}
     menu.close()
 
 

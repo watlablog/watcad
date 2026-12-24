@@ -158,7 +158,7 @@ class FeatureView(QWidget):
                        and f["role"] == selected["role"] and f["planar"]]
             if len(matches) == 1:
                 self.selected_face = self._face_points(matches[0])
-        for sketch in win.history.document.sketches:
+        for sketch in panel.document.sketches:
             key = sketch["id"]
             if key not in win._predecessors or key not in frames:
                 continue
@@ -370,7 +370,7 @@ class FeatureView(QWidget):
                 elif hit.ref["kind"] == "reverse":
                     text, cursor = "Click the arrow to reverse direction.", Qt.CursorShape.PointingHandCursor
                 else:
-                    text = reference_name(self.owner.history.document, hit.ref) + " — Click to select."
+                    text = reference_name(self.owner.panel.document, hit.ref) + " — Click to select."
                     cursor = Qt.CursorShape.CrossCursor
                 self.view.set_tool_cursor(cursor)
                 self.owner.hint(self, text)

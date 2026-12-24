@@ -137,7 +137,10 @@ class DependencyGraph:
 
     def _profile_links(self, document, obj, key):
         if obj["kind"] == "CircularPattern":
-            self._link(("feature", obj["seed_id"]), key, "Pattern seed")
+            # Current Solid already follows the immediately preceding result
+            # via the body order link. A removed step exposes its predecessor.
+            if obj["seed_id"] is not None:
+                self._link(("feature", obj["seed_id"]), key, "Pattern seed")
         else:
             self._link(("sketch", obj["sketch_id"]), key, "Profile")
         ref = feature_reference(document, obj)

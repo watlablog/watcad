@@ -249,7 +249,7 @@ class GeometryCommand:
         self.revision = 0
         self.preview_revision = self.pending_revision = self.accept_revision = None
 
-    def start(self, kind, identifier=None):
+    def start(self, kind, identifier=None, *, pasted=None):
         w = self.w
         w.preselection.clear()
         w.viewport.cancel_navigation()
@@ -260,7 +260,9 @@ class GeometryCommand:
             picks = [(key, None, None) for key in w.part_tree.keys()]
         inputs = [value for key, ref, part in picks if (value := self.reference(key, kind, ref, part))]
         self.edit_id = identifier
-        self.base = w.history.draft()
+        self.base = w.history.draft() if pasted is None else pasted
+        if pasted is not None:
+            inputs = []
         self.before = identifier
         if identifier is None and (consumer := self.base.consumer(w.active_body_id)):
             self.before = consumer["id"]
@@ -336,7 +338,11 @@ class GeometryCommand:
         self.stack.clear()
 
     def reference(self, key, command=None, sketch_ref=None, part=None):
-        w = self.w
+        return self.selection(self.w, key, command, sketch_ref, part, getattr(self, "base", None))
+
+    @staticmethod
+    def selection(w, key, command=None, sketch_ref=None, part=None, base=None):
+        """Resolve the same tree or viewport inputs in definition and paste panels."""
         kind, i = key
         if kind == "plane":
             return {"plane": i}, "Plane", f"{i} plane"
@@ -352,7 +358,7 @@ class GeometryCommand:
             return {"sketch": i}, "Sketch", sketch["name"]
         if kind == "geometry":
             try:
-                item = self.base.geometry(i) if hasattr(self, "base") else w.history.document.geometry(i)
+                item = (base or w.history.document).geometry(i)
             except StopIteration:
                 return
             ref = {"geometry": i}
@@ -565,6 +571,10 @@ class GeometryCommand:
             self.back((draft, snapshot, draft.geometry(ids[-1])))
             return
         w = self.w
+        if w.body_commands.workflow:
+            w._end_panel()
+            w.body_commands.workflow.edited(draft, snapshot)
+            return
         w.history.commit(draft, snapshot)
         w._end_panel()
         w._show_document()

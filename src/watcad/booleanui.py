@@ -50,11 +50,12 @@ def _can_refine_legacy_trim(doc, feature):
 class BooleanPanel(QDialog):
     """Modeless. The worker gets a fresh draft for each preview, never the live part."""
 
-    def __init__(self, w, kind, identifier=None):
+    def __init__(self, w, kind, identifier=None, *, pasted=None):
         super().__init__(w, Qt.WindowType.Tool)
         self.window, self.view = w, w.viewport
         self.kind, self.identifier = kind, identifier
-        self.doc = w.history.document
+        self.pasted = pasted is not None
+        self.doc = pasted if self.pasted else w.history.document
         self.edited = next((f for f in self.doc.features if f["id"] == identifier), None)
         self.upgrade_trim = self.edited is not None and _can_refine_legacy_trim(self.doc, self.edited)
         self.base = self.doc.before_feature(identifier) if self.edited else self.doc
@@ -356,7 +357,7 @@ class BooleanPanel(QDialog):
         self.window._prompt()
 
     def draft(self, analyze=False):
-        draft = self.window.history.draft()
+        draft = self.doc.clone() if self.pasted else self.window.history.draft()
         fields = {k: [key for key, value in self.marks.items() if value == k]
                   for k in ("keep", "remove", "fill")}
         if self.edited:
@@ -365,7 +366,11 @@ class BooleanPanel(QDialog):
                 feature["refine"] = True
             if not self.lump and feature["tool_body_id"] != self.tools[0]:
                 feature.pop("role_map", None)
+            old_tool = feature["tool_body_id"]
             feature.update(fields, tool_body_id=None if self.lump else self.tools[0])
+            if (self.pasted and old_tool != feature["tool_body_id"]
+                    and self.window.body_commands.workflow.single):
+                self.window.body_commands.workflow.plan.prune_inputs(draft)
         else:
             for tool in self.tools or [None]:
                 feature = draft.add_boolean(self.kind, tool, body_id=self.owner, **fields)
@@ -538,6 +543,10 @@ class BooleanPanel(QDialog):
     def commit(self, draft, snapshot):
         w = self.window
         owner = self.owner
+        if self.pasted:
+            w._end_panel()
+            w.body_commands.workflow.edited(draft, snapshot)
+            return
         # A cached or pending preview may predate a kept label's Hide/Show command.
         for m in draft.measures:
             m["hidden"] = w.history.document.measure(m["id"])["hidden"]

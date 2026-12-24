@@ -136,7 +136,8 @@ def reference_name(document, ref):
     def face_label(fid, role):
         feature = next((f for f in document.features if f["id"] == fid), None)
         if feature and feature.get("kind") == "CircularPattern":
-            return f'Instance {(role & 511) + 1} · {face_label(feature["seed_id"], role >> 9)}'
+            label = "Current Solid" if feature["seed_id"] is None else face_label(feature["seed_id"], role >> 9)
+            return f'Instance {(role & 511) + 1} · {label}'
         # The native wall tag encodes the source curve and segment ordinal.
         if role >= 1100:
             curve, segment = divmod(role - 100, 1000)

@@ -156,13 +156,14 @@ def _selected_geometry(w, t, color, measured=None):
 
 
 class MeasureCommand:
-    def __init__(self, w, kind, identifier=None):
+    def __init__(self, w, kind, identifier=None, *, pasted=None):
         self.window = w
         self.view = w.viewport
         self.part = w.manager.active
         self.layer = self.part.measure_layer
         self.kind = kind
         self.editing = identifier
+        self.pasted = pasted
         self.panel = MeasurePanel(w, kind)
         self._highlights = {}
         self._points = {}
@@ -194,12 +195,14 @@ class MeasureCommand:
         self.view._apply_selection(())
         w.sketch_display.clear_selection()
         self.layer.editing = self.editing
-        if self.editing:
-            record = self.doc.measure(self.editing)
+        if self.editing or self.pasted:
+            record = self.pasted or self.doc.measure(self.editing)
             panel.restore(record)
             self.targets = deepcopy(record["targets"])
             self.offset = record["offset"]
             self.fixed_view = record["fixed"]
+            if self.pasted:
+                panel.apply.hide()
         else:
             self.targets = self._initial_targets()
         self.active = self.targets.index(None) if None in self.targets else -1
@@ -646,6 +649,9 @@ class MeasureCommand:
                 self._display(standard)
             for t in entry["targets"]:
                 t.pop("index", None)
+            if self.pasted:
+                self.close(paste_entry=entry)
+                return
             if self.record != self.last_saved:
                 w = self.window
                 doc = w.history.draft()
@@ -664,7 +670,7 @@ class MeasureCommand:
         if close:
             self.close()
 
-    def close(self):
+    def close(self, *, paste_entry=None):
         w = self.window
         if w.measure_command is not self:
             return
@@ -681,6 +687,12 @@ class MeasureCommand:
         self.panel.deleteLater()
         w.state, w.measure_command, w.panel = "Idle", None, None
         w.workbench.setText("  Part Design  ")
+        if self.pasted:
+            if paste_entry:
+                w.body_commands.workflow.measure_edited(paste_entry)
+            else:
+                w.body_commands.workflow.edit_cancelled()
+            return
         if self.part.source_snapshot is not w._work_snapshot():
             # A hidden pre-Boolean parent was retained for the active measurement.
             w._show_document()

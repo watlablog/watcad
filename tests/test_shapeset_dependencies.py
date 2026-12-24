@@ -33,14 +33,17 @@ def test_deleting_body_with_nested_sets_detects_external_support():
     assert set(h.document.appearance) == {("group", local)}
 
 
-def test_body_copy_can_isolate_inputs_from_own_shapeset():
+def test_body_copy_preserves_inputs_from_own_shapeset():
     doc = PartDocument()
     doc.add_group(body_id=0)
     plane = doc.add_geometry("Plane", plane={"plane": "XY"}, offset=5)["id"]
     profile = doc.add_sketch({"geometry": plane}, [rectangle(0, 0, 10, 10)])
     doc.add_feature("Pad", profile["id"], length=4)
     clip = bodycopy.capture(doc, evaluate(doc), [0])
-    assert len(clip.issues) == 1
+    assert not clip.issues
     pasted, result, ids = bodycopy.paste(PartDocument(), clip, isolate=True)
-    assert pasted.sketches[0]["support"]["isolated"]["o"][2] == pytest.approx(5)
+    assert pasted.geometry_groups[0]["body_id"] == ids[0]
+    assert pasted.sketches[0]["support"] == {"geometry": pasted.geometry_features[0]["id"]}
+    pasted.geometry_features[0]["params"]["offset"] = 9
+    assert evaluate(pasted)["frames"][pasted.sketches[0]["id"]]["o"][2] == pytest.approx(9)
     assert result["bodies"][ids[0]]["metrics"]["volume"] == pytest.approx(400)

@@ -106,6 +106,8 @@ class PartFiles:
             if answer != BUTTON.Discard:
                 return False
             w.cancel_command()
+        if w.body_commands.workflow:
+            w.body_commands.workflow.reject()
         return True
 
     def confirm_discard(self):
