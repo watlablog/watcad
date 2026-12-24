@@ -4,10 +4,11 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from .measurement import DENSITY, direct, display_index, geometry, inertia, resolve, solid_target
+from .materials import density_for
+from .measurement import direct, display_index, geometry, inertia, resolve, solid_target
 from .measurepanel import MeasurePanel
 from .measureview import rows
 from .references import PLANES
@@ -205,6 +206,8 @@ class MeasureCommand:
                 panel.apply.hide()
         else:
             self.targets = self._initial_targets()
+        if self.kind == "inertia":
+            panel.use_density(density_for(self.doc))
         self.active = self.targets.index(None) if None in self.targets else -1
         panel.fieldPicked.connect(self.arm)
         panel.settingsChanged.connect(self.changed)
@@ -262,6 +265,8 @@ class MeasureCommand:
 
     def reset(self):
         self.fixed_view = False
+        if self.kind == "inertia":
+            self.panel.use_density(density_for(self.doc))
         self.offset = [0, 0]
         self.active = 0
         self.targets = ([{"kind": "part"}] if self.kind == "inertia" else [None]*len(self.panel.modes))
@@ -539,12 +544,16 @@ class MeasureCommand:
         self.layer.editing = self.editing
         if self.kind == "inertia":
             self._remove(self.body_actors)
+            if not self.fixed_view and not self.panel.density_box.isEnabled():
+                self.panel.use_density(density_for(self.doc))
             self.panel.density_box.setEnabled(not self.fixed_view)
             self.panel.shown_box.setEnabled(not self.fixed_view)
         self.clear_hover(render=False)
         if self.fixed_view:
-            self.record = deepcopy(self.doc.measure(self.editing))
+            self.record = deepcopy(self.pasted or self.doc.measure(self.editing))
             self.record["id"] = -1
+            if self.kind == "inertia":
+                self.panel.use_density(self.record["result"]["density"])
             self._labels()
             # A snapshot has no live inputs. Changing a selection will
             # start a new calculation and re-enable these controls.
@@ -608,6 +617,8 @@ class MeasureCommand:
     def _display(self, result):
         self.result = self.record["result"] = result
         notes = list(result.get("notes", []))
+        if self.kind == "inertia" and not self.record["fixed"] and self.doc.material:
+            notes.insert(0, f"Part material · {self.doc.material.name} ({self.doc.material.density:g} kg/m³)")
         if self.record["fixed"]:
             notes.append("Fixed · This measurement will not follow changes to the part.")
             if self.fixed_view:
@@ -621,16 +632,26 @@ class MeasureCommand:
         self.layer.refresh()
         self.window._prompt()
 
-    def _density_changed(self, density):
+    def _density_changed(self, _value):
         # Keep existing highlights and avoid extracting the selected meshes
         # on each keystroke. The worker already provided the unit integrals.
-        if self.result and not self.fixed_view:
-            self._display(inertia(self.doc, self.window.history.snapshot, self.record["targets"], density))
+        if self.fixed_view:
+            return
+        if not self.result:
+            self.changed()
+            return
+        try:
+            self._display(inertia(self.doc, self.window.history.snapshot, self.record["targets"], self.panel.density))
+        except ValueError as exc:
+            self.result = self.layer.live = None
+            self.layer.refresh()
+            self.panel.set_result([], str(exc), valid=False)
 
     def _confirm_density(self, result):
         body = "\n".join(f"{label}    {value}" for label, value in rows(result))
         return QMessageBox.question(self.panel, "Keep Measure",
-                                    "Trial density is temporary. Keep these values at 1000 kg/m³?\n\n"+body,
+                                    "Trial density is temporary. Keep these values at the Part density "
+                                    f"of {result['density']:g} kg/m³?\n\n"+body,
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                                     QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes
 
@@ -639,13 +660,12 @@ class MeasureCommand:
             return
         if self.panel.keep:
             entry = deepcopy(self.record)
-            if self.kind == "inertia" and self.panel.density != DENSITY:
+            if self.kind == "inertia" and not entry["fixed"] and self.panel.density != density_for(self.doc):
                 standard = inertia(self.doc, self.window.history.snapshot, entry["targets"])
                 if not self._confirm_density(standard):
                     return
                 entry["result"] = standard
-                with QSignalBlocker(self.panel.density_box):
-                    self.panel.density_box.setValue(DENSITY)
+                self.panel.use_density(standard["density"])
                 self._display(standard)
             for t in entry["targets"]:
                 t.pop("index", None)

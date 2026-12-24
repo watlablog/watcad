@@ -9,7 +9,7 @@ import re
 
 import numpy as np
 
-from . import sketch as sk
+from . import materials, sketch as sk
 from .geohistory import KINDS as GEOMETRY_KINDS, validate as validate_geometry
 from .document import BOOLEAN_KINDS, DRESS_UP_KINDS, KINDS, MEASURE_NAMES, PartDocument, _track_material
 from .external import CIRCLE_POINTS
@@ -85,6 +85,8 @@ def encode_document(document, *, include_sources=True):
         model["tree_order"] = document.tree_order
     if document.measures:
         model["measures"] = document.measures
+    if document.material is not None:
+        model["material"] = materials.to_record(document.material)
     if include_sources and document.source_versions:
         model["source_versions"] = document.source_versions
     return _plain(model), _plain([{"key": key, "properties": p} for key, p in appearance.items()])
@@ -207,7 +209,8 @@ def _measure_result(kind, result, limit):
         _array(result["points"], 2)
     elif kind == "inertia":
         _fields(result, "anchor centroid volume area density mass inertia principal bodies", "notes")
-        _require(result["density"] == 1000, "Only the default density can be kept.")
+        _require(type(result["density"]) in (float, int) and result["density"] > 0,
+                 "Invalid measured density.")
         _require(all(_integer(i, 0) < limit for i in _array(result["bodies"])))
         for row in _array(result["inertia"], 3):
             _require(all(type(x) in (float, int) for x in _array(row, 3)))
@@ -234,7 +237,7 @@ def _measure_result(kind, result, limit):
     _require(all(isinstance(s, str) for s in _array(result.get("notes", []))))
 
 
-def _measure(item, limit):
+def _measure(item, limit, density):
     # Missing sources are repairable. Validate the definition, not whether a
     # particular target can still be resolved in the current model.
     _fields(item, "id name kind targets modes exact supplement fixed result offset hidden error")
@@ -265,6 +268,10 @@ def _measure(item, limit):
             _require(mode in modes and (mode != "pick" or item["fixed"]), "Invalid measure mode.")
             _measure_target(target, item["fixed"], limit)
     _measure_result(kind, item["result"], limit)
+    # Fixed annotations and broken links retain the values from the last
+    # successful calculation. A live one must never persist a trial density.
+    if kind == "inertia" and not item["fixed"] and not item["error"]:
+        _require(item["result"]["density"] == density, "Measured density does not match the Part.")
     return identifier
 
 
@@ -769,8 +776,12 @@ def _decode_definition(name, model, appearance, solids, *, pending):
         _name(name)
         _fields(model, "bodies sketches features next_id name_counters",
                 "order source_versions geometry_groups geometry_features active_geometry_group_id" if pending else
-                "order tree_order measures source_versions geometry_groups geometry_features active_geometry_group_id")
-        document = PartDocument(name=name, **_plain(model))
+                "order tree_order measures material source_versions geometry_groups geometry_features "
+                "active_geometry_group_id")
+        definition = _plain(model)
+        if "material" in definition:
+            definition["material"] = materials.from_record(definition["material"])
+        document = PartDocument(name=name, **definition)
         counters = document.name_counters
         _require(isinstance(counters, dict))
         for key, number in counters.items():
@@ -787,7 +798,8 @@ def _decode_definition(name, model, appearance, solids, *, pending):
                 _integer(identifier, 0)
         ranks = document.ranks()
         feature_ranks = {f["id"]: ranks[f["id"]] for f in document.features}
-        ids = [_measure(item, document.next_id) for item in _array(document.measures)]
+        density = materials.density_for(document)
+        ids = [_measure(item, document.next_id, density) for item in _array(document.measures)]
         _require(len({m["name"] for m in document.measures}) == len(ids), "Duplicate measure name.")
         for groups in (True, False):
             items = document.geometry_groups if groups else document.geometry_features

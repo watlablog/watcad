@@ -8,7 +8,9 @@ Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソ�
 
 現在は Apple Silicon 搭載 Mac で動く開発版です。Python Console と WATCAD AI の Model モードから、
 共通の作図関数で穴を計測し、別の Body に簡易ボルトを作るなどの操作ができます。
-AI による部品の変更は 3D プレビューで確認し、Apply で確定します。将来は、形状に解析結果を紐付ける Analysis を構想しています。
+AI による部品の変更は 3D プレビューで確認し、Apply で確定します。
+[材料を設定](docs/manual/materials.md)すると、部品の質量や慣性を比較できます。
+次に予定している静解析と `.watSim` の設計は [WATCAD の全体構想](docs/architecture.md) にまとめています。
 
 [![WATCADのAssembly Designで開いた冷却ファン。7枚の羽根を持つ羽根車とフレームを、4本のねじでL字ブラケットに取り付けた組立](docs/assets/screenshots/cooling-fan.jpg)](docs/manual/samples.md)
 
@@ -75,6 +77,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 |---|---|
 | サンプルを回してみる | `Help > Samples > Four-Hole Plate` を選び、3D 画面を左ドラッグ。ホイールで拡大・縮小 |
 | 穴の間隔を測る | 下部の [Measure Between](docs/manual/measure.md) で短辺側の2穴の縁を選択。中心間は40 mm、両方を `Edge only` にすると隙間は34 mm |
+| 材料を変えて質量を比べる | 4 穴プレートに [Apply Material](docs/manual/materials.md) で SS400 を指定し、`Measure Inertia` で質量を確認。A5052 に替えると約 462 g から約 158 g になります |
 | 板の厚さを変える | ツリーの `Pad.1` をダブルクリックし、`Length` を `12` mm に変更。`Preview` で確認して `OK` |
 | 部品を一から作る | `File > New Part` で `XY plane` を選んで `Sketch` を開始。[図解付きの作例](docs/manual/tutorial.md)へ |
 | 断面を取り出す | [Intersection](docs/manual/shape-operations.md) で 4 穴プレートの `PartBody` と高さ 5 mm の平面を指定し、`Preview` で外周と穴 4 つを確認 |

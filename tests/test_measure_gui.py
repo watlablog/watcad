@@ -376,6 +376,39 @@ def test_item_and_trial_density(window, monkeypatch):
     w.panel.cancel.click()
 
 
+def test_material_density_trial_reset_keep_and_edit(window, monkeypatch):
+    from watcad.materials import preset
+    from watcad.materialui import apply_material
+
+    w = window
+    w.start_measure("inertia")
+    assert "provisional" in w.panel.message.text()
+    w.panel.cancel.click()
+    apply_material(w, preset("SS400"))
+    w.start_measure("inertia")
+    panel, cmd = w.panel, w.measure_command
+    assert panel.density == 7850 and "SS400" in panel.message.text()
+    panel.density_box.setValue(2700.)
+    assert cmd.result["mass"] == pytest.approx(.158946372)
+    assert "Trial" in panel.message.text()
+    panel.reset.click()
+    assert panel.density == 7850 and cmd.result["mass"] == pytest.approx(.462121859)
+    panel.density_box.setValue(2700.)
+    panel.keep_box.setChecked(True)
+    confirmations = []
+    monkeypatch.setattr(cmd, "_confirm_density", lambda result: confirmations.append(result) or True)
+    panel.ok.click()
+    assert confirmations[0]["density"] == 7850
+    saved, = w.history.document.measures
+    assert saved["result"]["mass"] == pytest.approx(.462121859)
+    apply_material(w, preset("A5052"))
+    assert "0.157769 kg" in w.items["measure", saved["id"]].text(0)
+    w.start_measure("inertia", saved["id"])
+    assert w.panel.density == 2680
+    assert w.measure_command.result["mass"] == pytest.approx(.157768991)
+    w.panel.cancel.click()
+
+
 def test_sketch_curves_centers_and_point_filter(window):
     w = window
     w.viewport.set_view("top")

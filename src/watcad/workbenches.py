@@ -57,6 +57,7 @@ class Workbenches:
             w.appearance.toolbar.setVisible(not product)
             w.assembly.set_active(product)
             self.update_action.setVisible(product)
+            w.material_action.setVisible(not product)
             for action in w.measure_actions.values():
                 action.setVisible(not product)
         if w.state != "Sketcher":

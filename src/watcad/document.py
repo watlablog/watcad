@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 
+from .materials import Material
 from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
 from .session import DocumentSession
 
@@ -140,6 +141,7 @@ class PartDocument:
     # Root rows have a display order independent of modeling history. Retain
     # hidden Boolean operands here so deleting a consumer restores their place.
     tree_order: list[int] = field(default_factory=list)
+    material: Material | None = None
 
     def _tree_members(self):
         # Older Parts have no explicit order. Pin PartBody ahead of the other

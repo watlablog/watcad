@@ -5,6 +5,7 @@ import numpy as np
 
 from . import measurement as mm
 from .graphics import change, reset_targets
+from .materials import density_for
 from .references import PLANES
 
 
@@ -175,8 +176,8 @@ def measure(engine, name, a):
     if kind == "inertia":
         names = a["targets"]
         targets = _inertia_targets(engine, names)
-        if a["keep"] and a["density"] != mm.DENSITY:
-            raise ValueError("Only the default density can be kept. Use keep=False for a trial density.")
+        if a["keep"] and a["density"] not in (None, density_for(doc)):
+            raise ValueError("Only the Part density can be kept. Use keep=False for a trial density.")
         result = mm.inertia(doc, snap, targets, a["density"])
     else:
         names = (a["target"],) if kind == "item" else (a["a"], a["b"])

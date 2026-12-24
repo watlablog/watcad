@@ -9,6 +9,7 @@ from .chrome import TreeInsertion, tool_icon
 from .document import PartDocument
 from .geometryicons import geometry_icon
 from .geometryview import visible as geometry_visible
+from .materialui import apply_material, edit_material, material_icon
 from .measurepanel import measure_icon
 from .measureview import summary, rows
 from .references import PLANES, feature_reference
@@ -26,6 +27,14 @@ def _row(parent, key, text, icon=None, *, isolated=False, error=False):
     if isolated:
         item.setToolTip(0, "Isolated reference — fixed in part coordinates.")
     return item
+
+
+def _measure_label(row, measure):
+    row.setText(0, measure["name"] + "  ·  " + summary(measure))
+    row.setIcon(0, measure_icon(measure["kind"], error=bool(measure["error"])))
+    status = measure["error"] or ("Fixed" if measure["fixed"] else "Associative")
+    detail = "\n".join(f"{k}   {v}" for k, v in rows(measure["result"]))
+    row.setToolTip(0, f"{status}\n{detail}\nDouble-click to edit.")
 
 
 def _pending_rows(parent, body):
@@ -272,16 +281,15 @@ class PartTree(QObject):
                 operation = w.items["feature", feature["id"]]
                 operation.addChild(row)
                 operation.setExpanded(expanded.get(("feature", feature["id"]), True))
+            if doc.material:
+                self._material_row(doc.material)
             if doc.measures:
                 folder = ("measures", None)
                 group = w.items[folder] = _row(root, folder, "Measures")
                 for m in doc.measures:
                     key = ("measure", m["id"])
-                    row = w.items[key] = _row(group, key, m["name"]+"  ·  "+summary(m))
-                    row.setIcon(0, measure_icon(m["kind"], error=bool(m["error"])))
-                    status = m["error"] or ("Fixed" if m["fixed"] else "Associative")
-                    detail = "\n".join(f"{k}   {v}" for k, v in rows(m["result"]))
-                    row.setToolTip(0, f"{status}\n{detail}\nDouble-click to edit.")
+                    row = w.items[key] = _row(group, key, "")
+                    _measure_label(row, m)
                 group.setExpanded(expanded.get(folder, True))
                 self.refresh_measure_visibility()
             root.setExpanded(True)
@@ -290,6 +298,42 @@ class PartTree(QObject):
                 w.items[key].setExpanded(expanded.get(key, True))
             self.style_bodies()
         self.linked = False
+        w._layout_tree()
+
+    def _material_row(self, material):
+        items = self.window.items
+        key = "material", None
+        row = items.get(key)
+        if row is None:
+            root = items["part", None]
+            measures = items.get(("measures", None))
+            row = items[key] = QTreeWidgetItem()
+            row.setData(0, ROLE, key)
+            row.setIcon(0, material_icon())
+            root.insertChild(root.indexOfChild(measures) if measures else root.childCount(), row)
+        row.setText(0, f"Material: {material.name}" + ("  ·  Modified" if material.modified else ""))
+        row.setToolTip(0, f"All bodies  ·  {material.density:g} kg/m³\nDouble-click to edit.")
+
+    def refresh_material(self):
+        # Don't rebuild unrelated rows or lose a preselection made in 3D.
+        w = self.window
+        doc = w.history.document
+        key = "material", None
+        with QSignalBlocker(self.tree):
+            if doc.material:
+                self._material_row(doc.material)
+            else:
+                row = w.items.pop(key)
+                row.parent().removeChild(row)
+                if w.selected_key == key:
+                    self.tree.setCurrentItem(None)
+                    w.selected_key = None
+                    w.selection_label.setText("No selection")
+            for m in doc.measures:
+                if m["kind"] == "inertia":
+                    _measure_label(w.items["measure", m["id"]], m)
+            if w.selected_key and w.selected_key[0] in ("material", "measure"):
+                w.selection_label.setText(w.items[w.selected_key].text(0))
         w._layout_tree()
 
     def refresh_measure_visibility(self):
@@ -559,7 +603,9 @@ class PartTree(QObject):
     def deletable(self):
         keys = self.keys()
         return (not self.linked and bool(keys) and self.window.state == "Idle" and not self.window.busy
-                and all(k[0] in ("body", "feature", "sketch", "measure", "geometry", "group") and k != ("body", 0) for k in keys))
+                and (keys == [("material", None)] or all(
+                    k[0] in ("body", "feature", "sketch", "measure", "geometry", "group") and k != ("body", 0)
+                    for k in keys)))
 
     def ordered_bodies(self):
         selected = [owner for kind, owner in self.keys() if kind == "body"]
@@ -637,7 +683,7 @@ class PartTree(QObject):
         if (w.state in ("Idle", "Sketcher") and not pending
                 and all(k[0] in ("part", "body", "feature", "sketch", "geometry", "group") for k in keys)):
             w.appearance.add_reset(menu, keys)
-        if self.deletable():
+        if self.deletable() and keys != (("material", None),):
             if not menu.isEmpty():
                 menu.addSeparator()
             menu.addAction(w.delete_action)
@@ -687,6 +733,13 @@ class PartTree(QObject):
                 menu.addMenu("Boolean Operations").addActions(actions)
         self._add_visibility(menu, keys)
         if single:
+            if kind == "part":
+                menu.addAction(w.material_action)
+            elif kind == "material":
+                menu.addAction("Properties", lambda: edit_material(w))
+                menu.addAction("Change Material", lambda: edit_material(w))
+                menu.addAction("Remove Material", lambda: apply_material(w, None))
+                return
             if kind in ("group", "geometry"):
                 from .geometryui import group_menu
                 group_menu(menu, w, key)

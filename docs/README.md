@@ -51,6 +51,7 @@
 | 17　[色・透明度・表示スタイル](manual/appearance.md) | 1面だけを透かす、外観を戻す、7種類の表示を比べる |
 | 18　[再編集と履歴](manual/history.md) | 加工をやり直す、体積と重心を調べる、Undo / Redo を使う |
 | 19　<img src="assets/icons/measure-between.png" alt="Measure Between" width="26"> <img src="assets/icons/measure-item.png" alt="Measure Item" width="26"> <img src="assets/icons/measure-inertia.png" alt="Measure Inertia" width="26"> [計測と結果の保存](manual/measure.md) | 穴の間隔と隙間を測り分け、半径・面積・質量・慣性を調べる |
+| 19a　<img src="assets/icons/apply-material.png" alt="Apply Material" width="26"> [材料設定と質量の比較](manual/materials.md) | Part に材料を割り当てる、物性値を編集する、同じ部品の質量を GUI と Python で調べる |
 | 20　[ファイルの操作](manual/files.md) | .watPart と .watProduct を開く、上書きと別名保存を使い分ける、まとめて閉じる |
 | 21　[複数の部品を並べる](manual/windows.md) | タブと子ウィンドウを切り替え、違う角度で並べる |
 | 22　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
@@ -76,4 +77,4 @@
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。
 
-[開発者向けガイド](development/README.md) · [M0〜M29 の検証記録](development/verification.md) · [最初の章へ →](manual/introduction.md)
+[WATCAD の全体構想と解析計画](architecture.md) · [開発者向けガイド](development/README.md) · [M0〜M29 の検証記録](development/verification.md) · [最初の章へ →](manual/introduction.md)

@@ -1,4 +1,4 @@
-[← 計測と結果の保存](measure.md) · [操作マニュアル](../README.md) · [複数部品の表示 →](windows.md)
+[← 材料と物性値](materials.md) · [操作マニュアル](../README.md) · [複数部品の表示 →](windows.md)
 
 # 部品と組立を開く・保存する・閉じる
 
@@ -55,6 +55,7 @@ Sketcherでは `Exit Sketcher`、加工パネルでは `OK` で先に確定し�
 | 設計 | Body、スケッチ、寸法、拘束、加工、部品内の参照を復元し、履歴から形状を再構築・照合します。空の部品やスケッチだけの部品も保存できます。 |
 | [ShapeSet](geometry.md#shapeset-で整理する) | 名前、部品や Body の下にある階層、幾何要素の作図先、各要素の表示状態を復元します。 |
 | [貼り付けたBody](body-copy.md) | `As Result` の立体はファイル内に保存します。元の部品を開く必要はありません。修復待ちのBodyは、赤い「！」と修復用の履歴を保持します。 |
+| [材料](materials.md) | 部品全体の材料名、密度、ヤング率、ポアソン比、元のプリセットと出典を復元します。 |
 | [計測](measure.md#keep-measure) | `Keep Measure` で残した結果、対象、ラベル位置、表示状態を保存します。試算用の密度は保存しません。 |
 | 外観 | 色・透明度を要素ごとに保持します。変更すると未保存を示す `*` が付きます。 |
 | 作業状態 | 作図先Body、視点、倍率、回転中心を復元します。基準平面（XY・YZ・ZX）、Body、スケッチの表示状態も部品ごとに保持します。表示スタイルは[最初に開いた部品から採用](windows.md)します。 |
@@ -65,7 +66,7 @@ Sketcherでは `Exit Sketcher`、加工パネルでは `OK` で先に確定し�
 
 **ファイルを渡す前に**、変更記録には過去の寸法や削除した要素の情報も残る点を確認してください。完成形だけを使うには、新規部品に [As Result](body-copy.md#履歴と結果を選ぶ) で貼り付けて保存します。貼り付け先で行った操作はその部品の変更記録に残ります。
 
-**旧版との互換性**　現在のWATCADは `.watPart` の形式1〜9を読み込めます。保存時は履歴や変更記録に応じて形式を選びます。結果ソリッドや修復待ちのBodyには形式2以上、[ブーリアン演算](boolean.md)、負のBody、複数ソリッドなどには形式3以上、計測またはその変更記録には形式4以上、[Pythonコードとその履歴](python.md)には形式5以上、[ShapeSet と点・線・面](geometry.md)やその変更記録には形式6以上を使います。[ShapeSet 内の表示順の指定](shapeset-management.md)、投影・交線・境界抽出、拡張した Extract、Join・Split・Trim などには形式7以上を使います。[Circular Pattern](circular-pattern.md) は形式8以上、不等ピッチ、Current Solid、ShapeSet を含む修復待ちの Body やそれらの変更記録は形式9を使います。旧版で開く必要がある場合は編集前のファイルも残してください。
+**旧版との互換性**　現在のWATCADは `.watPart` の形式1〜10を読み込めます。保存時は履歴や変更記録に応じて形式を選びます。結果ソリッドや修復待ちのBodyには形式2以上、[ブーリアン演算](boolean.md)、負のBody、複数ソリッドなどには形式3以上、計測またはその変更記録には形式4以上、[Pythonコードとその履歴](python.md)には形式5以上、[ShapeSet と点・線・面](geometry.md)やその変更記録には形式6以上を使います。[ShapeSet 内の表示順の指定](shapeset-management.md)、投影・交線・境界抽出、拡張した Extract、Join・Split・Trim などには形式7以上を使います。[Circular Pattern](circular-pattern.md) は形式8以上、不等ピッチ、Current Solid、ShapeSet を含む修復待ちの Body やそれらの変更記録は形式9以上を使います。材料やその変更記録、仮密度以外の密度を使った計測がある場合は形式10になります。材料を解除しても、変更記録に物性値が残ります。旧版で開く必要がある場合は編集前のファイルも残してください。
 
 AI や Python Console で確定したコードは、コメントを含めて部品ファイルに入ります。配布前に `Properties > Source Code` で内容を確認してください。コードを添えずに形状だけを渡す場合は、新規部品に `As Result` で貼り付けて保存します。保存済みのコードは開いたときに自動実行されません。
 
@@ -77,6 +78,7 @@ AI や Python Console で確定したコードは、コメントを含めて部�
 
 - **File** は保存先、**Document ID** は部品の識別子です。
 - **Save revision** は保存ごとに変わり、**Model revision** は形状の定義を変えると更新されます。視点や色だけの変更では形状版は変わりません。
+- **Material** には割り当てた材料名が表示されます。材料を設定していない場合は `Not assigned` と表示されます。
 - **Body** で計測するBodyを選びます。体積 `Volume`、重心 `Centroid`、外形範囲 `Bounds`、形状の検証結果 `Validation` を確認できます。
 
 ## 閉じるときの確認
@@ -99,4 +101,4 @@ macOSのローカルにある元の `.watPart` または `.watProduct` を選ん
 
 詳しくは[トラブルシューティング](troubleshooting.md)と[ファイル形式・再読込の検証記録](../m24-verification.md)を参照してください。
 
-[← 計測と結果の保存](measure.md) · [操作マニュアル](../README.md) · [複数部品の表示 →](windows.md)
+[← 材料と物性値](materials.md) · [操作マニュアル](../README.md) · [複数部品の表示 →](windows.md)

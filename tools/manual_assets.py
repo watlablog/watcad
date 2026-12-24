@@ -18,6 +18,7 @@ from watcad.document import BOOLEAN_KINDS
 from watcad.geometryicons import geometry_icon
 from watcad.geometrypanel import GeometryPanel
 from watcad.geometryui import edit_group
+from watcad.materialui import material_icon
 from watcad.mdi import _layout_icon
 from watcad.measurepanel import TITLES as MEASURE_TITLES, measure_icon
 from watcad.product import CONSTRAINTS
@@ -42,6 +43,7 @@ def icons(folder, *, operations_only=False):
         output[kind.lower().replace(" ", "-")] = geometry_icon(kind)
     for kind in MEASURE_TITLES:
         output[f"measure-{kind}"] = measure_icon(kind)
+    output["apply-material"] = material_icon()
     for layout in ("tile", "horizontal", "vertical"):
         output[layout] = _layout_icon(layout)
     for kind in ("Product", *CONSTRAINTS, "Manipulation", "Update"):
@@ -341,6 +343,43 @@ def tutorial(w, folder, part):
     capture(w, folder / "screenshots" / "plate.png")
 
 
+def materials(w, folder):
+    """Capture actual Part properties and both density sources for the manual."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_file_gui import ready
+
+    ready(w)
+    w.open_sample()
+    ready(w)
+    w.start_measure("inertia")
+    assert QTest.qWaitForWindowExposed(w.panel)
+    assert "provisional" in w.panel.message.text()
+    w.panel.results.expandAll()
+    capture(w.panel, folder / "measure-inertia.png")
+    w.panel.cancel.click()
+    QTest.qWait(100)
+    w.material_action.trigger()
+    dialog = w.material_dialog
+    assert QTest.qWaitForWindowExposed(dialog)
+    assert dialog.material.name == "SS400"
+    capture(dialog, folder / "apply-material.png")
+    dialog.ok.click()
+    QTest.qWait(100)
+    w.start_measure("inertia")
+    assert QTest.qWaitForWindowExposed(w.panel)
+    assert math.isclose(w.measure_command.result["mass"], .46212185916, rel_tol=1e-6)
+    w.panel.keep_box.setChecked(True)
+    w.panel.results.expandAll()
+    capture(w.panel, folder / "material-inertia.png")
+    w.panel.ok.click()
+    QTest.qWait(100)
+    record, = w.history.document.measures
+    last = w.tree.visualItemRect(w.items["measure", record["id"]])
+    assert last.isValid()
+    rect = QRect(w.tree.mapTo(w, QPoint()), QSize(w.tree.width(), last.bottom() + 10))
+    assert w.grab(rect).save(str(folder / "material-tree.png"))
+
+
 def measures(w, folder, part):
     """Capture the same Part, picks and measurements described in the manual."""
     sys.path.insert(0, str(ROOT / "tests"))
@@ -424,6 +463,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--icons-only", action="store_true")
     mode.add_argument("--measures-only", action="store_true")
+    mode.add_argument("--materials-only", action="store_true")
     mode.add_argument("--geometry-only", action="store_true")
     mode.add_argument("--shapeset-only", action="store_true")
     mode.add_argument("--operations-only", action="store_true")
@@ -434,7 +474,7 @@ def main():
     icons(args.output / "icons", operations_only=args.operations_only)
     if args.icons_only:
         return
-    if not args.measures_only and not args.shapeset_only and not args.operations_only:
+    if not args.measures_only and not args.materials_only and not args.shapeset_only and not args.operations_only:
         geometry_panels(args.output / "screenshots")
     if args.geometry_only:
         return
@@ -443,6 +483,9 @@ def main():
         window.resize(1160, 750)
         window.show()
         try:
+            if args.materials_only:
+                materials(window, args.output / "screenshots")
+                return
             if args.operations_only:
                 shape_operations(window, args.output / "screenshots")
                 return
@@ -456,6 +499,7 @@ def main():
             if not args.measures_only:
                 shapeset_tree(window, args.output / "screenshots")
                 shape_operations(window, args.output / "screenshots")
+                materials(window, args.output / "screenshots")
         finally:
             window.confirm_discard = lambda: True
             window.files.confirm_modified = lambda keys: []

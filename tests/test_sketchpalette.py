@@ -212,7 +212,7 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     assert window.toolBarArea(bar) == Qt.ToolBarArea.BottomToolBarArea
     actions = {a.text(): a for a in bar.actions() if a.text()}
     views = ("Fit All", "Normal View")
-    measures = ("Measure Between", "Measure Item", "Measure Inertia")
+    measures = ("Measure Between", "Measure Item", "Measure Inertia", "Apply Material")
     settings = {"Grid": "grid", "Auto Constraints": "auto", "Show Constraints": "show_constraints",
                 "Show Dimensions": "show_dimensions"}
     assert tuple(actions) == (*views, *measures, *settings)

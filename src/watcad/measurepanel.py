@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from .chrome import _GOLD, _INK, _path, render_icon
+from .materials import DEFAULT_DENSITY
 from .panels import number, panel_button
 
 
@@ -164,10 +165,11 @@ class MeasurePanel(QDialog):
             self.shown_box.setToolTip("Exclude hidden bodies from this measurement.")
             self.shown_box.toggled.connect(self.settingsChanged)
             grid.addWidget(self.shown_box, 1, 1)
-            self.density_box = number(1000., positive=True)
+            self.density_box = number(positive=True)
+            self.use_density(DEFAULT_DENSITY)
             self.density_box.setAccessibleName("Density")
             self.density_box.setSuffix(" kg/m³")
-            self.density_box.setToolTip("Trial density. Kept measures use 1000 kg/m³.")
+            self.density_box.setToolTip("Edit for a trial. Keep Measure uses the Part density.")
             self.density_box.setKeyboardTracking(True)
             self.density_box.valueChanged.connect(self.densityChanged)
             grid.addWidget(QLabel("Density"), 2, 0)
@@ -250,7 +252,18 @@ class MeasurePanel(QDialog):
 
     @property
     def density(self):
-        return self.density_box.value() if self.kind == "inertia" else 1000.
+        if self.kind != "inertia":
+            return DEFAULT_DENSITY
+        value = self.density_box.value()
+        return self._base_density if value == self._shown_density else value
+
+    def use_density(self, value):
+        # The API can supply more precision than the spin box displays.
+        with QSignalBlocker(self.density_box):
+            self.density_box.setRange(min(.0001, value), max(1e6, value))
+            self.density_box.setValue(value)
+            self._base_density = value
+            self._shown_density = self.density_box.value()
 
     def restore(self, record):
         """Editing updates the selected measure on Apply or OK."""

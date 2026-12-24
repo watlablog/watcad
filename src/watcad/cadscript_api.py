@@ -84,8 +84,9 @@ COMMANDS = {
     "measure_between": _cmd("a b mode1 mode2 exact supplement keep",
                             "Distance/angle. Modes any, point, center, axis, edge, surface or infinite.",
                             a="s1", b="s2", mode1="any", mode2="any", exact=False, supplement=False, keep=False),
-    "measure_inertia": _cmd("targets density keep", "Volume, mass, surface area, centroid and inertia for part or Body IDs. kg/m³.",
-                            targets=("part",), density=1000, keep=False),
+    "measure_inertia": _cmd("targets density keep", "Volume, mass, area, centroid and inertia for Part or Body IDs. "
+                            "Uses Part density (fallback 1000 kg/m³). A trial density requires keep=False.",
+                            targets=("part",), density=None, keep=False),
     "measure_hole": _cmd("hole", "Read bore diameter, depth, axis and seating position.", hole="s1"),
     "edit_measure": _cmd("target targets mode1 mode2 exact supplement visible",
                          "Edit saved mID. Replace references, change measurement modes or show/hide it.",

@@ -205,13 +205,15 @@ simple_bolt('s1',diameter=5.7,length=13,head_diameter=9,head_height=3)
 |---|---|
 | `measure_item(target='s1', exact=False, keep=False)` | 単一要素の長さ、半径、面積などを計測します。 |
 | `measure_between(a='s1', b='s2', mode1='any', mode2='any', exact=False, supplement=False, keep=False)` | 2要素間の距離・角度を計測。各要素に `any`、`point`、`center`、`axis`、`edge`、`surface`、`infinite` を指定できます。`supplement=True` で補角を求めます。 |
-| `measure_inertia(targets=('part',), density=1000, keep=False)` | 部品全体または指定した Body 群の体積、面積、質量、重心、慣性を計測。密度は kg/m³ です。 |
+| `measure_inertia(targets=('part',), density=None, keep=False)` | 部品全体または指定した Body 群の体積、面積、質量、重心、慣性を計測します。省略時は [Part の材料](../../manual/materials.md) の密度を使います。未設定時は 1,000 kg/m³ で試算します。 |
 | `measure_hole(hole='s1')` | 円筒穴の直径、深さ、入口中心、内向きの軸方向、貫通かどうかを返します。 |
 | `edit_measure(target, targets=None, mode1=None, mode2=None, exact=None, supplement=None, visible=None)` | 保存した計測（`mID`）の参照先、計測モード、表示状態などを変更します。固定した計測を再計算するときは対象をすべて指定し直します。 |
 | `appearance(targets, color=None, transparency=None)` | Body、Sketch や個別要素に色と透明度を設定。色は `#` を除いた16進数6桁、透明度は0〜100の整数です。 |
 | `reset_property(targets)` | 対象とその下位要素の外観を初期値に戻します。 |
 
-`keep=True` ではツリーに計測を追加します。慣性の保存は既定密度のときに限ります。例えば、穴の円周を2つ選択して中心間距離を残し、その後に円周どうしの最短距離を調べられます。
+`keep=True` ではツリーに計測を追加します。慣性の保存時は `density` を省略すると、後で Part の材料を変更したときも質量と慣性が追従します。別の密度で試すときは `measure_inertia(density=2700)` のように `keep=False` のまま使います。
+
+次の例では、穴の円周を2つ選択して中心間距離を残し、その後に円周どうしの最短距離を調べます。
 
 ```python
 measure_between(mode1='center',mode2='center',keep=True)

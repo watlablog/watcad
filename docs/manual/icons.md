@@ -102,6 +102,7 @@
 | [<img src="../assets/icons/measure-between.png" alt="Measure Between" width="32">](measure.md) | [Measure Between](measure.md) | 定規で2要素間の距離と角度を測る |
 | [<img src="../assets/icons/measure-item.png" alt="Measure Item" width="32">](measure.md#measure-item) | [Measure Item](measure.md#measure-item) | ノギスで半径、長さ、面積、座標を調べる |
 | [<img src="../assets/icons/measure-inertia.png" alt="Measure Inertia" width="32">](measure.md#measure-inertia) | [Measure Inertia](measure.md#measure-inertia) | 分銅で体積、質量、重心、慣性を調べる |
+| [<img src="../assets/icons/apply-material.png" alt="Apply Material" width="32">](materials.md) | [Apply Material](materials.md) | Part 全体に材料を指定し、質量・慣性の計測に反映する |
 
 ## 視点を変える · View
 

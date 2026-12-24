@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from . import __version__
+from . import __version__, materials
 
 if TYPE_CHECKING:
     from .storage import FileStamp
@@ -37,6 +37,8 @@ def _objects(document):
             objects[kind, item["id"]] = item
     for item in appearance:
         objects["appearance", json.dumps(item["key"])] = item["properties"]
+    if "material" in model:
+        objects["material", 0] = model["material"]
     if "order" in model:
         objects["history", 0] = {"order": model["order"]}
     if "tree_order" in model or document.geometry_groups:
@@ -74,16 +76,19 @@ def _changes(previous, current):
             change = "delete"
         else:
             change = "update"
-            fields = {k for k in before.keys() & after.keys() if before[k] == after[k]}
-            before = {k: v for k, v in before.items() if k not in fields}
-            after = {k: v for k, v in after.items() if k not in fields}
+            # Retain each material's full properties and source together even
+            # if the installed library changes or the material is removed.
+            if kind != "material":
+                fields = {k for k in before.keys() & after.keys() if before[k] == after[k]}
+                before = {k: v for k, v in before.items() if k not in fields}
+                after = {k: v for k, v in after.items() if k not in fields}
         target = {"kind": kind, "change": change, "before": before, "after": after}
         if kind == "appearance":
             target["key"] = json.loads(key)
         else:
             target["id"] = key
-            # Kept measurements never drive a feature or change external model links.
-            if kind not in ("measure", "group", "tree"):
+            # Non-geometric changes do not invalidate assembly references.
+            if kind not in ("measure", "material", "group", "tree"):
                 changed |= _design(before) != _design(after)
         targets.append(target)
     return targets, changed
@@ -123,7 +128,7 @@ class DocumentSession:
             # A caller using a stale clone instead of History.draft() must
             # never silently retarget a reference to a different object.
             for target in targets:
-                if target["kind"] in ("appearance", "history", "tree"):
+                if target["kind"] in ("appearance", "history", "tree", "material"):
                     continue
                 ident = target["id"]
                 if target["change"] == "create" and ident < self.next_id:
@@ -199,6 +204,18 @@ def _schema_version(model, operations, validation):
     """Old readers may only rebuild single connected, positive bodies in ID order."""
     from .document import BOOLEAN_KINDS, MEASURE_NAMES
     from .geohistory import KINDS as GEOMETRY_KINDS
+
+    def custom_density(item):
+        result = item and item.get("result")
+        return result and "density" in result and result["density"] != materials.DEFAULT_DENSITY
+
+    # A fixed measure may still carry a material density after the original
+    # material or even the measurement itself is removed from the live Part.
+    if ("material" in model or any(custom_density(m) for m in model.get("measures", ()))
+            or any(t["kind"] == "material" or t["kind"] == "measure"
+                   and (custom_density(t["before"]) or custom_density(t["after"]))
+                   for op in operations for t in op["targets"])):
+        return 10
 
     def construction(definition):
         return ("tree_order" in definition or "geometry_groups" in definition or "geometry_features" in definition
@@ -410,9 +427,9 @@ def _validate_record(record):
             if kind == "appearance":
                 if not isinstance(target["key"], list):
                     raise ValueError("Invalid appearance change.")
-            elif kind in ("history", "tree"):
+            elif kind in ("history", "tree", "material"):
                 if type(target["id"]) is not int or target["id"] != 0:
-                    raise ValueError("Invalid history order change.")
+                    raise ValueError(f"Invalid {kind} change.")
             elif (kind not in ("body", "feature", "sketch", "measure", "group", "geometry") or type(target["id"]) is not int
                   or not (0 if kind == "body" else 1) <= target["id"] < limit):
                 raise ValueError("Invalid object in change history.")
@@ -426,6 +443,8 @@ def _validate_record(record):
                         raise ValueError("Unexpected values in change history.")
                 elif not isinstance(value, dict):
                     raise ValueError("Missing values in change history.")
+                elif kind == "material":
+                    materials.from_record(value)
                 elif kind in ("history", "tree"):
                     order = value["order"]
                     if (not isinstance(order, list) or kind == "tree" and order[:1] != [0]

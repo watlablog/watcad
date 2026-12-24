@@ -7,12 +7,12 @@ import math
 import numpy as np
 
 from .external import topology_key
+from .materials import density_for
 from .measuregeom import ROUNDS, analytic, approximate, unit
 from .references import PLANES
 from .sketch import curve, position, samples
 from .viewdata import assemble_snapshot
 
-DENSITY = 1000.
 MISSING = "The measured element is missing or ambiguous. Select it again."
 
 
@@ -267,9 +267,11 @@ def _item(g, exact):
     return result
 
 
-def inertia(doc, snapshot, targets, density=DENSITY):
+def inertia(doc, snapshot, targets, density=None):
     """Combine unit-density centroidal tensors via the parallel axis theorem."""
-    if not math.isfinite(density) or density <= 0:
+    if density is None:
+        density = density_for(doc)
+    if type(density) not in (int, float) or not 0 < density < math.inf:
         raise ValueError("Enter a positive density.")
     all_part = targets == [{"kind": "part"}]
     bodies = {b["id"]: b for b in doc.bodies}
@@ -299,6 +301,10 @@ def inertia(doc, snapshot, targets, density=DENSITY):
         raise ValueError("No measurable solids. " + " ".join(notes))
     if len(metrics) > 1:
         notes.append("Independent bodies are summed. Overlapping volumes count separately.")
+    if density != density_for(doc):
+        notes.append("Trial density. The Part material is unchanged.")
+    elif doc.material is None:
+        notes.append(f"No material assigned. Using a provisional density of {density:g} kg/m³.")
     volumes = np.array([m["volume"] for m in metrics])
     c = np.average([m["centroid"] for m in metrics], weights=volumes, axis=0)
     tensor = np.zeros((3, 3))
@@ -307,10 +313,14 @@ def inertia(doc, snapshot, targets, density=DENSITY):
         if "inertia" not in m:
             raise ValueError("The inertia matrix is unavailable. Rebuild the native module.")
         tensor += np.asarray(m["inertia"])+m["volume"]*(np.eye(3)*(d@d)-np.outer(d, d))
-    tensor *= density*1e-9
+    with np.errstate(over="ignore", invalid="ignore"):
+        tensor *= density*1e-9
+        mass = float(volumes.sum() * (density*1e-9))
+    if not np.isfinite(tensor).all() or not 0 < mass < math.inf:
+        raise ValueError("Density is outside the supported range for this shape.")
     return dict(anchor=c.tolist(), centroid=c.tolist(), volume=float(volumes.sum()),
                 area=sum(m["area"] for m in metrics), density=density,
-                mass=float(volumes.sum()*density*1e-9), inertia=tensor.tolist(),
+                mass=mass, inertia=tensor.tolist(),
                 principal=np.linalg.eigvalsh(tensor).tolist(), notes=notes, bodies=included)
 
 

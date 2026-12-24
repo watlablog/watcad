@@ -1,0 +1,178 @@
+[WATCAD](../README.md) · [操作マニュアル](README.md) · [開発者向けガイド](development/README.md)
+
+# WATCAD の全体構想と解析計画
+
+WATCAD では、部品を設計した人が、その形状を使って組立や解析を進め、結果を見て寸法や材料を変更できる環境を目指します。
+
+**現在使える範囲**は部品設計、組立、材料設定、計測です。[4 穴プレート](manual/tutorial.md)に [Apply Material](manual/materials.md) で SS400 と A5052 を順に適用すると、形状を変えずに質量を比較できます。SS400 で約 462 g、A5052 で約 158 g です。
+
+**次の開発目標**は「同じ荷重を受けたとき、どのくらいたわむか」を比較する静解析です。以下の Simulation ワークベンチと `.watSim` は計画段階です。現行版で有限要素解析を実行することはできません。
+
+## 文書の役割と参照関係
+
+部品を 1 個設計するには `.watPart` が 1 つあれば足ります。静解析を追加するときは、対応する `.watSim` を横に置きます。複数人で設計変更と計算の経緯を管理したいときに、任意で `.watProject` を作る構成です。
+
+| 文書 | 担当するデータ | 段階 |
+|---|---|---|
+| `.watPart` | スケッチ、加工履歴、ShapeSet、材料、外観、保存した計測 | [Part Design](manual/introduction.md) で利用可能 |
+| `.watProduct` | 部品や子組立への参照、配置ごとの位置・姿勢、組立拘束 | [Assembly Design](manual/assembly.md) で利用可能 |
+| `.watSim` | 参照モデル、条件別の Study、メッシュ、解析結果、計算記録 | 次段階の Simulation |
+| `.watDrawing` | 部品・組立の投影図、寸法、注記、参照した解析結果の版 | 将来の Drafting |
+| `.watMaterial` | 再利用する材料、出典、物性値の版 | 将来の共通材料ライブラリ |
+| `.watProject` | 文書とその版、変更の経緯、計算の入出力、比較・レビューの記録 | 将来の Project Management |
+
+矢印は文書から参照先に向かいます。実線は現在の関係、破線は計画中の関係です。
+
+```mermaid
+flowchart TD
+    Project[".watProject"] -.-> Drawing[".watDrawing"]
+    Project -.-> Sim[".watSim"]
+    Project -.-> Product[".watProduct"]
+    Project -.-> Part[".watPart"]
+    Product --> Part
+    Drawing -.-> Product
+    Drawing -.-> Part
+    Drawing -.-> Sim
+    Sim -.-> Part
+    Sim -.-> Product
+    Part -.-> Library[".watMaterial"]
+```
+
+### どのモデルから結果が得られたか
+
+- [Save As](manual/files.md) で部品を別名保存すると、新しい文書 ID が付きます。既存の組立や解析が参照する部品は元のままです。
+- 解析では、参照先の相対パス、文書 ID、形状の版、計算に使った物性値を記録します。ファイルの移動は `Relink` で解決し、同名の別部品への意図しない切替を防ぎます。
+- 将来の組立解析では、文書 ID に加えて組立内の配置を特定する ID の列を記録します。例えば、同じねじを 4 本使った組立で、1 本だけに荷重を設定できます。
+- SPDM（Simulation Process and Data Management）では、どの設計変更を受けて、どの条件で計算し、どの結果を採用したかを追跡します。個々の文書はプロジェクトから取り出して単独で開けるようにします。
+
+## 操作画面と計算処理
+
+現在は `Start` メニューや右上のアイコンで Part Design と Assembly Design を切り替えられます。[材料設定](manual/materials.md) は GUI と Python API から行えます。コマンドライン（CUI）では `watcad view` で起動し、[`watcad verify`](development/testing.md) で形状を検証できます。
+
+今後は同じ部品と解析条件を GUI、Python、CUI のどこから渡しても同じ結果が得られる構成にします。下図では、計画中の機能への接続を破線で示します。
+
+```mermaid
+flowchart TB
+    GUI["GUI / PySide6・PyVista"] --> Core["文書・履歴・操作の検証"]
+    Python["Python API"] --> Core
+    Commands["CUI / watcad"] -.-> Core
+    AI["WATCAD AI・Python Console"] --> Script["登録済みの作図・計測関数"]
+    Script --> Core
+    Core --> Design["部品設計・組立・材料・計測"]
+    Design --> Kernel["SMLib"]
+    Core -.-> Sim["解析条件・実行・結果管理"]
+    Sim -.-> FEM["Gmsh・scikit-fem・SciPy"]
+    Sim -.-> External["OpenModelica・OpenFOAM"]
+    Core -.-> Project["SPDM"]
+```
+
+画面のない環境では Qt や VTK の初期化を必要としないよう、文書の操作、メッシュ生成、求解、数値の集計を画面表示から分離します。[Python Console](manual/python.md) と [WATCAD AI](manual/ai.md) では引き続き利用可能な操作を明示的に登録し、保存されたコードはファイルを開いただけでは実行しません。
+
+## 次段階の Simulation
+
+### 一つの部品で条件を比較する
+
+1. 解析したい Part を開き、`Start > Simulation` を選びます。元の部品を参照する解析文書に `Static Study.1` を作ります。
+2. 材料、拘束、荷重、メッシュを設定し、計算を実行します。変位、ミーゼス応力、応力成分を色分けして表示し、支持部の反力も調べられるようにします。
+3. Study を複製して `Static Study.2` を作り、材料だけを変更します。元の Part の質量計測や外観を保ったまま、2 条件の変位や応力を比較できます。
+
+1 つの `.watSim` は 1 つの参照モデルを持ちます。各 Study は名前を変更・複製・削除でき、条件と計算結果を個別に持ちます。
+
+```text
+Bracket.watSim
+├─ Reference Model
+│  └─ Bracket.watPart
+│     └─ PartBody
+├─ Static Study.1
+│  ├─ Material       SS400 (from Part)
+│  ├─ Mesh
+│  ├─ Restraints
+│  │  └─ Clamp.1
+│  ├─ Loads
+│  │  └─ Distributed Force.1
+│  └─ Results
+└─ Static Study.2
+   ├─ Material       A5052 (override)
+   └─ …
+```
+
+### 初回の静解析で扱う条件
+
+| 項目 | 仕様 |
+|---|---|
+| 形状 | PartBody 内の確定した最終ソリッドをすべて含める。ブーリアン演算に取り込んだ工具は再加算せず、独立した追加 Body は対象外 |
+| 物性 | 等方性・線形弾性、微小変形。Part の材料を継承し、Study ごとに変更可能。材料未設定時の計測用仮密度だけでは解析を開始しない |
+| 座標と単位 | グローバル XYZ。画面の mm、GPa、MPa などは計算時に SI 単位へ変換し、結果の表示時に単位を明記 |
+| 拘束 | 選択面の完全固定、または XYZ の指定成分だけに変位を設定。未指定成分は自由 |
+| 荷重 | 分布力は複数の選択面全体への合計値を N で指定し、面積に応じて配分。圧力は面法線に沿い、重力は密度と加速度から計算 |
+| 離れた立体 | すべてを解析対象に含め、立体ごとに剛体移動・回転の自由度を検査。拘束不足の立体を強調して理由を示し、利用者に拘束の追加を促す |
+
+### CAD の面から有限要素へ
+
+解析用メッシュは、画面の拡大率や表示設定に依存せずに生成します。最初の技術検証では、片持ち梁に加えて、穴の内周面を持つ 4 穴プレートで面と荷重の対応を確かめます。
+
+1. **面を記録する。** 固定面や荷重面は PartBody と加工履歴に基づく永続参照で保存します。編集で面が分割され、対応を一意に特定できなくなったら再選択を求めます。
+2. **メッシュを生成する。** SMLib で元の面との対応を保った表面三角形を生成します。[Gmsh の離散形状 API](https://gmsh.info/doc/texinfo/gmsh.html#x2) で閉じた領域を四面体に分割し、外表面と CAD 面の対応、要素の向き、品質、体積誤差を検査します。
+3. **変位と応力を求める。** [scikit-fem の 2 次四面体要素 `ElementTetP2`](https://scikit-fem.readthedocs.io/en/latest/api.html) で変位を補間し、剛性行列と荷重ベクトルを組み立てます。SciPy で疎な連立方程式を解き、反力や応力を計算します。
+4. **結果を確認する。** PyVista / VTK で変形前後の形と分布を表示し、変形倍率、凡例、単位を併記します。外力と反力の釣り合いも確認します。
+
+### モデルの変更と再計算
+
+計算は GUI から独立したプロセスで進捗を表示し、中断可能にします。各 Study の最後に成功した結果を SQLite 形式の `.watSim` に保存します。共通のメッシュは共有し、節点、要素、分布結果の数値配列は圧縮して分割保存します。使用したソルバーの版、計算時間、警告や検証結果も記録します。
+
+| 変更や障害 | 結果の扱い |
+|---|---|
+| 表示色や視点の変更 | 結果を維持 |
+| 材料、荷重、拘束の変更 | 影響を受ける Study だけ再計算待ち。メッシュを再利用 |
+| メッシュ設定の変更 | 再メッシュ待ち |
+| 参照形状の変更 | 面の対応を確認し、メッシュと結果を更新 |
+| 元ファイルの移動や消失 | 保存した結果を閲覧可能。再計算の前に再接続 |
+| 計算の失敗・中断・計算中の条件変更 | 直近の成功結果を計算時の条件とともに残し、現在の条件と異なる場合は旧結果と明示 |
+
+## 片持ち梁による検証計画
+
+今後 `Help > Samples > Simulations` に梁の `.watPart` と `.watSim` を追加します。以下は理論値と合格目標です。有限要素解析の実測値はソルバー実装後に記録します。
+
+```text
+ Z ↑              L = 200 mm
+   │    ├─────────────────────────────┤
+   │    ║━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+   │    ║                             ┃ ↓ 100 N
+   │    ║━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+   └─────────────────────────────────────→ X
+      固定端                       自由端
+```
+
+断面は Y 方向の幅 $b=20$ mm、Z 方向の高さ $h=10$ mm。材料は [SS400 のプリセット](manual/materials.md) とし、[鋼材の材料定数](https://www.jfe-steel.co.jp/products/building/assets/pdf/binran/binran_chapter04.pdf#page=2) からヤング率 $E=205{,}000$ N/mm²、ポアソン比 0.30 を使います。X = 0 の面を完全固定し、X = 200 mm の端面に合計 $F=100$ N を −Z 方向へ均一に分布させます。自重は含めません。
+
+[Euler–Bernoulli 梁の式](https://ocw.mit.edu/courses/2-001-mechanics-materials-i-fall-2006/e5a0d036c217b7c10b335ab17b56dcad_lec21.pdf)から計算した、たわみと曲げ応力の大きさを比較に使います。
+
+| 測定量 | 計算式 | 理論値 |
+|---|---|---:|
+| 断面二次モーメント | $I=bh^3/12$ | 1,666.667 mm⁴ |
+| 先端たわみ | $FL^3/(3EI)$ | 0.78049 mm |
+| 固定端の公称曲げ応力 | $FLh/(2I)$ | 60 MPa |
+| 梁中央の表面の曲げ応力 | $FLh/(4I)$ | 30 MPa |
+| 固定端反力と反力モーメント | $F$、$FL$ | 100 N、20,000 N·mm |
+
+メッシュを粗・中・細の 3 段階で変えます。先端たわみは自由端面の Z 変位を面積で平均し、細かいメッシュで理論値との差 2% 以内、中から細への変化 1% 以内を目標とします。力とモーメントの釣り合い誤差はそれぞれ 0.1% 以内を目指します。
+
+完全固定した端面の縁では局所的に応力が集中するため、曲げ応力は梁中央の上下面で X 方向の垂直応力を比較します。計算ごとに節点数、要素数、計算時間、理論値との差を記録し、変形図、応力分布、メッシュ収束グラフとともに公開します。
+
+## 開発の順序と配布
+
+| 段階 | 目標 | 利用するデータ |
+|---|---|---|
+| 1・現在 | 材料設定と質量・慣性計測 | Part 全体で共有する材料名、密度、ヤング率、ポアソン比 |
+| 2 | Part 静解析、梁の検証、GUI・Python API・CUI で同じ Study を作成・再計算 | 形状、面参照、メッシュ、境界条件、結果 |
+| 3 | Product 静解析 | 各配置の形状と材料、部品間の結合・接触 |
+| 4 | 定常・非定常熱伝導、熱応力 | 熱伝導率、比熱、線膨張係数を追加し、温度場を構造解析に渡す |
+| 5 | [固有値解析](https://scikit-fem.readthedocs.io/en/latest/listofexamples.html)、振動モードの表示 | 剛性行列、質量行列、固有振動数、固有モード |
+| 6 | 周波数応答・過渡応答 | 減衰、加振条件、周波数別の振幅・位相、時刻歴 |
+| 7 | 1D CAE | [OMPython](https://openmodelica.org/doc/OpenModelicaUsersGuide/latest/ompython.html) 経由で OpenModelica と連携。3D メッシュは任意 |
+| 8 | 熱流体解析 | [OpenFOAM のケース](https://doc.cfd.direct/openfoam/user-guide-v13/case-file-structure) と計算結果を関連付ける |
+| 9 | SPDM | 設計・解析の版、計算手順、比較結果をプロジェクト単位で管理 |
+
+現在は [Apple Silicon 搭載 Mac でのビルド手順](../README.md#初回ビルド) を使います。将来は `pip install watcad` で GUI と CUI を導入できる配布を目指します。画面のない環境向けには、GUI 依存を省く構成も用意します。
+
+最初に Python 3.12 と macOS arm64 用の wheel を作り、ソースツリーのない環境でネイティブライブラリの読み込み、文書の復元、GUI 起動、数値検証を試します。Gmsh は当初は任意導入とし、[採用するビルドのライセンスと配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits) を確認してから同梱を判断します。Windows と Linux へは同じ検証を通した構成から展開します。

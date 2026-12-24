@@ -31,6 +31,7 @@ from .panels import FeaturePanel
 from .pasteui import BodyCommands
 from .repairui import highlight_isolated
 from .mdi import MdiWorkspace
+from .materialui import apply_material, edit_material, material_icon
 from .measurepanel import TITLES, measure_icon
 from .measureui import MeasureCommand, commit_measures
 from .workspace import DocumentManager, WorkspaceSettings
@@ -110,7 +111,7 @@ class ViewerWindow(QMainWindow):
         self.settings = WorkspaceSettings()
         self.manager = DocumentManager(self)
         self.documents = self.manager.documents
-        self.delete_dialog = self.parents_dialog = None
+        self.delete_dialog = self.parents_dialog = self.material_dialog = None
         self.panel = None
         self.feature_view = None
         self.dressup_command = None
@@ -363,6 +364,10 @@ class ViewerWindow(QMainWindow):
             view.addAction(action)
             menus["Tools"].addAction(action)
             self.measure_actions[kind] = action
+        self.material_action = self._action("Apply Material", lambda: edit_material(self))
+        self.material_action.setIcon(material_icon())
+        view.addAction(self.material_action)
+        menus["Tools"].addAction(self.material_action)
         menus["Tools"].addSeparator()
         self.sketch_tools.add_settings(view)
         for action in view.actions():
@@ -515,6 +520,7 @@ class ViewerWindow(QMainWindow):
                 self.feature_view.clear_hover()
         available = has_document and not busy
         idle = self.panel is None and self.state == "Idle" and not product
+        self.material_action.setEnabled(has_document and not product and self.can_switch())
         for kind, action in self.measure_actions.items():
             active = self.measure_command is not None and self.measure_command.kind == kind
             action.setEnabled(available and (idle or active))
@@ -868,6 +874,8 @@ class ViewerWindow(QMainWindow):
             text = self.measure_command.prompt()
         elif self.state == "Deleting":
             text = "Review the affected elements before deleting."
+        elif self.state == "Material":
+            text = "Choose a material for all bodies in this part. Edit its properties if needed."
         elif self.state == "Dependencies":
             text = "Click a parent or child to highlight it. Double-click to follow the link."
         elif self.state == "Repairing":
@@ -914,6 +922,8 @@ class ViewerWindow(QMainWindow):
             text = "Double-click to review missing references and repair this body."
         elif self.selected_key and self.selected_key[0] == "isolated":
             text = "Fixed reference. Double-click to replace it with a live reference."
+        elif self.selected_key and self.selected_key[0] == "material":
+            text = "Double-click to edit material properties or right-click to remove the material."
         elif self.selected_key and self.selected_key[0] == "body":
             text = "Right-click to define the work object. Press Space to hide or show the body."
         else:
@@ -1118,6 +1128,8 @@ class ViewerWindow(QMainWindow):
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
         if kind == "geometry":
             self.start_geometry(self.history.document.geometry(identifier)["kind"], identifier)
+        elif kind == "material":
+            edit_material(self)
         elif kind == "measure":
             self.start_measure(self.history.document.measure(identifier)["kind"], identifier)
         elif kind == "pending":
@@ -1567,6 +1579,9 @@ class ViewerWindow(QMainWindow):
         if self.parents_dialog:
             self.parents_dialog.reject()
             return
+        if self.material_dialog:
+            self.material_dialog.reject()
+            return
         was_navigating = self.viewport.navigation.mode
         self.viewport.cancel_navigation()
         if was_navigating:
@@ -1717,6 +1732,9 @@ class ViewerWindow(QMainWindow):
             return self.active_product.delete_selected()
         if not self.history or not self.part_tree.deletable():
             return
+        if self.part_tree.keys() == [("material", None)]:
+            apply_material(self, None)
+            return
         self.preselection.clear()
         self.viewport.cancel_navigation()
         plan = Deletion(self.history.document, self.history.snapshot, self.part_tree.keys())
@@ -1828,6 +1846,9 @@ class ViewerWindow(QMainWindow):
             return self.active_product.properties()
         if not self.history:
             return
+        if body_id is None and self.selected_key == ("material", None):
+            edit_material(self)
+            return
         if body_id is None and self.selected_key and self.selected_key[0] == "body":
             body_id = self.selected_key[1]
         dialog = QDialog(self)
@@ -1844,7 +1865,9 @@ class ViewerWindow(QMainWindow):
         else:
             form = QFormLayout(dialog)
         session = self.history.session
+        material = self.history.document.material
         for label, text in (("Part", self.history.document.name), ("File", str(session.path or "Not saved")),
+                            ("Material", material.name if material else "Not assigned"),
                             ("Document ID", session.document_id), ("Save revision", session.save_revision or "Not saved"),
                             ("Model revision", session.model_revision)):
             value = QLabel()
@@ -1881,6 +1904,8 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
+        if self.material_dialog:
+            self.material_dialog.reject()
         if not self.files.close_all(exiting=True):
             event.ignore()
             return
