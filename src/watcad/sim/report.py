@@ -5,6 +5,8 @@ from html import escape
 
 import numpy as np
 
+from .facets import boundary, connectivity
+
 STYLE = """
 body{margin:0;background:#edf3f6;color:#193345;font:16px/1.6 -apple-system,BlinkMacSystemFont,sans-serif}
 main{margin:auto;max-width:1080px;padding:28px 4% 64px}
@@ -54,20 +56,6 @@ def _projection(points):
     return np.column_stack((horizontal, np.cross(eye, horizontal), eye))
 
 
-def _boundary(mesh, tetra10):
-    """Match exterior facets to their stresses and recover the P2 mid-edge nodes."""
-    tri = mesh["triangles"]
-    # These outward-oriented faces use the local VTK quadratic tetrahedron order.
-    facets = tetra10[:, [[1, 2, 3, 5, 9, 8], [0, 3, 2, 7, 9, 6],
-                         [0, 1, 3, 4, 8, 7], [0, 2, 1, 6, 5, 4]]].reshape(-1, 6)
-    keys, indices, counts = np.unique(np.sort(facets[:, :3]), axis=0, return_index=True, return_counts=True)
-    if not np.array_equal(keys[counts == 1], np.sort(tri)):
-        raise ValueError("Missing parent cell on the analysis boundary.")
-    selected = indices[counts == 1]
-    fine = facets[selected][:, [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]]].reshape(-1, 3)
-    return selected // 4, fine
-
-
 def _render(result, folder):
     from matplotlib import colormaps, colors
     from matplotlib.collections import PolyCollection
@@ -75,7 +63,6 @@ def _render(result, folder):
     from matplotlib.cm import ScalarMappable
 
     a, mesh = result.arrays, result.mesh
-    tri = mesh["triangles"]
     coords = a["nodes"]
     project = _projection(coords)
     center = coords.mean(axis=0)
@@ -86,7 +73,7 @@ def _render(result, folder):
     scale = max(1., min(1e6, scale))
     undeformed = (coords - center) @ project
     deformed = (coords - center + scale * u) @ project
-    faces, subtri = _boundary(mesh, a["tetra10"])
+    faces, tri, subtri = boundary(mesh, connectivity(a))
 
     def draw(name, xyz, values=None, unit=None, original=False):
         fig = Figure(figsize=(8, 3.7), dpi=155, facecolor="#f5f8fb")
@@ -98,7 +85,7 @@ def _render(result, folder):
             ax.add_collection(PolyCollection(undeformed[tri, :2], facecolors="#dfE7ef",
                                              edgecolors="#c5d4df", linewidths=.12))
         points = xyz[subtri if original else tri]
-        a0, a1, a2 = points.transpose(1, 0, 2)
+        a0, a1, a2 = points[:, ::points.shape[1]//3].transpose(1, 0, 2)
         normals = np.cross(a1 - a0, a2 - a0)
         order = np.argsort(points[:, :, 2].mean(axis=1))
         order = order[normals[order, 2] > 0]
@@ -138,7 +125,10 @@ def write_report(result, folder):
     scale = _render(result, images)
     m, s = result.metrics, result.study
     mat, q = m["material"], m["quality"]
+    kind = "TET10" if "tetra10" in result.arrays else "TET4"
+    geometry = "曲辺" if s.get("mesh", {}).get("geometry") == "curved" else "直辺"
     summary = [
+        ("要素 / 形状補間", f"{kind} / {geometry}"),
         ("PartBody", m["source"]["name"]),
         ("材料", f"{mat['name']}　E = {mat['young_modulus_gpa']:g} GPa, ν = {mat['poisson_ratio']:g}, "
                 f"ρ = {mat['density']:g} kg/m³"),
@@ -152,8 +142,19 @@ def write_report(result, folder):
         ("メッシュ / 組立 / 求解", f"{m['mesh_s']:.3f} / {m['assembly_s']:.3f} / {m['solve_s']:.3f} s"),
         ("力 / モーメントの釣り合い誤差", f"{m['force_error']:.3%} / {m['moment_error']:.3%}"),
     ]
+    for key, label in (("max_aspect_ratio", "最大アスペクト比"), ("min_jacobian_mm3", "最小ヤコビアン [mm³]"),
+                       ("min_scaled_jacobian", "最小スケールドヤコビアン"),
+                       ("negative_jacobians", "負のヤコビアンを検出した要素数"),
+                       ("max_deviation_mm", "CAD 表面との最大偏差（サンプル点、mm）")):
+        if q.get(key) is not None:
+            summary.append((label, f"{q[key]:.6g}"))
     content = "".join(f'<p class="fail">Warning　{escape(text)}</p>' for text in m.get("warnings", ()))
     content += table(("項目", "解析値"), summary)
+    if q.get("distributions"):
+        content += "<h2>境界の分割</h2>" + table(
+            ("条件", "指定分割数", "実測分割数", "コーナー節点数", "総節点数"),
+            [(d["name"], d["requested"], " / ".join(map(str, d["counts"])), d["corner_nodes"], d["nodes"])
+             for d in q["distributions"]])
     content += "<h2>境界条件</h2>"
     content += table(("種類", "面グループ", "値（グローバル XYZ）"), [
         (item["type"], item.get("faces", "全体"), " ".join(

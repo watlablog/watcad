@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import numpy as np
 
 from .. import materials
+from . import specification as spec
 from .part import Part, changed, face_key
 from .study import StaticStudy, _condition
 
@@ -42,9 +43,12 @@ def _geometry(part):
     return digest.hexdigest()
 
 
-def mesh_key(shape, size_mm, order=2):
+def mesh_key(shape, size_mm, order=2, **options):
     """Stable across Save As and recreation in the isolated compute worker."""
-    return _digest((shape, float(size_mm), order))
+    settings = dict(size_mm=float(size_mm), order=order, **options)
+    if not options or spec.physical(settings) == spec.legacy(size_mm):
+        return _digest((shape, float(size_mm), order))
+    return _digest(("tetra-v2", shape, spec.physical(settings)))
 
 
 def _name(items, base):
@@ -89,7 +93,7 @@ def _check_faces(records):
         raise ValueError("A face selection contains duplicates.")
 
 
-def _validate(cases, groups, active_id):
+def _validate(cases, groups, active_id, specs):
     """Validate a definition without resolving any external references."""
     ids = set()
 
@@ -109,16 +113,20 @@ def _validate(cases, groups, active_id):
     if not isinstance(cases, list) or not isinstance(groups, list):
         raise ValueError("Expected lists of studies and face groups.")
     group_names, case_names = set(), set()
+    mesh_names = set()
+    if not isinstance(specs, list):
+        raise ValueError("Expected a list of mesh specifications.")
+    for mesh in specs:
+        register(mesh, mesh_names)
+        spec.validate(mesh["settings"])
     for group in groups:
         register(group, group_names)
         _check_faces(group["faces"])
     for case in cases:
         register(case, case_names)
         _material(case)
-        mesh = case["mesh"]
-        if set(mesh) != {"size_mm", "order"}:
-            raise ValueError("Provide a mesh size and order.")
-        StaticStudy._mesh_size(**mesh)
+        if case["mesh"] != _lookup(specs, case["mesh_id"])["settings"]:
+            raise ValueError("The analysis does not match its mesh specification.")
         for section in _SECTIONS:
             if not isinstance(case[section], list):
                 raise ValueError(f"Invalid {section} list.")
@@ -165,6 +173,8 @@ class SimulationDocument:
         self.empty_body = False
         self._reference = None
         self.cases, self.groups = [], []
+        self.specs = []
+        self.mesh_errors, self.last_mesh, self.generating = {}, {}, set()
         self.active_id = None
         self.view = {}
         self.meshes, self.results, self.errors = {}, {}, {}
@@ -180,12 +190,12 @@ class SimulationDocument:
         return _lookup(self.cases, self.active_id) if self.active_id is not None else None
 
     def _state(self):
-        return deepcopy((self.cases, self.groups, self.active_id))
+        return deepcopy((self.cases, self.groups, self.specs, self.active_id))
 
     @property
     def dirty(self):
         return (self._generation != self._saved_generation
-                or (self.cases, self.groups) != self._saved[:2])
+                or (self.cases, self.groups, self.specs) != self._saved[:3])
 
     def mark_saved(self):
         self._saved = self._state()
@@ -214,17 +224,30 @@ class SimulationDocument:
         for uid in list(self.errors):
             if old.get(uid) != new.get(uid):
                 del self.errors[uid]
+        for mesh in state[2]:
+            if mesh not in self._current[2]:
+                self.mesh_errors.pop(mesh["id"], None)
         self._current = state
 
     def commit(self):
         """Accept direct edits as one transaction or restore the last valid definitions."""
         try:
-            _validate(self.cases, self.groups, self.active_id)
+            # Old Python callers can still edit case["mesh"] directly. A case-local
+            # edit forks a shared definition, whereas edit_mesh updates every user.
+            for case in self.cases:
+                owner = self.spec(case["mesh_id"])
+                if case["mesh"] != owner["settings"]:
+                    spec.validate(case["mesh"])
+                    if sum(c["mesh_id"] == owner["id"] for c in self.cases) > 1:
+                        owner = self._new_mesh(case["mesh"])
+                        case["mesh_id"] = owner["id"]
+                    owner["settings"] = deepcopy(case["mesh"])
+            _validate(self.cases, self.groups, self.active_id, self.specs)
         except (KeyError, TypeError, AttributeError, OverflowError, ValueError) as exc:
-            self.cases, self.groups, self.active_id = deepcopy(self._current)
+            self.cases, self.groups, self.specs, self.active_id = deepcopy(self._current)
             raise ValueError(f"Invalid simulation edit. {exc}") from exc
         state = self._state()
-        if state[:2] == self._current[:2]:
+        if state[:3] == self._current[:3]:
             self._current = state
             return False
         self._undo.append(self._current)
@@ -237,7 +260,7 @@ class SimulationDocument:
             return False
         target.append(self._current)
         self._accept(source.pop())
-        self.cases, self.groups, self.active_id = deepcopy(self._current)
+        self.cases, self.groups, self.specs, self.active_id = deepcopy(self._current)
         return True
 
     def undo(self):
@@ -246,9 +269,86 @@ class SimulationDocument:
     def redo(self):
         return self._restore(self._redo, self._undo)
 
+    def spec(self, uid):
+        return _lookup(self.specs, uid)
+
+    def _new_mesh(self, settings, name=None):
+        spec.validate(settings)
+        item = dict(id=str(uuid4()), name=name or _name(self.specs, "Mesh"), settings=deepcopy(settings))
+        self.specs.append(item)
+        return item
+
+    def add_mesh(self, copy_id=None, *, settings=None, name=None):
+        if settings is None:
+            settings = self.spec(copy_id)["settings"] if copy_id else spec.defaults(self.part)
+        item = self._new_mesh(settings, name)
+        self.commit()
+        return item
+
+    @staticmethod
+    def _link(case, item):
+        case.update(mesh_id=item["id"], mesh=deepcopy(item["settings"]))
+
+    def edit_mesh(self, uid, settings, *, case_id=None):
+        spec.validate(settings)
+        item = self.spec(uid)
+        if case_id is not None:
+            case = _lookup(self.cases, case_id)
+            if case["mesh_id"] != uid:
+                raise ValueError("The selected study does not use this mesh.")
+            item = self._new_mesh(settings)
+            self._link(case, item)
+        else:
+            item["settings"] = deepcopy(settings)
+            for case in self.cases:
+                if case["mesh_id"] == uid:
+                    self._link(case, item)
+        self.commit()
+        return item
+
+    def assign_mesh(self, case_id, uid):
+        self._link(_lookup(self.cases, case_id), self.spec(uid))
+        self.commit()
+
+    def delete_mesh(self, uid, replacement=None):
+        item = self.spec(uid)
+        users = [c for c in self.cases if c["mesh_id"] == uid]
+        if users and (not replacement or replacement == uid):
+            raise ValueError("Choose a replacement for the studies that use this mesh.")
+        for case in users:
+            self._link(case, self.spec(replacement))
+        self.specs.remove(item)
+        self.commit()
+
+    def mesh_case(self, uid):
+        item = self.spec(uid)
+        return dict(id=uid, mesh_id=uid, mesh=item["settings"], name=item["name"],
+                    material="from_part", restraints=[], loads=[])
+
+    def generated_mesh(self, uid):
+        return self.meshes.get(self.saved_mesh_key(self.mesh_case(uid)))
+
+    def mesh_status(self, uid):
+        if uid in self.generating:
+            return "Generating"
+        if self.part is None:
+            return "Broken Reference"
+        try:
+            spec.resolved(self.part, self.spec(uid)["settings"])
+        except ValueError:
+            return "Broken Reference"
+        if uid in self.mesh_errors:
+            return "Failed"
+        if self.generated_mesh(uid) is not None:
+            return "Up to Date"
+        if uid in self.last_mesh or any(c["mesh_id"] == uid and c["id"] in self.results for c in self.cases):
+            return "Update Required"
+        return "Not Generated"
+
     def add_case(self, copy_id=None):
         if copy_id is None:
-            case = dict(material="from_part", mesh=dict(size_mm=5., order=2), restraints=[], loads=[])
+            case = dict(material="from_part", restraints=[], loads=[])
+            self._link(case, self.specs[0] if self.specs else self._new_mesh(spec.defaults(self.part)))
         else:
             case = deepcopy(_lookup(self.cases, copy_id))
             for item in case["restraints"] + case["loads"]:
@@ -283,7 +383,8 @@ class SimulationDocument:
             self.empty_body = True
             self.part = None
             self._reference = None
-            self.source.update(model_revision=session.model_revision, save_revision=session.save_revision,
+            self.source.update(document_id=session.document_id, model_revision=session.model_revision,
+                               save_revision=session.save_revision,
                                name=session.path.name if session.path else history.document.name)
             if relink:
                 self.computed()
@@ -303,6 +404,7 @@ class SimulationDocument:
             self._generation += 1
         if shape_changed or (before is None and self.source != candidate.source):
             self.errors.clear()
+            self.mesh_errors.clear()
         self.part, self.source = candidate, candidate.source
         notices = []
         if material_changed:
@@ -315,6 +417,11 @@ class SimulationDocument:
                 notices.append("Part material properties changed. Check " + ", ".join(inherited) + ".")
         if previous is not None and not shape_changed and not relink:
             return notices
+        for mesh in self.specs:
+            try:
+                spec.resolved(candidate, mesh["settings"])
+            except ValueError as exc:
+                notices.append(f"{mesh['name']}: {exc}")
         count = len(notices)
         for name, records in _selections(self.cases, self.groups):
             for saved in records:
@@ -356,8 +463,8 @@ class SimulationDocument:
             return False
         settings = result.study["mesh"]
         return (isinstance(settings, dict) and type(settings.get("size_mm")) in (int, float)
-                and settings.get("order", 2) == 2
-                and mesh_key(self._reference["geometry"], settings["size_mm"], settings.get("order", 2))
+                and settings.get("order", 2) in (1, 2)
+                and mesh_key(self._reference["geometry"], **settings)
                 == result.metrics.get("mesh_key"))
 
     def saved_mesh_key(self, case):
@@ -376,6 +483,8 @@ class SimulationDocument:
         if self.part is None:
             return "Empty PartBody" if self.empty_body else "Missing Part"
         uid = case["id"]
+        if self.mesh_status(case["mesh_id"]) == "Broken Reference":
+            return "Needs selection"
         if self.errors.get(uid):
             return "Error"
         try:
@@ -396,8 +505,13 @@ class SimulationDocument:
 
     def to_dict(self):
         """Definitions only. Persist large arrays separately, once per mesh."""
-        data = deepcopy(dict(version=1, source=self.source, cases=self.cases, groups=self.groups,
+        data = deepcopy(dict(version=2, source=self.source, cases=self.cases, groups=self.groups, specs=self.specs,
                              active_id=self.active_id, view=self.view))
+        for case in data["cases"]:
+            case["mesh"] = {"id": case.pop("mesh_id")}
+        data["last_mesh"] = {m["id"]: key for m in self.specs if (
+            key := self.saved_mesh_key(self.mesh_case(m["id"])) or self.last_mesh.get(m["id"]))}
+        data["mesh_errors"] = {m["id"]: self.mesh_errors[m["id"]] for m in self.specs if m["id"] in self.mesh_errors}
         if self._reference is not None:
             data["reference"] = self._reference.copy()
         if self.part is not None:
@@ -412,7 +526,7 @@ class SimulationDocument:
     def from_dict(cls, data):
         doc = cls()
         try:
-            if type(data["version"]) is not int or data["version"] != 1:
+            if type(data["version"]) is not int or data["version"] not in (1, 2):
                 raise ValueError("Unsupported simulation format.")
             doc.source = deepcopy(data["source"])
             if not isinstance(doc.source["name"], str) or not doc.source["name"].strip():
@@ -428,11 +542,31 @@ class SimulationDocument:
                     raise ValueError("Invalid reference Part fingerprint.")
                 doc._reference = ref.copy()
             doc.cases, doc.groups = deepcopy((data["cases"], data["groups"]))
+            if data["version"] == 1:
+                for case in doc.cases:
+                    mesh = case["mesh"]
+                    if set(mesh) != {"size_mm", "order"} or mesh["order"] != 2:
+                        raise ValueError("Invalid legacy mesh.")
+                    StaticStudy._mesh_size(**mesh)
+                    doc._link(case, doc._new_mesh(spec.legacy(mesh["size_mm"])))
+            else:
+                doc.specs = deepcopy(data["specs"])
+                for case in doc.cases:
+                    if set(case["mesh"]) != {"id"}:
+                        raise ValueError("Invalid mesh reference.")
+                    doc._link(case, doc.spec(case["mesh"]["id"]))
+                for key in ("last_mesh", "mesh_errors"):
+                    values = data.get(key, {})
+                    for uid, value in values.items():
+                        doc.spec(uid)
+                        if not isinstance(value, str) or (key == "last_mesh" and len(value) != 64):
+                            raise ValueError("Invalid mesh diagnostic.")
+                    setattr(doc, key, values.copy())
             doc.view = deepcopy(data["view"])
             if not isinstance(doc.view, dict):
                 raise ValueError("Invalid simulation view.")
             doc.active_id = data["active_id"]
-            _validate(doc.cases, doc.groups, doc.active_id)
+            _validate(doc.cases, doc.groups, doc.active_id, doc.specs)
         except (AttributeError, KeyError, TypeError, OverflowError, ValueError) as exc:
             raise ValueError(f"Invalid simulation document. {exc}") from exc
         doc._current = doc._state()
@@ -444,7 +578,7 @@ class SimulationDocument:
         if self.part is None:
             raise ValueError("Relink the missing Part first.")
         study = StaticStudy(self.part, case["name"], material=_material(case))
-        study.set_mesh(**case["mesh"])
+        study.mesh.replace(case["mesh"])
         study.groups = {}
         reserved = {group["name"] for group in self.groups}
         serial = 0
@@ -487,7 +621,7 @@ class SimulationDocument:
         name = study.name
         if any(c["name"].strip().casefold() == name.strip().casefold() for c in self.cases):
             name = _name(self.cases, name)
-        case = dict(id=str(uuid4()), name=name, mesh=dict(size_mm=study.size_mm, order=2),
+        case = dict(id=str(uuid4()), name=name,
                     material=materials.to_record(study.material) if study.material else "from_part")
         for section in _SECTIONS:
             case[section] = []
@@ -496,6 +630,7 @@ class SimulationDocument:
                 if "faces" in item:
                     item["faces"] = names[item["faces"]]
                 case[section].append(item)
+        self._link(case, self._new_mesh(study.mesh.settings))
         self.groups = groups
         self.cases.append(case)
         self.active_id = case["id"]

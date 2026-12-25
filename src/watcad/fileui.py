@@ -12,12 +12,12 @@ from PySide6.QtWidgets import (
     QMessageBox, QVBoxLayout,
 )
 
-from .partfile import save_candidate
 from . import productfile, samples
 from .product import ProductHistory
 from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
 from .session import mark_saved
-from .storage import inspect_path
+from .saveplan import DocumentGraph, SavePlan
+from .saveexec import execute, find_conflicts, inspect_plan, redirect_product
 
 
 PART_FILTER = "WATCAD Part (*.watPart *.watpart *.WATPART)"
@@ -118,7 +118,7 @@ class PartFiles:
         if not w.history or not w.manager.active.dirty:
             return True
         ws = w.manager.active
-        name = ws.label.rstrip(" *") if ws.simulation else w.history.session.path or w.history.document.name
+        name = ws.close_label.rstrip(" *") if ws.simulation else w.history.session.path or w.history.document.name
         answer = QMessageBox.question(w, "Unsaved changes", f"<p>Save changes to “{escape(str(name))}”?</p>",
                                       BUTTON.Save | BUTTON.Discard | BUTTON.Cancel, BUTTON.Save)
         return answer if answer == BUTTON.Save else answer == BUTTON.Discard
@@ -136,7 +136,7 @@ class PartFiles:
             path = history.session.path
             label = f"{path.name}  —  {path.parent}" if path else history.document.name
             if self.window.documents[key].simulation:
-                label = self.window.documents[key].label
+                label = self.window.documents[key].close_label
             item = QListWidgetItem(label, parts)
             item.setToolTip(str(path) if path else label)
             item.setCheckState(Qt.CheckState.Checked)
@@ -326,6 +326,8 @@ class PartFiles:
                     continue
                 if existing is not None:
                     w.activate_document(existing)
+                    if path.suffix.lower() == ".watpart" and w.active_simulation and not w.active_simulation.missing:
+                        w.active_simulation.leave()
                     if path.suffix.lower() == ".watsim":
                         try:
                             w.manager.active.simulation.enter()
@@ -413,157 +415,9 @@ class PartFiles:
             lines.append(("Warning — " if errors else "") + details + " Use Save As to create an independent document.")
         self.window.rebuild_warning.display("\n".join(lines), error=bool(errors), reopen=True)
 
-    def save(self, *, save_as=False, after=None, suggested_name=None, done=None):
-        w = self.window
-        if w.active_key is None or not w.can_switch():
-            if done:
-                done(False)
-            return
-        key = w.active_key
-        part = w.documents[key]
-        history = part.history
-        product = isinstance(history, ProductHistory)
-        if part.simulation:
-            from .sim.files import save_analysis
-            save_analysis(self, part, save_as, after, suggested_name, done)
-            return
-        if product and self._save_references(part, save_as, after, done):
-            return
-        if product and self._bundle(part):
-            self._save_bundle(part, after, suggested_name, done)
-            return
-        suffix = ".watProduct" if product else ".watPart"
-        current = history.session.path
-        path = current
-        if save_as or not current:
-            suggested = current or Path(history.document.name + suffix)
-            if suggested_name:
-                suggested = suggested.with_name(suggested_name)
-            name, _ = QFileDialog.getSaveFileName(
-                w, "Save Product As" if product else "Save Part As", str(suggested), PRODUCT_FILTER if product else PART_FILTER,
-                options=QFileDialog.Option.DontConfirmOverwrite)
-            if not name:
-                if done:
-                    done(False)
-                return
-            self._script_done = done
-            try:
-                path = _save_path(Path(name).absolute(), current, suffix)
-                if samples.bundled(path):
-                    raise ValueError("Choose a location outside the bundled samples.")
-                if done and path == current and QMessageBox.question(
-                        w, "Overwrite Part", f"Replace the current file “{escape(path.name)}”?",
-                        BUTTON.Save | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Save:
-                    self._finish()
-                    return
-                if self._existing(path, exclude=key) is not None:
-                    raise ValueError(f"{path.name} is already open. Choose a different file name or location.")
-            except (OSError, ValueError) as error:
-                self._error(error)
-                return
-        self._script_done = done
-        self._begin("Save", f"Saving {path.name}…")
-        view = _capture_view(part)
-
-        def saved(result):
-            record, stamp = result
-            if product:
-                productfile.mark_saved(history, path, record, stamp)
-                part.items["node", "root"].setText(0, history.document.name)
-                part.update_work_label()
-            else:
-                mark_saved(history, path, record, stamp)
-                part.items["part", None].setText(0, history.document.name)
-            if not current:
-                self._first_save(history)
-            part.tree.schedule_mask()
-            w.update_title()
-            if not product and (w.rebuild_warning.error or (path != current and isinstance(w.rebuild_warning.diagnostic, str))):
-                diagnostics = history.snapshot.get("rebuild_diagnostics", {})
-                w.rebuild_warning.display(diagnostics[max(diagnostics)] if diagnostics else None)
-            self._finish(f"Saved {path.name}", success=True)
-            if after:
-                after()
-
-        def write(expected):
-            if path != current and expected is not None and not self.confirm_replace(path):
-                self._finish()
-                return
-            self._run(saved, productfile.save_candidate if product else save_candidate, history, path, view, expected)
-
-        if path == current:
-            write(history.session.stamp)
-        else:
-            self._run(write, productfile.inspect_path if product else inspect_path, path)
-
     @staticmethod
     def _bundle(ws):
         return not ws.history.session.path and isinstance(ws.catalog, samples.SampleCatalog)
-
-    def _save_bundle(self, ws, after, suggested_name, done):
-        w = self.window
-        history = ws.history
-        name, _ = QFileDialog.getSaveFileName(
-            w, "Save Sample Product and Parts in a New Folder",
-            suggested_name or history.document.name + ".watProduct", PRODUCT_FILTER,
-            options=QFileDialog.Option.DontConfirmOverwrite)
-        if not name:
-            if done:
-                done(False)
-            return
-        self._script_done = done
-        folder = Path(name).absolute()
-        if folder.suffix.lower() == ".watproduct":
-            folder = folder.with_suffix("")
-        self._begin("Save", f"Saving {folder.name} and its Parts…")
-        opened = {history_key(tab.history): tab for tab in w.documents.values()}
-        sources = {}
-        for node in external_nodes(history.document):
-            key = link_key(node)
-            if key in sources or key[0] not in ws.catalog.templates:
-                continue
-            tab = opened.get(key)
-            ref = ws.catalog.current.get(key[1] or key)
-            if tab:
-                source = Reference.capture(tab.history, _capture_view(tab))
-            elif ref and history_key(ref.history) == key:
-                source = Reference.capture(ref.history, ref.view)
-            else:
-                self._error("Missing sample Part. Use Relink first.")
-                return
-            source.history.document.name = ws.catalog.templates[key[0]].history.document.name
-            sources[key] = source
-        bundle = samples.SampleBundle(folder, Reference.capture(history, _capture_view(ws)), sources)
-
-        def verified(result, error):
-            if error:
-                bundle.cleanup()
-                self._error(error)
-                return
-            try:
-                bundle.publish(*result)
-            except (OSError, ValueError, KeyError) as exc:
-                self._error(exc)
-                return
-            bundle.bind(history, ws.catalog)
-            for key, (path, record, stamp) in bundle.parts.items():
-                if key[1]:  # A previously saved Part was forked. Keep its tab on the original.
-                    continue
-                if tab := opened.get(key):
-                    mark_saved(tab.history, path, record, stamp)
-                    tab.items["part", None].setText(0, tab.history.document.name)
-                    tab.tree.schedule_mask()
-                self._first_save(sources[key].history)
-            self._first_save(history)
-            ws.refresh()
-            self._finish(f"Saved {bundle.path}", success=True)
-            if after:
-                after()
-
-        def verify(path):
-            w.kernel.read_components([path], {}, verified)
-
-        self._run(verify, bundle.stage)
 
     def _first_save(self, history):
         # A new Part keeps its identity on first save. Save As on a previously
@@ -580,57 +434,9 @@ class PartFiles:
         if clip and history_key(clip.history) == (uid, ""):
             w.body_commands.component = Reference.capture(history)
 
-    def _save_references(self, product, save_as, after, done):
-        w = self.window
-        doc = product.history.document
-        product.catalog.normalize(doc)
-        opened = {history_key(ws.history): ws for ws in w.documents.values()}
-        pending = {}
-        for node in external_nodes(doc):
-            key = link_key(node)
-            if self._bundle(product) and key[0] in product.catalog.templates:
-                continue
-            ws = opened.get(key)
-            if not node["path"] or ws and ws.history.dirty:
-                pending[key] = node
-        if not pending:
-            return False
-        if any("Circular Product" in s for s in product.errors.values()):
-            product.error("Remove the circular reference before saving linked documents.")
-            return True
-        labels = [node["path"] or node["name"] for node in pending.values()]
-        if QMessageBox.question(w, "Save Referenced Documents",
-                "Save these references before saving the Product?\n" + "\n".join(map(escape, labels)),
-                BUTTON.Save | BUTTON.Cancel, BUTTON.Save) != BUTTON.Save:
-            if done:
-                done(False)
-            return True
-        queue = iter(pending.items())
-
-        def save_next():
-            entry = next(queue, None)
-            if entry is None:
-                if w.activate_document(product.key):
-                    self.save(save_as=save_as, after=after, done=done)
-                return
-            key, node = entry
-            if key in opened:
-                if not w.activate_document(opened[key].key):
-                    return
-            else:
-                ref = product.catalog.current.get(key)
-                if not ref:
-                    product.error("Unable to recover " + node["name"] + ". Use Relink.")
-                    return
-                w.add_document(ref.editable(), ref.view)
-            self.save(after=save_next)
-
-        save_next()
-        return True
-
     def confirm_replace(self, path):
         box = QMessageBox(self.window)
-        kind = "Simulation" if path.suffix.lower() == ".watsim" else "Product" if self.window.active_product else "Part"
+        kind = "Simulation" if path.suffix.lower() == ".watsim" else "Product" if path.suffix.lower() == ".watproduct" else "Part"
         box.setWindowTitle("Replace " + kind)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
@@ -641,3 +447,235 @@ class PartFiles:
         box.setDefaultButton(box.addButton(BUTTON.Cancel))
         box.exec()
         return box.clickedButton() is replace
+
+    def _plan(self):
+        return SavePlan(DocumentGraph.collect(self.window.documents.values(), _capture_view))
+
+    def manage(self, *, save_all=False):
+        """Even when the active tab has a broken link other documents are savable."""
+        from .savedialog import SaveManagementDialog
+        w = self.window
+        if not w.documents or not w.can_switch():
+            return
+        plan = self._plan()
+        if save_all:
+            plan.all_modified()
+            if not plan.requested:
+                w.statusBar().showMessage("No modified documents.", 4000)
+                return
+        self._begin("Save Management", "Checking documents…")
+
+        def review(plan):
+            if save_all:
+                try:
+                    plan.validate()
+                except (ValueError, OSError):
+                    pass
+                else:
+                    self._execute(plan)
+                    return
+            dialog = SaveManagementDialog(w, plan)
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if accepted:
+                self._execute(plan)
+            else:
+                self._finish()
+
+        self._run(review, find_conflicts, plan)
+
+    def save_all(self):
+        self.manage(save_all=True)
+
+    def _sample_folder(self, plan, ws, key, suggested_name):
+        name, _ = QFileDialog.getSaveFileName(
+            self.window, "Save Sample Product and Parts in a New Folder",
+            suggested_name or ws.history.document.name + ".watProduct", PRODUCT_FILTER,
+            options=QFileDialog.Option.DontConfirmOverwrite)
+        if not name:
+            return False
+        folder = Path(name).absolute()
+        if folder.suffix.lower() == ".watproduct":
+            folder = folder.with_suffix("")
+        plan.new_folders.add(folder)
+        plan.save(key, folder / (folder.name + ".watProduct"))
+        for child in plan.graph.children.get(key, ()):
+            if child[0] not in ws.catalog.templates:
+                continue
+            title = ws.catalog.templates[child[0]].history.document.name
+            if Path(title).name != title or title in ("", ".", ".."):
+                raise ValueError("Invalid sample Part name.")
+            plan.save(child, folder / "Parts" / (title + ".watPart"))
+            if plan.fork(child):
+                plan.redirect(key, child)
+                plan.preserve_tabs.add(child)
+        return True
+
+    def _choose_save(self, plan, ws, save_as, suggested_name, script):
+        from .savedialog import choose_target
+        w = self.window
+        if ws.simulation and ws.simulation.missing:
+            raise ValueError("Relink the Part before saving.")
+        key = history_key(ws.history)
+        plan.save(key)
+        bundle = isinstance(ws.history, ProductHistory) and self._bundle(ws)
+        if bundle and not self._sample_folder(plan, ws, key, suggested_name):
+            return False
+        if ws.simulation:
+            sim = next(parent for parent in plan.graph.parents[key]
+                       if plan.entries[parent].kind == "Sim")
+            plan.save(sim)
+        if plan.reasons:
+            labels = [str(plan.entries[k].path or plan.entries[k].name) for k in plan.reasons]
+            if QMessageBox.question(w, "Save Referenced Documents",
+                    "Save these references before saving the Product?\n" + "\n".join(map(escape, labels)),
+                    BUTTON.Save | BUTTON.Cancel, BUTTON.Save) != BUTTON.Save:
+                return False
+        for target in plan.order():
+            item = plan.entries[target]
+            if item.source is None:
+                raise ValueError(f"{item.name} is missing. Use Relink first.")
+            if plan.destination(target) and not (save_as and not bundle and target in plan.requested):
+                continue
+            suggestion = item.path or Path(item.name)
+            if suggested_name and target == key:
+                suggestion = suggestion.with_name(suggested_name)
+            title = None
+            if ws.simulation:
+                if target == sim:
+                    suggestion = plan.destination(key).with_suffix(".watSim")
+                title = "Save Part and Simulation — " + ("Part" if target == key else "Simulation")
+            path = choose_target(w, item, suggestion, title)
+            if not path:
+                return False
+            if ws.simulation and save_as and path == item.path:
+                raise ValueError("Choose two new paths for the independent copy.")
+            if script and path == item.path and QMessageBox.question(
+                    w, "Overwrite Part", f"Replace the current file “{escape(path.name)}”?",
+                    BUTTON.Save | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Save:
+                return False
+            plan.save(target, path)
+        if ws.simulation and plan.fork(key):
+            plan.redirect(sim, key)
+        return True
+
+    def save(self, *, save_as=False, after=None, suggested_name=None, done=None):
+        w = self.window
+        if w.active_key is None or not w.can_switch():
+            if done:
+                done(False)
+            return
+        self._script_done = done
+        try:
+            plan = self._plan()
+            if not self._choose_save(plan, w.manager.active, save_as, suggested_name, done is not None):
+                self._finish()
+                return
+        except (ValueError, OSError) as exc:
+            self._error(exc)
+            return
+        self._begin("Save", "Preparing documents…")
+        self._execute(plan, after)
+
+    def _execute(self, plan, after=None):
+        """All file menu commands, close callbacks and AI saves converge here."""
+        w = self.window
+
+        def publish(expected):
+            for key, stamp in expected.items():
+                if stamp and plan.destination(key) != plan.entries[key].path:
+                    if not self.confirm_replace(plan.destination(key)):
+                        self._finish()
+                        return
+            w.statusBar().showMessage(f"Saving {len(expected)} document(s)…")
+            self._run(saved, execute, plan, expected)
+
+        def saved(results):
+            copies, warnings = self._bind_saved(plan, results)
+            w.update_title()
+            if len(results) == 1:
+                message = f"Saved {next(iter(results.values())).path}"
+            else:
+                message = f"Saved {len(results)} documents."
+            self._finish(message, success=True)
+            if warnings:
+                w.rebuild_warning.display("\n".join(warnings[:3]), reopen=True)
+            for history, view in copies:
+                w.add_document(history, view)
+            if after:
+                after()
+
+        self._run(publish, inspect_plan, plan)
+
+    def _bind_saved(self, plan, results):
+        """Apply the proposed file identities only after the last atomic replacement."""
+        w = self.window
+        copies, notices = [], []
+        first = []
+        for key, result in results.items():
+            item = plan.entries[key]
+            ws = w.documents.get(item.tab)
+            if item.kind == "Sim":
+                doc = item.source
+                doc.path, doc.stamp = result.path, result.stamp
+                doc.document_id, doc.save_revision = result.identity[0], result.stamp.save_revision
+                doc.view["camera"] = result.history.view["camera"]
+                doc.bind(ws.history, relink=ws.history.session.document_id != doc.source["document_id"])
+                doc.mark_saved()
+                notices.extend(result.notices)
+                if ws.simulation.active:
+                    ws.simulation.tree.rebuild()
+                continue
+
+            if not item.path:
+                first.append(result.history)
+            if not ws or key in plan.preserve_tabs:
+                continue
+            history = ws.history
+            if item.kind == "Product":
+                self._bind_product(ws, result)
+            elif plan.fork(key) and ws.simulation and not any(
+                    plan.entries[p].kind == "Sim" and (p, key) in plan.switches
+                    for p in plan.graph.parents[key]):
+                # The original tab still owns its Part and simulation, including
+                # any edits that were not saved over the original on disk.
+                copies.append((result.history, item.view))
+                continue
+            else:
+                mark_saved(history, result.path, result.record, result.stamp)
+                ws.items["part", None].setText(0, history.document.name)
+            ws.tree.schedule_mask()
+
+        for history in first:
+            self._first_save(history)
+        # Nested external Products share the same reference catalog as the
+        # root. Preserve earlier generations used by Undo and pending Update.
+        for ws in w.documents.values():
+            if not isinstance(ws.history, ProductHistory):
+                continue
+            catalog = ws.catalog
+            for key, result in results.items():
+                if plan.entries[key].kind == "Sim":
+                    continue
+                if key != result.identity:
+                    for (source, revision), ref in list(catalog.versions.items()):
+                        if source == key:
+                            catalog.versions.setdefault((result.identity, revision), ref)
+                if key[1] in catalog.current or key in catalog.current or any(
+                        link_key(n) == result.identity for n in external_nodes(ws.history.document)):
+                    catalog.register(Reference.capture(result.history, plan.entries[key].view))
+            if ws == w.manager.active:
+                ws.activated()
+        if not w.active_product and not w.active_simulation and w.history and w.rebuild_warning.error:
+            diagnostics = w.history.snapshot.get("rebuild_diagnostics", {})
+            w.rebuild_warning.display(diagnostics[max(diagnostics)] if diagnostics else None)
+        return copies, notices
+
+    @staticmethod
+    def _bind_product(ws, result):
+        h = ws.history
+        for doc in [h.document] + [doc for doc, _, _ in h.undo_stack + h.redo_stack]:
+            ws.catalog.normalize(doc)
+            redirect_product(doc, result.links)
+        productfile.mark_saved(h, result.path, result.record, result.stamp)
+        ws.items["node", "root"].setText(0, h.document.name)

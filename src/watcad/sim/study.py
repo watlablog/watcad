@@ -6,6 +6,8 @@ from math import isfinite
 from pathlib import Path
 
 from .. import materials
+from .mesh_api import MeshSpecification
+from . import specification
 from .part import Face
 
 FIELDS = {
@@ -55,7 +57,7 @@ class StaticStudy:
             raise ValueError("Give the study a name.")
         self.part, self.name = part, name
         self.material = material
-        self.size_mm = 5.
+        self.mesh = MeshSpecification(self)
         self.restraints = []
         self.loads = []
         self.changes = []
@@ -64,12 +66,28 @@ class StaticStudy:
     @staticmethod
     def _mesh_size(size_mm, order=2):
         size = _number(size_mm)
-        if size <= 0 or type(order) is not int or order != 2:
-            raise ValueError("Use a positive mesh size in mm and order 2.")
+        if size <= 0 or type(order) is not int or order not in (1, 2):
+            raise ValueError("Use a positive mesh size in mm and order 1 or 2.")
         return size
 
+    @property
+    def size_mm(self):
+        return self.mesh.settings["size_mm"]
+
+    @size_mm.setter
+    def size_mm(self, value):
+        self.mesh.set_global(size_mm=value)
+
     def set_mesh(self, size_mm, order=2):
-        self.size_mm = self._mesh_size(size_mm, order)
+        self.mesh.set_global(size_mm=self._mesh_size(size_mm, order), order=order,
+                             geometry="straight" if order == 1 else self.mesh.settings["geometry"])
+
+    def convergence(self, specification, divisions, region,
+                    quantities=("von_mises", "displacement", "reaction"),
+                    max_dofs=180_000, tolerance=None, *, progress=print):
+        from .convergence import convergence
+        return convergence(self, specification, divisions, region, quantities, max_dofs, tolerance,
+                           progress=progress)
 
     def _name(self, faces):
         if isinstance(faces, str):
@@ -107,8 +125,8 @@ class StaticStudy:
     def to_dict(self):
         part = self.part
         material = "from_part" if self.material is None else materials.to_record(self.material)
-        return dict(version=1, type="linear_static", source=part.source, name=self.name,
-                    material=material, mesh=dict(size_mm=self.size_mm, order=2),
+        return dict(version=2, type="linear_static", source=part.source, name=self.name,
+                    material=material, mesh=self.mesh.settings,
                     faces={f.label: f.record() for f in part.faces},
                     groups={k: [f.label for f in faces] for k, faces in self.groups.items()},
                     restraints=[_condition(c, True) for c in self.restraints],
@@ -124,8 +142,8 @@ class StaticStudy:
     @classmethod
     def from_dict(cls, part, record):
         try:
-            if type(record["version"]) is not int or record["version"] != 1 or record["type"] != "linear_static":
-                raise ValueError("Expected a version 1 linear_static study.")
+            if type(record["version"]) is not int or record["version"] not in (1, 2) or record["type"] != "linear_static":
+                raise ValueError("Expected a version 1 or 2 linear_static study.")
             if (not isinstance(record["groups"], dict) or not isinstance(record["faces"], dict)
                     or not all(isinstance(record[key], list) for key in ("restraints", "loads"))):
                 raise ValueError("Provide face and group dictionaries and lists of restraints and loads.")
@@ -133,7 +151,14 @@ class StaticStudy:
             material = None if raw == "from_part" else (
                 materials.preset(raw) if isinstance(raw, str) else materials.from_record(raw))
             study = cls(part, record["name"], material=material)
-            study.set_mesh(**record["mesh"])
+            settings = record["mesh"]
+            if record["version"] == 1:
+                if settings.get("order", 2) != 2:
+                    raise ValueError("Legacy studies require parabolic elements.")
+                settings = specification.legacy(cls._mesh_size(**settings))
+            if record["source"]["document_id"] != part.source["document_id"]:
+                raise ValueError("This study belongs to a different Part. Run sim inspect again.")
+            study.mesh.replace(settings)
             study.restraints = [_condition(c, True) for c in record["restraints"]]
             study.loads = [_condition(c, False) for c in record["loads"]]
             for item in study.restraints + study.loads:

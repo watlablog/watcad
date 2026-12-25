@@ -90,7 +90,7 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 ```
 
 初回の検証レポートは `.local/verification/report.html` です。再実行時は表示された新しい出力先を使ってください。
-[理論値との比較・コマンド操作・Python API](docs/manual/simulation.md)
+[メッシュ設定と品質評価](docs/manual/sim-mesh.md) · [理論値との比較・コマンド操作・Python API](docs/manual/simulation.md)
 
 ## 最初の操作
 
@@ -112,6 +112,7 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 | 完成した立体だけをコピーする | コピー後、貼り付け先のツリーで部品名を右クリックし、[`Paste... > As Result`](docs/manual/body-copy.md) を選択 |
 | 2つの立体を組み合わせる | ツリーで工具の `Body.2` を右クリックし、[Boolean Operations](docs/manual/boolean.md) から `Add` や `Remove` を選択 |
 | 円柱の片側だけを取り除く | [作例](docs/m27/Union%20Trim.watPart) を開き、`UnionTrim.1` をダブルクリック。[削除部分の半透明表示](docs/manual/boolean.md)を確認 |
+| 参照先を含めて保存する | [`File > Save Management…`](docs/manual/files.md) で部品・組立・解析の保存先と参照関係を確認。変更済みの文書をまとめて保存するには `Save All` |
 | 履歴ごと保存する | [`File > Save As…`](docs/manual/files.md) で `.watPart` を作成。再編集は `File > Open…` から |
 | コードで部品を作成する | [`Tools > Python Console`](docs/manual/python.md) で `Four-hole plate` または `Plate with simple bolt` を選び、`Run`。ログインは不要です |
 | AI に質問・作図を依頼する | [`View > WATCAD AI`](docs/manual/ai.md) を開きます。初期設定の `Model` は開いている全タブの部品名と要約を送るため、送信前に `Review` で確認してください。文章だけで質問するときは `Chat`。個人の ChatGPT Pro を想定した試験機能です。初回送信前にクレジット利用と週間上限を確認してください |

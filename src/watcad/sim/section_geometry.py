@@ -8,6 +8,8 @@ from vtkmodules.vtkCommonExecutionModel import vtkAlgorithm
 from vtkmodules.vtkFiltersCore import vtkClipPolyData, vtkCutter
 from vtkmodules.vtkFiltersGeneral import vtkClipClosedSurface
 
+from .facets import Facets, connectivity, subdivide
+
 
 def _plane(plane, *, reverse=False):
     origin, normal = plane
@@ -80,6 +82,16 @@ class MeshSection:
 
     def __init__(self, mesh):
         self.points = mesh["points"]
+        self.wire = self.facets = None
+        if "tetra10" in mesh:
+            p2, xyz = mesh["tetra10"], mesh["nodes"]
+            # Preserve one polygon per exterior facet on straight-sided
+            # meshes. Only a non-affine face needs display subdivision.
+            mids = p2[:, 4:]
+            pairs = p2[:, [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]]]
+            if not np.allclose(xyz[mids], self.points[pairs].mean(axis=2), rtol=1.e-12, atol=1.e-10):
+                self.facets = Facets(p2, len(self.points))
+                self.points = xyz
         tets = mesh["tets"]
         self.centers = self.points[tets].mean(axis=1)
         # Same outward winding as meshing._boundary. Matching by vertex IDs
@@ -120,7 +132,18 @@ class MeshSection:
             triangles = np.vstack((self.boundary[outside], inner))
             elements = np.r_[self.owners[outside], np.where(keep[left], left, right)]
             boundary = np.r_[outside, np.full(len(inner), -1, dtype=np.int64)]
-        nodes, local = np.unique(triangles.ravel(), return_inverse=True)
+        self.wire = None
+        if self.facets and len(triangles):
+            six = self.facets.six(triangles)
+            nodes, local = np.unique(six.ravel(), return_inverse=True)
+            local = local.reshape(-1, 6)
+            outline = local[:, [[0, 3], [3, 1], [1, 4], [4, 2], [2, 5], [5, 0]]].reshape(-1, 2)
+            outline = np.unique(np.sort(outline), axis=0)
+            self.wire = pv.PolyData(self.points[nodes], lines=pv.CellArray.from_regular_cells(outline))
+            local = subdivide(local)
+            boundary, elements = np.repeat(boundary, 4), np.repeat(elements, 4)
+        else:
+            nodes, local = np.unique(triangles.ravel(), return_inverse=True)
         surface = pv.PolyData.from_regular_faces(self.points[nodes], local.reshape(-1, 3))
         surface.point_data["node"] = nodes
         surface.cell_data["boundary"] = boundary
@@ -141,11 +164,11 @@ def _parent_wire(surface):
 
 
 def cut_result(arrays, scale, plane, field) -> tuple[pv.PolyData, pv.PolyData]:
-    """Slice deformed VTK quadratic tetrahedra with the exterior's field convention."""
+    """Slice deformed linear or quadratic tetrahedra with the exterior's field convention."""
     if plane is None:
         return pv.PolyData(), pv.PolyData()
     xyz = arrays["nodes"] + scale * arrays["displacement_mm"]
-    tets = arrays["tetra10"]
+    tets = connectivity(arrays)
     signed = _distance(xyz, plane)
     if signed.min() >= 0 or signed.max() <= 0:
         return pv.PolyData(), pv.PolyData()
@@ -155,7 +178,8 @@ def cut_result(arrays, scale, plane, field) -> tuple[pv.PolyData, pv.PolyData]:
     parents = np.flatnonzero((distances.min(axis=1) < 0) & (distances.max(axis=1) >= 0))
     if not len(parents):
         return pv.PolyData(), pv.PolyData()
-    volume = pv.UnstructuredGrid({pv.CellType.QUADRATIC_TETRA: tets[parents]}, xyz)
+    kind = pv.CellType.QUADRATIC_TETRA if tets.shape[1] == 10 else pv.CellType.TETRA
+    volume = pv.UnstructuredGrid({kind: tets[parents]}, xyz)
     volume.cell_data["element"] = parents
     values, association = field
     if association == "node":

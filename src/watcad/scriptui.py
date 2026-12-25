@@ -37,7 +37,8 @@ def _stamp(w):
 
 def _tabs(w):
     # The manager never reuses a runtime handle. Closing d1 must not rename d2.
-    return {f"d{part.key}": part for part in w.documents.values() if hasattr(part.history, "snapshot")}
+    return {f"d{part.key}": part for part in w.documents.values()
+            if hasattr(part.history, "snapshot") and not (part.simulation and part.simulation.missing)}
 
 
 def _tab_info(w, name, part):

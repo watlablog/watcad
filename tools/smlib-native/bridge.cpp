@@ -379,6 +379,7 @@ PYBIND11_MODULE(_watcad_native, m)
         .def(py::init<>())
         .def_property_readonly("ready", &MeasureContext::ready)
         .def("sheet_support", &MeasureContext::sheet_support, py::arg("owner"))
+        .def("project_mesh", &MeasureContext::project_mesh, py::arg("kind"), py::arg("index"), py::arg("points"))
         .def("analysis_surface", &MeasureContext::analysis_surface, py::arg("owner"), py::arg("size_mm"))
         .def("solve_pairs", &MeasureContext::solve_pairs, py::arg("requests"));
     m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"),

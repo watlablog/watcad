@@ -11,6 +11,7 @@ from vtkmodules.vtkRenderingCore import vtkCellPicker
 from ..displaylayers import set_cell_colors
 from ..viewport import AXES_VIEWPORT
 from .conditions_display import CONDITION_COLORS, FOCUS_COLOR, ConditionDisplay
+from .mesh_display import MeshTargets, quality_overlay
 from .scene_controls import ViewControls
 from .scene_plot import CADShape, WorkbenchPlot, lines, perimeter
 from .section_controls import SectionController
@@ -235,6 +236,8 @@ class SimulationScene(QObject):
         self._cad_snapshot = self._cad = None
         self.result_index = 0
         self.actors = []
+        self.targets = MeshTargets(self)
+        self.highlighted_cells = None
         self.results = self.fields = ()
         self.overlay = _Symbols(view)
         self.overlay.setGeometry(view.rect())
@@ -289,6 +292,8 @@ class SimulationScene(QObject):
 
     def _reset(self):
         self.view.cancel_navigation()
+        self.targets.clear()
+        self.highlighted_cells = None
         self.condition_display.clear()
         if self.plot is not None:
             self.plot.clear()
@@ -318,9 +323,26 @@ class SimulationScene(QObject):
         self.condition_display.refresh()
         self.view.redraw()
 
+    @property
+    def mesh_id(self):
+        """Standalone meshes can be displayed before a case exists."""
+        return self.doc.view.get("mesh_id")
+
+    @mesh_id.setter
+    def mesh_id(self, uid):
+        if uid:
+            self.doc.view["mesh_id"] = uid
+        else:
+            self.doc.view.pop("mesh_id", None)
+
     def _mesh(self):
+        if self.mesh_id and any(s["id"] == self.mesh_id for s in self.doc.specs):
+            mesh = self.doc.generated_mesh(self.mesh_id)
+            if mesh is not None:
+                return mesh
         if self.doc.active is None:
-            return None
+            return next((mesh for spec in self.doc.specs
+                         if (mesh := self.doc.generated_mesh(spec["id"])) is not None), None)
         if self.doc.part is None:
             saved = self.doc.meshes.get(self.doc.saved_mesh_key(self.doc.active))
             if saved is not None:
@@ -356,6 +378,8 @@ class SimulationScene(QObject):
         # Editing a condition or switching studies only changes annotations.
         # Keep the native picker and actors for the same PartBody.
         if part is not None and self.setup_snapshot is part.snapshot:
+            if self.targets.targets:
+                self.targets.show([])
             self.select(selected)
             self._show("setup")
             return
@@ -381,9 +405,15 @@ class SimulationScene(QObject):
             self.actors.append(self.actor)
             self.view.surface_picker.AddPickList(self.actor)
             self._paint(render=False)
+        if "cad_edge" not in shape.outline.cell_data:
+            shape.outline.cell_data["cad_edge"] = np.arange(shape.outline.n_cells)
         edges = clip(shape.outline, self.plane)
+        edge_actor = None
         if edges.n_cells:
-            self.actors.append(lines(self.view, edges, "#132739", 2))
+            edge_actor = lines(self.view, edges, "#132739", 2)
+            edge_actor.PickableOn()
+            self.actors.append(edge_actor)
+        self.targets.setup(edge_actor)
         cap = cad_cap(shape.surface, self.plane)
         if cap.n_cells:
             # The cap blocks picking through it and supports middle-click pivot,
@@ -435,8 +465,14 @@ class SimulationScene(QObject):
         self.mesh_section = section
         self._draw_mesh()
         count = len(mesh["tets"])
-        note = f"{count:,} tetrahedra  ·  {len(mesh['points']):,} vertices"
-        if self.doc.part is None:
+        quality = mesh.get("quality", {})
+        order = quality.get("order", 2)
+        nodes = f"{quality['nodes']:,} nodes" if "nodes" in quality else f"{len(mesh['points']):,} vertices"
+        note = f"{count:,} TET{4 if order == 1 else 10}  ·  {nodes}"
+        if self.mesh_id and any(s["id"] == self.mesh_id for s in self.doc.specs):
+            if self.doc.generated_mesh(self.mesh_id) is mesh:
+                note = self.doc.spec(self.mesh_id)["name"] + "\n" + note
+        if self.doc.part is None and self.doc.active:
             note += "\nSaved mesh  ·  " + self.doc.status(self.doc.active)
         self._show("mesh", note)
 
@@ -445,11 +481,21 @@ class SimulationScene(QObject):
         surface = self.mesh_section.surface(self.plane)
         if not surface.n_cells:
             return
-        self.actor = self.view.add_mesh(surface, show_edges=True, color="#9bc9d7", edge_color="#142333",
+        wire = self.mesh_section.wire
+        self.actor = self.view.add_mesh(surface, show_edges=wire is None, color="#9bc9d7", edge_color="#142333",
                                         reset_camera=False, render=False)
         self.view.surface_picker.AddPickList(self.actor)
         self.actors.append(self.actor)
+        if wire is not None:
+            self.actors.append(lines(self.view, wire, "#142333"))
         self._mesh_colors()
+        quality_overlay(self)
+
+    def highlight_cells(self, ids):
+        self.highlighted_cells = np.asarray(ids, dtype=int)
+        self._draw_mesh()
+        self.condition_display.refresh()
+        self.view.redraw()
 
     def _mesh_colors(self):
         surface = self.actor.mapper.dataset
@@ -552,8 +598,16 @@ class SimulationScene(QObject):
         return None
 
     def click(self, x, y):
+        if self.targets.editor and self.data is not None:
+            hit = self.targets.pick(x, y)
+            if hit:
+                self.targets.editor.toggle_target(*hit)
+            return
         if self.busy or self.data is None or self.overlay.hit(QPointF(x, y)):
             return
+        if self.targets.targets:
+            self.targets.show([])
+            self.select([])
         index = self._pick(x, y)
         if index is not None:
             ids = list(self.selected)
@@ -573,9 +627,13 @@ class SimulationScene(QObject):
             return False
         if kind == QEvent.Type.MouseMove and not event.buttons() and not self.view.navigating:
             point = event.position()
-            self._hover(self._pick(point.x(), point.y()))
+            if self.targets.editor:
+                self.targets.move(self.targets.pick(point.x(), point.y()))
+            else:
+                self._hover(self._pick(point.x(), point.y()))
         elif kind in (QEvent.Type.Leave, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel,
                       QEvent.Type.NativeGesture, QEvent.Type.FocusOut):
+            self.targets.move(None)
             self._hover(None)
         elif kind == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
             target = self.overlay.hit(event.position())

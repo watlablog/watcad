@@ -17,6 +17,7 @@ def add_commands(commands):
     inspect = sim.add_parser("inspect", help="List PartBody faces and create a study template")
     inspect.add_argument("part", type=Path)
     inspect.add_argument("--pick", action="store_true", help="Select named face groups in 3D")
+    inspect.add_argument("--topology", action="store_true", help="Also list mesh edge and point labels")
     inspect.add_argument("--output", type=Path, default=Path("setup"))
     solve = sim.add_parser("solve", help="Run a JSON study in a separate process")
     solve.add_argument("part", type=Path)
@@ -28,6 +29,33 @@ def add_commands(commands):
     verify.add_argument("--output", type=Path, default=Path("verification"))
 
 
+def _print_topology(part):
+    """Print scene labels for this revision, never store transient numbers as supports."""
+    from ..external import topology_key
+
+    snapshot = part.snapshot
+    edges = iter(snapshot["bodies"][0]["measure_items"]["edge"])
+    print("Edge   Curve        Length [mm]   Endpoints or center XYZ [mm]")
+    for i, owner in enumerate(snapshot["edge_body_ids"]):
+        if owner != 0:
+            continue
+        edge = next(edges)
+        points = edge.get("points", ())
+        if edge["kind"] == "circle":
+            points = [edge["center"]]
+        elif len(points) > 1:
+            points = [points[0], points[-1]]
+        coordinates = "   ".join(f"({_format_vector(p)})" for p in points)
+        marker = "" if topology_key(snapshot, "edge", i) else "  [ambiguous]"
+        print(f"E{i+1:<5} {edge['kind']:12} {edge['length']:11.6g}   {coordinates}{marker}")
+    print("Point  Type               XYZ [mm]")
+    for i, owner in enumerate(snapshot["point_body_ids"]):
+        if owner == 0:
+            marker = "" if topology_key(snapshot, "point", i) else "  [ambiguous]"
+            point = _format_vector(snapshot["mesh"]["corner_points"][i])
+            print(f"P{i+1:<5} {snapshot['point_sources'][i][0]:18} ({point}){marker}")
+
+
 def _inspect(args):
     part = load_part(args.part)
     print(f"{part.path.name} | PartBody | {part.material.name if part.material else 'No material'}")
@@ -37,6 +65,8 @@ def _inspect(args):
         by_id[f.index] = f
         print(f"{f.label:<6} {f.kind:12} {f.area_mm2:11.6g}   ({_format_vector(f.center_mm)})  "
               f"({_format_vector(f.normal or f.axis or ())})" + ("" if f.key else "  [ambiguous]"))
+    if args.topology:
+        _print_topology(part)
     if args.pick:
         from .viewer import pick_groups
         picked = pick_groups(part)

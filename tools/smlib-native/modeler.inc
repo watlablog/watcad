@@ -604,6 +604,25 @@ public:
         return export_solid(it->second.solid(), topology.at(owner).edges, {});
     }
 
+    // Project one batch onto the exact trimmed support of a PartBody boundary.
+    std::vector<Point> project_mesh(const std::string& kind, int index,
+                                    std::vector<Point> points) const
+    {
+        const auto& body = topology.at(0);
+        metrology::Target target;
+        if (kind == "face" && index >= 0 && static_cast<ULONG>(index) < body.faces.GetSize())
+            target.face = body.faces[index];
+        else if (kind == "edge" && index >= 0 && static_cast<ULONG>(index) < body.edges.GetSize())
+            target.edge = body.edges[index];
+        else throw py::value_error("Select a valid PartBody face or edge.");
+        for (auto& p : points)
+        {
+            if (!metrology::finite(p)) throw py::value_error("Invalid projection coordinates.");
+            p = target.closest(p);
+        }
+        return points;
+    }
+
     // Keep the final material regions and their shells separate. A void
     // contributes an inner boundary to its solid, never a volume to fill.
     py::dict analysis_surface(long owner, double size_mm) const

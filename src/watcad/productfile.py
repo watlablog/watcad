@@ -202,8 +202,8 @@ def inspect_path(path):
         return stamp
 
 
-def save_candidate(history, path, view_state, expected=None):
-    """Write a proposed identity; only mark_saved may change the open tab."""
+def prepare_candidate(history, path, view_state):
+    """Build relative references using the final, not temporary, destination."""
     with _errors("save"):
         path = Path(path).absolute()
         _check_path(path, "Product")
@@ -239,7 +239,20 @@ def save_candidate(history, path, view_state, expected=None):
         # Normalize tuples supplied by the camera before comparing the SQLite round trip.
         record = _decode(_encode(record))
         _restore_document(record, path)
-        stamp = _write_checked(path, record, expected, _serialize(record), _read, "Product")
+        return record
+
+
+def write_product(path, record, expected=None):
+    with _errors("save"):
+        return _write_checked(path, record, expected, _serialize(record), _read, "Product")
+
+
+def save_candidate(history, path, view_state, expected=None):
+    """Write a proposed identity; only mark_saved may change the open tab."""
+    with _errors("save"):
+        path = Path(path).absolute()
+        record = prepare_candidate(history, path, view_state)
+        stamp = write_product(path, record, expected)
         return record, stamp
 
 

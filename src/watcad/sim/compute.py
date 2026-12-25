@@ -37,11 +37,17 @@ class ComputeQueue(QObject):
         self._timer.timeout.connect(self._next)
         self._process = None
 
-    def start(self, doc, history, case_ids, mesh_only=False):
+    def start(self, doc, history, case_ids, mesh_only=False, *, mesh_ids=None):
         if self.running:
             raise ValueError("An analysis is already running.")
         cases = {c["id"]: c for c in doc.cases}
         ids = list(dict.fromkeys(case_ids))
+        self._standalone = set(mesh_ids or ())
+        if self._standalone and not mesh_only:
+            raise ValueError("Standalone meshes can only use Mesh Only.")
+        for uid in dict.fromkeys(mesh_ids or ()):
+            cases[uid] = doc.mesh_case(uid)
+            ids.append(uid)
         if not ids or not set(ids) <= cases.keys():
             raise ValueError("Select at least one existing study.")
         if doc.part is None or history is None:
@@ -70,6 +76,8 @@ class ComputeQueue(QObject):
                                    study.to_dict(), None))
             except (ValueError, KeyError, TypeError) as exc:
                 self._jobs.append((key, None, None, None, str(exc)))
+        self._mesh_ids = {key: cases[key]["mesh_id"] for key in ids}
+        doc.generating.update(self._mesh_ids.values())
         self._index = 0
         self._stopping = False
         self.running = True
@@ -88,6 +96,7 @@ class ComputeQueue(QObject):
         if self._stopping or self._index == len(self._jobs):
             self._tmp.cleanup()
             self._jobs.clear()
+            self._doc.generating.clear()
             self._doc = self._history = None
             self.running = False
             self.finished.emit(self._stopping)
@@ -139,6 +148,8 @@ class ComputeQueue(QObject):
         key, mesh_key, result_key, _, _ = self._jobs[self._index]
         case = next((case for case in doc.cases if case["id"] == key), None)
         try:
+            if key in self._standalone and any(s["id"] == key for s in doc.specs):
+                case = doc.mesh_case(key)
             session = self._history.session
             if (case is None or doc.part is None or doc.mesh_key(case) != mesh_key
                     or doc.source["document_id"] != session.document_id
@@ -152,6 +163,9 @@ class ComputeQueue(QObject):
             if mesh is None and (self._folder / "quality.json").is_file():
                 mesh = read_mesh(self._folder)
                 doc.meshes[mesh_key] = mesh
+            if mesh is not None:
+                doc.last_mesh[case["mesh_id"]] = mesh_key
+                doc.mesh_errors.pop(case["mesh_id"], None)
             if status != QProcess.ExitStatus.NormalExit:
                 raise ValueError("Analysis worker stopped unexpectedly. Try a larger mesh size.")
             if code:
@@ -179,8 +193,13 @@ class ComputeQueue(QObject):
             self._process = None
         if not self._stopping and not discard:
             key = self._jobs[self._index][0]
+            mesh_id = self._mesh_ids[key]
             if error:
-                self._doc.errors[key] = error
+                requested = self._jobs[self._index][1]
+                if requested is not None and requested not in self._doc.meshes:
+                    self._doc.mesh_errors[mesh_id] = error
+                if key not in self._standalone:
+                    self._doc.errors[key] = error
                 self._update(error)
             else:
                 self._doc.errors.pop(key, None)

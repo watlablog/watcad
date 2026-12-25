@@ -1,4 +1,4 @@
-"""Single-file .watSim v1. Study inputs are independent of the last solved inputs.
+"""Single-file .watSim v2, with support for reading v1 definitions and arrays.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -23,7 +23,7 @@ from ..storage import APPLICATION_ID, StorageError, _check_path, _decode, _encod
 from .document import SimulationDocument
 from .result import Result, _validate, validate_mesh
 
-_VERSION = 1
+_VERSION = 2
 _CHUNK = 1024 * 1024
 _MAX_ARRAY = 64 * _CHUNK
 _MAX_DATASET = 256 * _CHUNK
@@ -31,6 +31,20 @@ _MAX_TEXT = 16 * _CHUNK
 _MESH = {"points", "tets", "triangles", "regions", "face_ids"}
 _FIELDS = {"nodes", "tetra10", "displacement_mm", "reaction_N", "load_N", "stress_MPa",
            "von_mises_MPa", "stress_xx_corners_MPa"}
+
+
+def _mesh_fields(quality):
+    if "order" not in quality:  # v1 straight-sided mesh
+        return _MESH
+    if quality["order"] not in (1, 2):
+        raise StorageError("Invalid mesh order.")
+    return _MESH | {"cell_quality"} | ({"nodes", "tetra10"} if quality["order"] == 2 else set())
+
+
+def _solution_fields(quality):
+    return _FIELDS if quality.get("order", 2) == 2 else _FIELDS - {"tetra10"} | {"tetra4"}
+
+
 _SCHEMA = (
     "CREATE TABLE document (id INTEGER PRIMARY KEY CHECK(id=1), kind TEXT NOT NULL, "
     "document_id TEXT NOT NULL, save_revision TEXT NOT NULL, relative_path TEXT NOT NULL, "
@@ -115,7 +129,7 @@ class _Arrays(Mapping):
         self._db = db
         self._owner = owner
         self._manifest = _decode(manifest)
-        _check_manifest(self._manifest, _MESH if mesh is None else _FIELDS)
+        _check_manifest(self._manifest, _mesh_fields(quality) if mesh is None else _solution_fields(mesh["quality"]))
         self._quality = quality
         self._mesh = mesh
         self._data = None
@@ -152,9 +166,11 @@ class _Arrays(Mapping):
 
 
 def _validate_result(key, study, metrics, mesh):
+    from . import specification
+
     if (not _is_key(key) or key != metrics["mesh_key"] or not _is_key(metrics["result_key"])
             or type(metrics["format"]) is not int or metrics["format"] != 1
-            or study["type"] != "linear_static" or study["version"] != 1
+            or study["type"] != "linear_static" or study["version"] not in (1, 2)
             or not isinstance(study["name"], str) or not study["name"].strip()
             or metrics["quality"] != mesh["quality"] or metrics["source"] != study["source"]
             or not isinstance(metrics["warnings"], list)
@@ -162,6 +178,13 @@ def _validate_result(key, study, metrics, mesh):
             or any(type(metrics[k]) not in (int, float) or metrics[k] < 0
                    for k in ("max_displacement_mm", "max_von_mises_mpa"))):
         raise StorageError("Invalid analysis result or mesh reference.")
+    settings = study["mesh"]
+    if study["version"] == 2:
+        specification.validate(settings)
+    elif set(settings) != {"size_mm", "order"} or settings["order"] != 2:
+        raise StorageError("Invalid legacy result mesh settings.")
+    if settings["order"] != mesh["quality"].get("order", 2):
+        raise StorageError("The saved solution uses a different element order.")
     for name in ("force_N", "reaction_N", "force_moment_Nmm", "reaction_moment_Nmm"):
         values = metrics[name]
         if len(values) != 3 or any(type(x) not in (float, int) for x in values):
@@ -203,7 +226,7 @@ def write_sim(path, doc, part_path, source, document_id):
                    (document_id, str(uuid4()), os.path.relpath(part_path, path.parent), _encode(data), _encode(errors)))
         # Don't save deleted cases or meshes retained solely by Undo. A stale
         # result always retains its own original mesh, even after remeshing.
-        wanted = {doc.mesh_key(c) for c in doc.cases} if doc.part else set(doc.meshes)
+        wanted = set(data["last_mesh"].values())
         meshes = {k: v for k, v in doc.meshes.items() if k in wanted}
         results = {uid: r for uid, r in doc.results.items() if uid in ids}
         for result in results.values():
@@ -213,7 +236,7 @@ def write_sim(path, doc, part_path, source, document_id):
                 raise StorageError("Invalid mesh identity.")
             values = mesh._read() if isinstance(mesh, _Arrays) else mesh
             validate_mesh(values)
-            manifest = _store(db, "mesh/" + key, values, _MESH)
+            manifest = _store(db, "mesh/" + key, values, _mesh_fields(values["quality"]))
             db.execute("INSERT INTO meshes VALUES (?,?,?)", (key, _encode(values["quality"]), manifest))
         for uid, result in results.items():
             key = result.metrics["mesh_key"]
@@ -221,7 +244,7 @@ def write_sim(path, doc, part_path, source, document_id):
             _validate_result(key, result.study, result.metrics, mesh)
             values = result.arrays._read() if isinstance(result.arrays, _Arrays) else result.arrays
             _validate(mesh, values)
-            manifest = _store(db, "result/" + uid, values, _FIELDS)
+            manifest = _store(db, "result/" + uid, values, _solution_fields(mesh["quality"]))
             db.execute("INSERT INTO results VALUES (?,?,?,?,?,?)",
                        (uid, key, _encode(result.study), _encode(result.metrics), result.log, manifest))
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
@@ -270,7 +293,7 @@ def read_sim(path, *, snapshot=True):
         try:
             _protect(db)
             if (db.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,)
-                    or db.execute("PRAGMA user_version").fetchone() != (_VERSION,)):
+                    or db.execute("PRAGMA user_version").fetchone() not in ((1,), (_VERSION,))):
                 raise StorageError("Unsupported simulation file version.")
             schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(_SCHEMA) + 1)
             if len(schema) != len(_SCHEMA) or {sql for sql, in schema} != set(_SCHEMA):
@@ -296,7 +319,8 @@ def _restore(db, path):
     if (kind != "Sim" or not relative or "\0" in relative or Path(relative).is_absolute()
             or Path(relative).suffix.lower() != ".watpart"):
         raise StorageError("Invalid simulation document or external Part link.")
-    doc = SimulationDocument.from_dict(_decode(data))
+    definitions = _decode(data)
+    doc = SimulationDocument.from_dict(definitions)
     _check_camera(doc.view)
     doc.path, doc.document_id, doc.save_revision = path, uid, revision
     ids = {case["id"] for case in doc.cases}
@@ -306,9 +330,16 @@ def _restore(db, path):
         raise StorageError("Invalid simulation identity or diagnostics.")
     for key, metadata, manifest in db.execute("SELECT * FROM meshes"):
         quality = _decode(metadata)
-        if not _is_key(key) or not isinstance(quality, dict):
+        if not _is_key(key) or not isinstance(quality, dict) or quality.get("identity", key) != key:
             raise StorageError("Invalid mesh metadata.")
         doc.meshes[key] = _Arrays(db, "mesh/" + key, manifest, quality=quality)
+    if not set(doc.last_mesh.values()) <= doc.meshes.keys():
+        raise StorageError("Missing generated mesh for a saved specification.")
+    if definitions["version"] == 1:
+        for case in doc.cases:
+            key = doc.saved_mesh_key(case)
+            if key:
+                doc.last_mesh[case["mesh_id"]] = key
     for case_id, key, inputs, metrics, log, manifest in db.execute("SELECT * FROM results"):
         if case_id not in ids or key not in doc.meshes:
             raise StorageError("Invalid study result reference.")

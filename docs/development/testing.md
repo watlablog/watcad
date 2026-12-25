@@ -35,10 +35,16 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 
 テストでは拘束不足、面の分割、空洞、材料変更、圧力の向き、重力、反力を調べます。[Simulation](../manual/simulation-workbench.md) のテストではケースの比較、計算の停止、共有面グループの編集、部品と解析の保存、再読込後の結果表示も確認します。検証コマンドの合否と数値は `verification.json`、画像と比較表は `report.html` で確認できます。[条件と合格基準](../manual/simulation.md)を参照してください。
 
+[メッシュ設定](../manual/sim-mesh.md) のテストでは、4 穴プレートでの分割数、局所サイズ、曲面との偏差、直辺と曲辺の境界荷重、反力、旧形式の読込、共有メッシュの複製と再利用を確認します。ワークベンチと保存管理は、次のテストで画面の切替、保存先の競合、参照の維持と切替、書き込み失敗からの復旧まで確認できます。
+
+```bash
+.venv/bin/python -m pytest -q tests/test_workbench_documents.py tests/test_saveplan.py tests/test_save_management_gui.py tests/test_sim_files_gui.py
+```
+
 画面のない環境では `--extra gui` を省き、文書・保存・解析エンジンのテストに絞ります。
 
 ```sh
-.venv/bin/python -m pytest -q tests/test_sim_{document,faces,storage,pair,pipeline,meshing,solver}.py
+.venv/bin/python -m pytest -q tests/test_sim_{document,faces,storage,pair,pipeline,meshing,solver,specifications,mesh_controls,elements,convergence}.py
 ```
 
 Gmsh の [4.15.2 配布版](https://pypi.org/project/gmsh/4.15.2/) は GPLv2+ です。Gmsh は `sim` で選択したときに外部依存として取得し、WATCAD の wheel には同梱しません。[Gmsh の配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits)はバイナリ配布前にも確認してください。

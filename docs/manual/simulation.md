@@ -1,4 +1,4 @@
-[操作マニュアル](../README.md) · [Simulation の画面操作](simulation-workbench.md) · [材料](materials.md) · [全体構想](../architecture.md)
+[操作マニュアル](../README.md) · [Simulation の画面操作](simulation-workbench.md) · [メッシュ設定](sim-mesh.md) · [材料](materials.md) · [全体構想](../architecture.md)
 
 # PartBody の線形静解析をコマンドと Python で実行する
 
@@ -67,12 +67,18 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 
 ```json
 {
-  "mesh": {"size_mm": 5, "order": 2},
+  "mesh": {
+    "size_mm": 5, "order": 2, "geometry": "curved",
+    "sag_mm": null, "min_size_mm": null, "max_size_mm": null,
+    "growth": 1.3, "curvature": true, "local": []
+  },
   "material": "from_part",
   "restraints": [{"type": "clamp", "faces": "FixedEnd"}],
   "loads": [{"type": "force", "faces": "LoadedEnd", "vector_N": [0, 0, -100]}]
 }
 ```
+
+形式 2 のひな型では、上の `mesh` の各項目を残して値を変更します。1 次要素は `order` を `1`、`geometry` を `"straight"` にします。2 次要素は `order` を `2` にし、中間節点を CAD 曲面に合わせる `"curved"` と、辺の中点を使う `"straight"` を選べます。形式 1 の JSON は従来の直辺 2 次要素で読み込まれます。
 
 すべてのベクトルはグローバル座標の X、Y、Z の順です。下表の条件を該当する配列に追加できます。
 
@@ -134,6 +140,43 @@ doc.study(second).save("half-load.json")
 
 `doc.commit()` は条件の編集を確定し、`doc.undo()` と `doc.redo()` で戻したりやり直したりできるようにします。`half-load.json` は `sim solve` に渡せます。画面から取り込む場合は同じ部品 ID の `.watPart` で **Tools > Import Study JSON…** を使います。**Help > Samples** が作る独立コピーには別の ID が付きます。
 
+### 穴の分割数を変えて局所応力の収束を調べる
+
+4 穴プレートの左 2 穴を固定し、右 2 穴に合計 100 N を下向きにかけます。荷重を受ける穴の周りを 16、32、48、64 分割して比較します。ここでは計算規模を抑えるため TET4 を選びます。このコードは仮想環境の Python で実行します。
+
+```python
+from watcad import sim
+from watcad.materials import preset
+from watcad.samples import ROOT
+
+plate = sim.load_part(ROOT / "basics/Plate.watPart")
+holes = [f for f in plate.faces if f.kind == "cylinder"]
+plate.define_group("Supports", [f for f in holes if f.center_mm[0] < 50])
+plate.define_group("LoadedHoles", [f for f in holes if f.center_mm[0] > 50])
+case = sim.StaticStudy(plate, material=preset("SS400"))
+case.clamp("Supports")
+case.force("LoadedHoles", (0, 0, -100))
+case.mesh.set_global(size_mm=6., order=1)
+rule = case.mesh.hole_distribution("LoadedHoles", 16)
+case.mesh.generate(progress=None)
+print(case.mesh.quality().summary())
+
+comparison = case.convergence(
+    rule, [16, 32, 48, 64], "LoadedHoles",
+    max_dofs=150_000, tolerance=0.02, progress=None,
+)
+for row in comparison.summary()["rows"]:
+    print(row["divisions"], row["status"], row.get("dofs"),
+          row.get("values"), row.get("relative_changes"), row.get("reason"))
+```
+
+- `quality().summary()` から節点数、自由度、CAD 面との偏差、スケーリングしたヤコビアンが小さい順に最大 5 要素の番号と頂点の平均位置などを取得できます。詳細な配列は `generate()` の戻り値に入っています。
+- `case.convergence()` は元の設定を保ち、各段階の実分割数と結果を JSON に変換できる形で返します。指定面に接する要素重心のミーゼス応力の最大値と面積加重平均、面上の最大変位、指定面と全体の反力を確認できます。荷重面だけを指定すると通常その面の反力は 0 です。支持部の確認には比較領域を `"Supports"` に変えます。
+- `relative_changes` は直前に計算が成功した段階からの変化率です。この例の `converged` は最大応力・最大変位・指定面の反力ベクトルの変化率がすべて 2% 以内で真になります。初回や許容値の指定がない場合は未判定です。計算上限を超えた段階は `skipped`、計算に失敗した段階は `error` になり、`reason` で理由を確認できます。
+- [画面での局所設定](sim-mesh.md)に対応する関数は `local_size(faces=[...], size_mm=1.)`、`local_sag(faces=[...], sag_mm=.02)`、`edge_distribution("E1", divisions=20)`、`hole_distribution(...)`、`local_refinement("P1", level=1, distance_mm=5.)` です。いずれも `case.mesh` に対して呼び出します。面は Face オブジェクト、グループ名、`F1` など、辺は `E1`、点は `P1` などの識別子で指定します。識別子は `watcad sim inspect Beam.watPart --topology` で一覧を確認できます。設定には加工履歴に基づく参照が保存されます。
+
+この例の実測では、48 分割から 64 分割で最大変位の変化は約 0.15% でしたが、穴周辺の最大ミーゼス応力は約 9.9% 変化しました。許容値 2% では **未収束** です。最大変位の変化が小さくても、応力を判断したい位置での変化は別に確認します。分割数や配置によって結果は変わります。
+
 ## 5. 梁理論との比較
 
 ![左端を完全に固定し、長さ200 mmの梁の右端面に合計100 Nを分布させる条件](../assets/simulation/conditions.png)
@@ -160,7 +203,7 @@ Apple Silicon Mac で [Gmsh](https://gmsh.info/doc/texinfo/gmsh.html#x2) 4.15.2 
 
 中から細への先端変位の変化は 0.105% で目標の 1% 以内でした。3 段階で力とモーメントの釣り合い誤差はそれぞれ 0.1% 以下でした。変位は自由端面を面積平均し、応力は中央断面の上下面で幅方向に平均しました。完全固定端の縁には局所的な応力集中があるため、表示されたミーゼス応力の最大値と固定端の公称曲げ応力 60 MPa は直接比較できません。
 
-**4 穴プレート**では、X = 10 mm 側の 2 穴を完全固定し、X = 90 mm 側の 2 穴の内周面に合計 −100 N を指定しました。各穴に −50 N、全体の反力は +100 N となり、メッシュと CAD の体積差は 0.0065% でした。
+**4 穴プレート**では、X = 10 mm 側の 2 穴を完全固定し、X = 90 mm 側の 2 穴の内周面に合計 −100 N を指定しました。各穴の荷重は −50 N、全体の反力は +100 N でした。体積誤差は `plate/summary.json` の `quality.volume_error` に記録されます。
 
 ## 計算できない場合
 

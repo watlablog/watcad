@@ -16,6 +16,7 @@ from ..branding import application_icon
 from ..chrome import tool_icon
 from ..viewdata import DisplayData
 from ..viewport import AXES_VIEWPORT, Viewport
+from .facets import connectivity
 
 
 def _application():
@@ -168,12 +169,14 @@ def pick_groups(part):
 
 
 def _surface(arrays):
-    """Extract all six nodes of each exterior quadratic face and its parent cell."""
-    tets, nodes = arrays["tetra10"], arrays["nodes"]
-    if (tets.ndim != 2 or tets.shape[1] != 10 or not len(tets) or tets.dtype.kind not in "iu"
+    """Extract exterior facets with their original nodes and parent cells."""
+    tets, nodes = connectivity(arrays), arrays["nodes"]
+    quadratic = "tetra10" in arrays
+    if (tets.ndim != 2 or tets.shape[1] != (10 if quadratic else 4) or not len(tets) or tets.dtype.kind not in "iu"
             or tets.min() < 0 or tets.max() >= len(nodes)):
-        raise ValueError("Invalid quadratic tetrahedra in result.")
-    grid = pv.UnstructuredGrid({pv.CellType.QUADRATIC_TETRA: tets}, nodes)
+        raise ValueError("Invalid tetrahedra in result.")
+    kind = pv.CellType.QUADRATIC_TETRA if quadratic else pv.CellType.TETRA
+    grid = pv.UnstructuredGrid({kind: tets}, nodes)
     # VTK's generated original IDs can refer to an intermediate linearization.
     grid.point_data["node"] = np.arange(len(nodes))
     grid.cell_data["element"] = np.arange(len(tets))
@@ -188,7 +191,7 @@ def _surface(arrays):
     corners[tets[:, :4]] = True
     triangles = surface.faces.reshape(-1, 4)[:, 1:]
     edges = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
-    edges = edges[corners[surface["node"][edges[:, 0]]]]
+    edges = np.unique(np.sort(edges[corners[surface["node"][edges[:, 0]]]], axis=1), axis=0)
     wire = pv.PolyData(surface.points.copy(), lines=np.column_stack((np.full(len(edges), 2), edges)))
     return surface, wire
 
@@ -211,7 +214,7 @@ def result_fields(result):
 
 
 class ResultPlot:
-    """Quadratic solution display shared by the CLI and Simulation workbench."""
+    """Finite-element solution display shared by the CLI and Simulation workbench."""
 
     def __init__(self, view, result, fields=None):
         self.view = view
@@ -305,7 +308,8 @@ class ResultViewer(_Window):
         self.panel.addWidget(self.reference)
         self.panel.addWidget(self.mesh)
         self.panel.addStretch()
-        self.label(f"<b>Quadratic tetrahedra</b><br>{len(a['nodes']):,} nodes  ·  {len(a['tetra10']):,} elements")
+        kind = "Quadratic (TET10)" if "tetra10" in a else "Linear (TET4)"
+        self.label(f"<b>{kind}</b><br>{len(a['nodes']):,} nodes  ·  {len(connectivity(a)):,} elements")
         self.label("Reaction XYZ [N]\n" + ", ".join(f"{x:.5g}" for x in a["reaction_N"].sum(axis=0)))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)

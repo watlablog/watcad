@@ -115,6 +115,14 @@ class MdiWorkspace(QWidget):
         self.current = None
         self.windows = {}
         self.documents = {}
+        badge = QPixmap(32, 32)
+        badge.fill(Qt.transparent)
+        with QPainter(badge) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setBrush(QColor("#ffac37"))
+            painter.setPen(QColor("#a55c00"))
+            painter.drawEllipse(7, 7, 18, 18)
+        self._modified_badge = QIcon(badge)
         # QWidget does not own its QStyle. Keep the style alive even when
         # windows detached from the area are awaiting deferred deletion.
         app = QApplication.instance()
@@ -216,12 +224,16 @@ class MdiWorkspace(QWidget):
                 window.hide()
             self._sync_menu()
 
-    def set_title(self, key, label, tooltip):
+    def set_title(self, key, label, tooltip, *, related_dirty=False):
         index = list(self.windows).index(key)
         self.windows[key].setWindowTitle(label)
         escaped = label.replace("&", "&&")
         self.tabs.setTabText(index, escaped)
         self.tabs.setTabToolTip(index, tooltip)
+        badge = self._modified_badge if related_dirty else QIcon()
+        self.tabs.setTabIcon(index, badge)
+        self.windows[key].setWindowIcon(badge)
+        self.documents[key].setIcon(badge)
         self.documents[key].setText(f"{index + 1}  {escaped}")
         self.documents[key].setToolTip(tooltip)
 

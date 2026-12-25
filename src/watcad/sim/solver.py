@@ -1,4 +1,4 @@
-"""Small-strain isotropic elasticity on a labelled, straight-sided tetrahedral mesh."""
+"""Small-strain isotropic elasticity on a labelled tetrahedral mesh."""
 from __future__ import annotations
 
 from time import perf_counter
@@ -98,7 +98,7 @@ def _conditions(basis, mesh, material, conditions):
                         raise ValueError(f"Conflicting displacements along {'XYZ'[axis]} at shared nodes.")
                     prescribed[nodes, axis] = value * 1e-3
                 continue
-            load_basis = FacetBasis(basis.mesh, basis.elem, facets=ids, intorder=2)
+            load_basis = FacetBasis(basis.mesh, basis.elem, facets=ids, intorder=2 if basis.mesh.affine else 5)
             if kind == "pressure":
                 force += asm(pressure, load_basis, pressure=item["pressure_MPa"] * 1e6)
                 continue
@@ -117,17 +117,23 @@ def _conditions(basis, mesh, material, conditions):
 def _stresses(basis, displacement, lam, mu):
     # On an affine P2 tetrahedron stress is linear. Its volume average is
     # exactly the centroid value. Keep the unaveraged xx field for sections.
+    if not basis.mesh.affine:
+        # The gradient of a curved element is not affine. Evaluate it at
+        # the actual reference centroid and corners rather than extrapolating.
+        from skfem import Basis
+        points = np.vstack((np.full(3, .25), np.zeros(3), np.eye(3)))
+        basis = Basis(basis.mesh, basis.elem, quadrature=(points.T, np.ones(5)))
     g = basis.interpolate(displacement).grad
     hydro = lam * (g[0, 0] + g[1, 1] + g[2, 2])
     xx = hydro + 2 * mu * g[0, 0]
     components = (xx, hydro + 2 * mu * g[1, 1], hydro + 2 * mu * g[2, 2],
                   mu * (g[0, 1] + g[1, 0]), mu * (g[1, 2] + g[2, 1]),
                   mu * (g[2, 0] + g[0, 2]))
-    stress = np.column_stack([component.mean(axis=1) for component in components]) * 1e-6
+    stress = np.column_stack([component.mean(axis=1) if basis.mesh.affine else component[:, 0] for component in components]) * 1e-6
     x, y, z, xy, yz, zx = stress.T
     vm = np.sqrt(.5 * ((x - y)**2 + (y - z)**2 + (z - x)**2) + 3 * (xy**2 + yz**2 + zx**2))
     barycentric = np.vstack((1. - basis.X.sum(axis=0), basis.X))
-    corners = (xx @ np.linalg.inv(barycentric)) * 1e-6
+    corners = (xx @ np.linalg.inv(barycentric) if basis.mesh.affine else xx[:, 1:]) * 1e-6
     return stress, vm, corners
 
 
@@ -157,7 +163,7 @@ def solve_mesh(mesh: dict, material: Material, conditions: list[dict], progress=
     Solve in SI units. Each P2 node has interleaved XYZ DOFs. ElementTetP2
     orders its edges 01, 12, 20, 03, 13, 23, matching VTK_QUADRATIC_TETRA.
     """
-    from skfem import Basis, ElementTetP2, ElementVector, MeshTet, asm, condense
+    from skfem import Basis, ElementTetP1, ElementTetP2, ElementVector, MeshTet, MeshTet2, asm, condense
     from skfem.models.elasticity import lame_parameters, linear_elasticity
 
     if not isinstance(material, Material):
@@ -166,11 +172,19 @@ def solve_mesh(mesh: dict, material: Material, conditions: list[dict], progress=
     progress("Checking loads and restraints")
     domain = MeshTet(np.ascontiguousarray(mesh["points"].T * 1e-3),
                      np.ascontiguousarray(mesh["tets"].T))
-    dofs = 3 * (domain.nvertices + domain.nedges)
+    q = mesh.get("quality", {})
+    linear = q.get("order", 2) == 1
+    dofs = 3 * (domain.nvertices + (0 if linear else domain.nedges))
     if dofs > MAX_DOFS:
-        raise ValueError(f"The quadratic mesh needs {dofs:,} DOFs, above the direct solver limit "
+        raise ValueError(f"The {'linear' if linear else 'quadratic'} mesh needs {dofs:,} DOFs, above the direct solver limit "
                          f"of {MAX_DOFS:,}. Increase the mesh size in mm and solve again.")
-    basis = Basis(domain, ElementVector(ElementTetP2()), intorder=2)
+    if not linear and "tetra10" in mesh:
+        if not np.array_equal(domain.t2e.T + domain.nvertices, mesh["tetra10"][:, 4:]):
+            raise ValueError("The quadratic edge numbering does not match the finite element space.")
+        if q.get("curved_mapping"):
+            domain = MeshTet2(np.ascontiguousarray(mesh["nodes"].T * 1e-3), domain.t)
+    element = ElementTetP1() if linear else ElementTetP2()
+    basis = Basis(domain, ElementVector(element), intorder=2 if domain.affine else 5)
     nodes = np.ascontiguousarray(basis.doflocs[:, ::3].T * 1000.)
     cells = np.ascontiguousarray(basis.element_dofs[::3].T // 3)
     prescribed, force = _conditions(basis, mesh, material, conditions)
@@ -201,8 +215,9 @@ def solve_mesh(mesh: dict, material: Material, conditions: list[dict], progress=
     stress, vm, corners = _stresses(basis, displacement, lam, mu)
     delta = displacement.reshape(-1, 3) * 1000.
     loads = force.reshape(-1, 3)
-    arrays = dict(nodes=nodes, tetra10=cells, displacement_mm=delta, reaction_N=reaction,
+    arrays = dict(nodes=nodes, displacement_mm=delta, reaction_N=reaction,
                   load_N=loads, stress_MPa=stress, von_mises_MPa=vm, stress_xx_corners_MPa=corners)
+    arrays["tetra4" if linear else "tetra10"] = cells
     if not all(np.isfinite(a).all() for a in arrays.values()):
         raise ValueError("Non-finite results. Check loads, material properties and element quality.")
     metrics = _balance(nodes, loads, reaction)
@@ -250,8 +265,11 @@ def beam_metrics(mesh, arrays):
     # Exact integral of a quadratic over a triangle is A/3 times the sum
     # of its three midpoint values. The three corner shape functions integrate to zero.
     edges = np.array([[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]])
-    midsides = arrays["tetra10"][on_tip, 4:][tip[on_tip][:, edges].all(axis=2)].reshape(-1, 3)
-    uz = arrays["displacement_mm"][midsides, 2].mean(axis=1)
+    if "tetra4" in arrays:
+        samples = arrays["tetra4"][on_tip][tip[on_tip]].reshape(-1, 3)
+    else:
+        samples = arrays["tetra10"][on_tip, 4:][tip[on_tip][:, edges].all(axis=2)].reshape(-1, 3)
+    uz = arrays["displacement_mm"][samples, 2].mean(axis=1)
     corners = arrays["stress_xx_corners_MPa"]
     return dict(tip_uz_mm=float(np.average(uz, weights=areas)),
                 top_mpa=_section_stress(vertices, corners, 10.),

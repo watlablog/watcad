@@ -34,7 +34,7 @@ def _check_surface(source, metrics):
     return xyz, tri, faces
 
 
-def _tetrahedralize(gmsh, xyz, tri, faces, regions, size):
+def _tetrahedralize(gmsh, xyz, tri, faces, regions, size, field=None):
     model = gmsh.model
     model.add("WATCAD PartBody")
     mesh = model.mesh
@@ -58,7 +58,16 @@ def _tetrahedralize(gmsh, xyz, tri, faces, regions, size):
         loops = [model.geo.addSurfaceLoop([i + 1 for i in shell]) for shell in region["shells"]]
         volumes.append(model.geo.addVolume(loops))
     model.geo.synchronize()
+    if field is not None:
+        field.apply(gmsh)
     mesh.generate(3)
+    if field is not None and field.curved and "Netgen" in gmsh.option.getString("General.BuildOptions"):
+        # Very flat tetrahedra between two curved boundary triangles tend
+        # to invert when the mids are projected. Improve the straight mesh
+        # before elevation; exact distributions are checked again below.
+        tags = mesh.getElementsByType(4)[0]
+        if len(tags) and np.min(mesh.getElementQualities(tags, "minSICN")) < .05:
+            mesh.optimize("Netgen", force=True)
 
     # Gmsh may renumber nodes and further subdivide tagged triangles. Read
     # back those labels, never infer a face by distance to a CAD centroid.
@@ -133,7 +142,13 @@ def _quality(points, tets, solids, triangles, labels, part, regions):
                 max_face_area_error=float(errors.max()), min_quality=minimum, solid_count=len(regions))
 
 
-def _mesh(gmsh, part, size, surface_size, progress):
+def conflicts(part, spec):
+    """Check global/local Sag vs. exact counts without requiring a live CAD handle."""
+    from .sizing import Sizing
+    return Sizing(part, spec).conflicts
+
+
+def _mesh(gmsh, part, size, surface_size, progress, sizing=None):
     progress(f"Tessellating PartBody faces at {surface_size:g} mm…")
     source = part.context.analysis_surface(0, surface_size)
     xyz, tri, faces = _check_surface(source, part.snapshot["bodies"][0]["metrics"])
@@ -144,7 +159,16 @@ def _mesh(gmsh, part, size, surface_size, progress):
             raise RuntimeError("Close the existing Gmsh session before starting a WATCAD mesh.")
         gmsh.initialize(readConfigFiles=False, interruptible=False)
         try:
-            result = _tetrahedralize(gmsh, xyz, tri, faces, regions, size)
+            if sizing is None:
+                result = _tetrahedralize(gmsh, xyz, tri, faces, regions, size)
+            else:
+                from .mesh_boundary import remesh, verify_distributions
+
+                progress("Applying mesh specifications to CAD boundaries…")
+                xyz, tri, faces, tracked, field = remesh(gmsh, xyz, tri, faces, sizing)
+                _check_surface(dict(source, points=xyz, triangles=tri, triangle_face_ids=faces),
+                               part.snapshot["bodies"][0]["metrics"])
+                result = _tetrahedralize(gmsh, xyz, tri, faces, regions, size, field)
         except Exception as exc:
             raise ValueError(f"Gmsh could not mesh PartBody at {size:g} mm. {exc}") from exc
         finally:
@@ -153,15 +177,30 @@ def _mesh(gmsh, part, size, surface_size, progress):
     triangles, labels = _boundary(tets, triangles, labels, solids, regions)
     quality = _quality(points, tets, solids, triangles, labels, part, regions)
     quality.update(size_mm=size, surface_size_mm=surface_size)
+    if sizing is not None:
+        quality["distributions"] = verify_distributions(points, triangles, sizing, tracked)
     return dict(points=points, tets=tets, triangles=triangles, regions=solids,
                 face_ids=np.array([f.index for f in part.faces])[labels], quality=quality)
 
 
-def generate_mesh(part, size_mm, progress=print):
+def generate_mesh(part, size_mm, progress=print, *, spec=None):
     """Return oriented, zero-based arrays and quality metrics for all PartBody solids."""
     size = float(size_mm)
     if not np.isfinite(size) or size <= 0:
         raise ValueError("Mesh size must be finite and positive in mm.")
+    sizing = None
+    if spec and (spec.get("local") or spec.get("sag_mm") or spec.get("min_size_mm")
+                 or spec.get("max_size_mm") or not spec.get("curvature", True)
+                 or spec.get("growth", 1.3) != 1.3
+                 or (spec.get("geometry") == "curved" and
+                     any(f.kind == "cylinder" for f in part.faces))):
+        from .sizing import Sizing
+        sizing = Sizing(part, spec)
+        size = sizing.size
+        if sizing.conflicts:
+            c = sizing.conflicts[0]
+            raise ValueError(f"{c['name']}: Requested {c['requested']} divisions, sag requires "
+                             f"{c['minimum']}. Choose a priority.")
     metrics = part.snapshot["bodies"][0]["metrics"]
     if not metrics or not metrics["manifold"] or not metrics["solid_count"]:
         raise ValueError("Meshing requires a closed, manifold PartBody.")
@@ -177,9 +216,9 @@ def generate_mesh(part, size_mm, progress=print):
         raise RuntimeError("Gmsh is unavailable. Install WATCAD with the sim extra.") from exc
 
     try:
-        return _mesh(gmsh, part, size, size, progress)
+        return _mesh(gmsh, part, size, size, progress, sizing)
     except _MeshQualityError as exc:
         if .8 * size < minimum:
             raise
         progress(f"{exc} Retrying once with a finer surface at the same volume target.")
-    return _mesh(gmsh, part, size, .8 * size, progress)
+    return _mesh(gmsh, part, size, .8 * size, progress, sizing)

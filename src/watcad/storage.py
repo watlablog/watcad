@@ -3,7 +3,6 @@
 from contextlib import closing, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass
-import fcntl
 import hashlib
 import json
 import math
@@ -398,7 +397,12 @@ def _publish(temp, path, expected, kind):
     # Serialize the compare-and-replace step between WATCAD writers. Verify
     # the locked inode is still at this path and all its bytes are unchanged.
     with path.open("r+b") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         original = os.fstat(stream.fileno())
         if not original.st_mode & 0o222:
             raise StorageError(f"This {kind.lower()} is read-only. Choose Save As.")
@@ -408,6 +412,9 @@ def _publish(temp, path, expected, kind):
         current = path.lstat()
         if not os.path.samestat(original, current) or original.st_mtime_ns != current.st_mtime_ns:
             raise StorageError(conflict)
+        if os.name == "nt":
+            # Windows cannot replace the file while this handle is open.
+            stream.close()
         os.replace(temp, path)
 
 

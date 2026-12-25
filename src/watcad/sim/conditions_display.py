@@ -1,4 +1,4 @@
-"""Map simulation conditions to actual exterior faces and quadratic support nodes."""
+"""Map simulation conditions to actual exterior faces and support nodes."""
 
 from dataclasses import dataclass
 
@@ -7,6 +7,7 @@ import pyvista as pv
 
 from ..displaylayers import set_cell_colors
 from .section_geometry import clip
+from .facets import Facets, connectivity, subdivide
 from .study import _condition
 
 CONDITION_COLORS = {
@@ -185,7 +186,10 @@ class ConditionDisplay:
             color = FOCUS_COLOR if selected else CONDITION_COLORS[kind]
             mask = np.isin(ids, faces)
             if kind in ("clamp", "displacement") and mask.any():
-                points = _support_nodes(surface.points, triangles[mask])
+                if mesh["quality"].get("order", 2) == 1 or scene.mesh_section.facets:
+                    points = surface.points[np.unique(triangles[mask])]
+                else:
+                    points = _support_nodes(surface.points, triangles[mask])
                 actor = scene.view.add_points(
                     points, color=color, point_size=7 if selected else 5,
                     lighting=False, pickable=False, reset_camera=False, render=False)
@@ -198,39 +202,24 @@ class ConditionDisplay:
             set_cell_colors(scene.actor, colors)
 
 
-def _result_triangles(mesh, cells):
-    """Subdivide each exterior face using its original three midside nodes."""
-    tri = mesh["triangles"]
-    edges = cells[:, [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]]]
-    # Pack each undirected edge by vertex ID, including coincident solids.
-    def keys(pairs):
-        pairs = pairs.astype(np.int64, copy=False)
-        return pairs.min(axis=-1) * len(mesh["points"]) + pairs.max(axis=-1)
-
-    codes, first = np.unique(keys(edges).ravel(), return_index=True)
-    lookup = keys(tri[:, [[0, 1], [1, 2], [2, 0]]])
-    locations = np.searchsorted(codes, lookup)
-    if locations.max() >= len(codes) or not np.array_equal(codes[locations], lookup):
-        return None  # No reliable boundary-to-node mapping in this file.
-    mids = cells[:, 4:].ravel()[first[locations]]
-    faces = np.column_stack((tri, mids))[:, [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]]]
-    return faces.reshape(-1, 3)
-
-
 class _ResultBoundary:
     """Index the solved boundary once, independent of the section and scale."""
 
     def __init__(self, result):
         self.result = result
         arrays, mesh = result.arrays, result.mesh
-        triangles = _result_triangles(mesh, arrays["tetra10"])
-        if triangles is None:
-            self.skin = None
-            return
+        triangles, copies = mesh["triangles"], 1
+        if "tetra10" in arrays:
+            try:
+                facets = Facets(connectivity(arrays), len(mesh["points"]))
+                triangles, copies = subdivide(facets.six(triangles)), 4
+            except ValueError:
+                self.skin = None
+                return
         self.skin = pv.PolyData.from_regular_faces(arrays["nodes"], triangles)
-        self.skin.cell_data["face_id"] = np.repeat(mesh["face_ids"], 4)
+        self.skin.cell_data["face_id"] = np.repeat(mesh["face_ids"], copies)
         # Pressure is a dead load. Its direction is defined on the original face.
-        self.skin.cell_data["normal"] = _normals(mesh["points"], mesh["triangles"]).repeat(4, axis=0)
+        self.skin.cell_data["normal"] = _normals(arrays["nodes"], triangles)
 
     def surface(self, scale, plane):
         if self.skin is None:

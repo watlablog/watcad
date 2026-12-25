@@ -277,6 +277,8 @@ class ViewerWindow(QMainWindow):
         self.save_action = self._action("Save", self.files.save, QKeySequence.StandardKey.Save)
         self.save_as_action = self._action("Save As…", lambda: self.files.save(save_as=True),
                                            QKeySequence.StandardKey.SaveAs)
+        self.save_all_action = self._action("Save All", lambda: self.files.save_all())
+        self.save_management_action = self._action("Save Management…", lambda: self.files.manage())
         menus["File"].addActions([self.new_action, self.new_product_action, self.open_action])
         menus["File"].addSeparator()
         self.close_action = self._action("Close", lambda: self.files.close_document(self.active_key),
@@ -284,7 +286,8 @@ class ViewerWindow(QMainWindow):
         self.close_all_action = self._action("Close All", self.files.close_all)
         menus["File"].addActions([self.close_action, self.close_all_action])
         menus["File"].addSeparator()
-        menus["File"].addActions([self.save_action, self.save_as_action])
+        menus["File"].addActions([self.save_action, self.save_as_action,
+                                  self.save_all_action, self.save_management_action])
         menus["File"].addSeparator()
         menus["File"].addAction(self._action("Exit", self.close, QKeySequence.StandardKey.Quit))
         self.undo_action = self._action("Undo", self.undo, QKeySequence.StandardKey.Undo)
@@ -509,7 +512,7 @@ class ViewerWindow(QMainWindow):
         self.busy = busy
         product = self.active_product
         sim = self.active_simulation
-        self.benches.set_active(bool(product))
+        self.benches.set_active()
         if product:
             self.assembly.refresh()
         self.console_action.setEnabled(not product and not sim and self.can_switch())
@@ -549,7 +552,8 @@ class ViewerWindow(QMainWindow):
         self.body_commands.refresh()
         for action in (self.new_action, self.new_product_action, self.open_action, self.samples_action):
             action.setEnabled(self.can_switch())
-        for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
+        for action in (self.save_action, self.save_as_action, self.save_all_action, self.save_management_action,
+                       self.close_action, self.close_all_action):
             action.setEnabled(has_document and self.can_switch())
         camera_available = available or bool(sim and sim.queue) or (has_document and self.model_bridge.task is not None)
         self.fit_action.setEnabled(camera_available)
@@ -729,7 +733,7 @@ class ViewerWindow(QMainWindow):
         self.rebuild_warning.setVisible(visible)
         if self.active_product:
             part.activated()
-        self.setWindowTitle(f"WATCAD — {part.label}")
+        self.update_title()
         self._set_busy(self.busy)
         self._prompt()
         return True

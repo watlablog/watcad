@@ -1,8 +1,9 @@
 """Document lifetime and the view state that belongs to each open Part."""
 
-from collections import Counter
 from dataclasses import dataclass
+from html import escape
 from itertools import count
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 
@@ -12,6 +13,7 @@ from .partselection import PartSelection
 from .parttree import PartTree
 from .measureview import MeasureLayer
 from .preselection import Preselection
+from .saveplan import DocumentGraph
 from .sketchdisplay import SketchDisplay
 
 
@@ -21,6 +23,36 @@ class WorkspaceSettings:
     style: str | None = None
     tree_visible: bool = True
     selection_mode: str = "all"
+
+
+@dataclass(frozen=True)
+class DocumentInfo:
+    """A title snapshot, independent of the workspace's combined close state."""
+    kind: str
+    name: str
+    path: Path | None
+    dirty: bool
+
+    @classmethod
+    def design(cls, history):
+        kind = "Product" if hasattr(history.document, "nodes") else "Part"
+        path = history.session.path
+        name = path.name if path else f"{history.document.name}.wat{kind}"
+        return cls(kind, name, path, history.dirty)
+
+    @property
+    def label(self):
+        return self.name + ("*" if self.dirty else "")
+
+    @property
+    def state(self):
+        return "Modified" if self.dirty else ("Saved" if self.path else "New")
+
+    def tooltip(self, related):
+        lines = [f"{self.name}  ·  {self.kind}", str(self.path or "Not yet saved"), self.state]
+        for relation, name, state in related:
+            lines.append(f"{relation}  ·  {name}  ·  {state}")
+        return "<qt>" + "<br>".join(escape(line) for line in lines) + "</qt>"
 
 
 class DocumentWorkspace(QObject):
@@ -66,11 +98,27 @@ class DocumentWorkspace(QObject):
         return self.history.dirty or bool(self.simulation and self.simulation.doc.dirty)
 
     @property
+    def active_document(self):
+        if self.simulation and self.simulation.active:
+            return self.simulation.doc
+        return self.history
+
+    @property
+    def active_info(self):
+        if self.active_document is self.history:
+            return DocumentInfo.design(self.history)
+        doc = self.simulation.doc
+        return DocumentInfo("Simulation", self.simulation.name, doc.path, doc.dirty)
+
+    @property
     def label(self):
-        name = self.name
-        if self.simulation:
-            name += " / " + self.simulation.name
-        return name + (" *" if self.dirty else "")
+        return self.active_info.label
+
+    @property
+    def close_label(self):
+        if self.simulation and not self.simulation.missing:
+            return f"{DocumentInfo.design(self.history).name} / {self.simulation.name}"
+        return self.active_info.name
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Resize:
@@ -161,6 +209,10 @@ class DocumentManager:
         self._ids = count(1)
         self._recent = []
 
+    @property
+    def active_document(self):
+        return self.active.active_document if self.active else None
+
     def next_name(self):
         names = {part.history.document.name for part in self.documents.values()}
         return next(f"Part{i}" for i in count(1) if f"Part{i}" not in names)
@@ -224,11 +276,24 @@ class DocumentManager:
 
     def update_titles(self):
         w = self.window
-        counts = Counter(part.name for part in self.documents.values())
-        for key, part in self.documents.items():
-            path = part.history.session.path
-            label = part.label
-            if path and counts[part.name] > 1:
-                label += f" — {path.parent.name or path.parent}"
-            w.workspace.set_title(key, label, str(path or part.name))
-        w.setWindowTitle(f"WATCAD — {self.active.label}" if self.active else "WATCAD")
+        # Project the same links as Save Management without reading files,
+        # capturing cameras or refreshing applied generations.
+        graph = DocumentGraph.collect(self.documents.values(), lambda ws: None)
+        for key, document in graph.entries.items():
+            if document.tab is None:
+                continue
+            ws = self.documents[document.tab]
+            if document.source is not ws.active_document:
+                continue
+            related = []
+            for direction, connections in (("References", graph.children), ("Referenced by", graph.parents)):
+                for other_key in connections.get(key, ()):
+                    other = graph.entries[other_key]
+                    state = ("Missing" if other.source is None else "Modified" if other.dirty
+                             else "Saved" if other.path else "New")
+                    related.append((direction, other.name, state))
+            info = ws.active_info
+            w.workspace.set_title(ws.key, info.label, info.tooltip(related),
+                                  related_dirty=any(state == "Modified" for _, _, state in related))
+        info = self.active.active_info if self.active else None
+        w.setWindowTitle(f"WATCAD — {info.name}{' *' if info.dirty else ''}" if info else "WATCAD")

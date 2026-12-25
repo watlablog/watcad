@@ -80,6 +80,16 @@ def validate_mesh(mesh):
     _check(mesh, "face_ids", (b,), 2**31)
     _check(mesh, "regions", (m,), m)
     quality = mesh["quality"]
+    if "order" in quality:
+        _check(mesh, "cell_quality", (m, 3))
+        if quality["order"] == 2:
+            _check(mesh, "nodes", (quality["nodes"], 3))
+            _check(mesh, "tetra10", (m, 10), quality["nodes"])
+            if not np.array_equal(mesh["tetra10"][:, :4], mesh["tets"]) or not np.array_equal(
+                    mesh["nodes"][:n], mesh["points"]):
+                raise ValueError("Quadratic mesh corner indices and nodes do not match.")
+        elif quality["order"] != 1 or quality["nodes"] != n:
+            raise ValueError("Invalid mesh order or node count.")
     count = quality["solid_count"]
     if (type(count) is not int or not 1 <= count <= m
             or not np.array_equal(np.unique(mesh["regions"]), np.arange(count))):
@@ -108,11 +118,18 @@ def _validate(mesh, data):
     p = len(data["nodes"])
     for key in ("nodes", "displacement_mm", "reaction_N", "load_N"):
         _check(data, key, (p, 3))
-    _check(data, "tetra10", (m, 10), p)
+    linear = mesh["quality"].get("order") == 1
+    field, width = ("tetra4", 4) if linear else ("tetra10", 10)
+    _check(data, field, (m, width), p)
+    if linear and p != n:
+        raise ValueError("Linear node count does not match the mesh.")
+    if "tetra10" in mesh and (not np.array_equal(data[field], mesh[field]) or
+                              not np.allclose(data["nodes"], mesh["nodes"], atol=1e-10, rtol=1e-10)):
+        raise ValueError("Quadratic solution does not match the mesh.")
     _check(data, "stress_MPa", (m, 6))
     _check(data, "stress_xx_corners_MPa", (m, 4))
     _check(data, "von_mises_MPa", (m,))
-    if not np.array_equal(data["tetra10"][:, :4], mesh["tets"]) or not np.allclose(
+    if not np.array_equal(data[field][:, :4], mesh["tets"]) or not np.allclose(
             data["nodes"][:n], mesh["points"], rtol=1e-10, atol=1e-10):
         raise ValueError("The result and mesh do not match.")
 

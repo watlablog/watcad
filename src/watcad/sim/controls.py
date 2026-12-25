@@ -38,7 +38,10 @@ class SimulationTools:
                 self._connect(action)
             if entry in ("mesh", "group"):
                 bar.addSeparator()
-        self.insert = [self._action("case"), self.actions["group"]]
+        new_mesh = self._action("new_mesh", "Mesh…")
+        new_mesh.setIcon(sim_icon("mesh"))
+        self._connect(new_mesh)
+        self.insert = [self._action("case"), new_mesh, self.actions["group"]]
         self._connect(self.actions["case"])
         self._scenes = WeakSet()
         section = self._action("section")
@@ -102,7 +105,7 @@ class SimulationTools:
         for kind, action in self.actions.items():
             if kind == "section":
                 continue
-            enabled = editable and (bool(doc.active) or kind in ("case", "group", "import"))
+            enabled = editable and (bool(doc.active) or kind in ("case", "mesh", "new_mesh", "group", "import"))
             if kind in ("results", "report"):
                 enabled = w.can_switch() and doc.active_id in doc.results
             if kind == "compare":

@@ -1,4 +1,4 @@
-[操作マニュアル](../README.md) · [材料と物性値](materials.md) · [線形静解析の自動検証と Python API](simulation.md)
+[操作マニュアル](../README.md) · [材料と物性値](materials.md) · [メッシュの設定と品質](sim-mesh.md) · [線形静解析の自動検証と Python API](simulation.md)
 
 # Simulation で部品を解析する
 
@@ -29,7 +29,7 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 
 1. **Help > Samples > Parts > Cantilever Beam** を開きます。材料は SS400、長手方向は X 軸です。部品は未保存のまま使えます。
 2. **Start > Simulation** を選びます。同じタブで視点を保ったまま解析用のツリーとツールに切り替わります。最初に表示される **Reference Model** で対象の部品を確認します。
-3. **Insert > Static Analysis** を選びます。`Static Analysis.1` が最初の解析ケースです。ツリーで **Material** が SS400、**Mesh** が 5 mm であることを確認します。
+3. **Insert > Static Analysis** を選びます。`Static Analysis.1` が最初の解析ケースです。ツリーで **Material** が SS400、**Mesh.1** が 5 mm であることを確認します。
 4. 梁の X = 0 側にある 20 × 10 mm の端面を選び、右側の **Clamp** を押します。1 面だけが選択されていることを確認し、**OK** で完全固定します。
 5. 反対の X = 200 mm 側の端面を選び、**Distributed Force** を押します。X を `0`、Y を `0`、Z を `-100` N にして **OK** を押します。矢印の向きと、固定端とは別の面に荷重があることを確かめます。重力は追加しません。
 
@@ -115,7 +115,7 @@ Part Design で選択した PartBody の面は Simulation に引き継がれま�
 
 ## 4. 4 穴プレートの円筒面をまとめて選ぶ
 
-**Help > Samples > Parts > Four-Hole Plate** を開き、**Start > Simulation**、**Insert > Static Analysis** の順に選びます。ケースの **Material** で SS400 を選び、**Mesh > Target size** を `6` mm にします。
+**Help > Samples > Parts > Four-Hole Plate** を開き、**Start > Simulation**、**Insert > Static Analysis** の順に選びます。ケースの **Material** で SS400 を選び、**Mesh.1 > Global > Element Size** を `6` mm にします。
 
 | 作る Face Group | 選ぶ面 | 使う条件 |
 |---|---|---|
@@ -139,6 +139,7 @@ Part Design で選択した PartBody の面は Simulation に引き継がれま�
 ## 5. 保存する、開き直す、条件を交換する
 
 - **File > Save**（Mac では ⌘S）で部品と解析をまとめて保存します。`.watPart` には部品の加工履歴と材料、`.watSim` には部品へのリンク、ケースごとの条件、メッシュ、直近の成功結果が入ります。**Save As…** は部品と解析の独立したコピーを作ります。
+- 初回に部品と解析を同じフォルダへ保存するときは、[File > Save Management…](files.md#save-all-と-save-management) で解析の行だけに **Save As…** を指定できます。未保存の部品は **Save auto** となり、現在の部品名で保存されます。
 - 作業を再開するには **File > Open…** で `.watSim` を開くか、WATCAD にドロップします。`.watPart` だけを開いたときは部品設計から始まります。ファイルを移動するときは、相対位置を保って両方を移します。
 - 同じ部品に対する別の `.watSim` を開くと、同じタブで解析を切り替えます。今の解析に変更があるときは **Save** で保存して切替、**Discard** で変更を破棄して切替、**Cancel** で今の解析を続けられます。
 - **Missing Part** のときも、保存した結果や **Mesh Only** のメッシュを確認できます。再計算には **Reference Model** を右クリックして **Relink…** を選び、移動先にある元の部品を指定します。同じ名前でも部品 ID が違うファイルには自動で接続しません。

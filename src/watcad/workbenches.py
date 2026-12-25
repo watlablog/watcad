@@ -13,7 +13,6 @@ class Workbenches:
     def __init__(self, w, menus):
         self.w = w
         self.callers = {}
-        self.product_mode = False
         self.current = "Part Design"
         self.insert = menus["Insert"]
         self.part_actions = self.insert.actions()
@@ -46,18 +45,18 @@ class Workbenches:
             menus["Start"].addAction(action)
             self.menu.addAction(action)
             self.actions[kind] = action
-        self.set_active(False)
+        self.set_active()
 
-    def set_active(self, product):
+    def set_active(self):
+        """Reconcile global actions with the editing target, including paired tabs."""
         w = self.w
-        active = "Assembly Design" if product else "Part Design"
-        simulation = w.active_simulation
-        if simulation:
-            active = "Simulation"
+        document = w.manager.active_document
+        product = isinstance(document, ProductHistory)
+        simulation = document is not None and document is not w.history
+        active = "Simulation" if simulation else "Assembly Design" if product else "Part Design"
         part = active == "Part Design"
         if self.current != active:
             self.current = active
-            self.product_mode = product
             for action in self.insert.actions():
                 self.insert.removeAction(action)
             self.insert.addActions([self.add_child, self.insert_component] if product
@@ -88,13 +87,13 @@ class Workbenches:
             return
         if kind == "Simulation":
             w.simulation_tools.enter()
-            self.set_active(bool(w.active_product))
+            self.set_active()
             return
         if kind == "Part Design" and w.active_simulation:
             w.active_simulation.leave()
             return
         product = kind == "Assembly Design"
-        self.set_active(bool(w.active_product))
+        self.set_active()
         if not w.can_switch() or w.history and product == bool(w.active_product):
             return
         if w.active_product and w.active_product.open_selected_part():

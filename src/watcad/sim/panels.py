@@ -44,34 +44,6 @@ def edit_material(tab):
     dlg.deleteLater()
 
 
-def edit_mesh(tab):
-    doc = tab.doc
-    case = doc.active
-    dlg = QDialog(tab.w)
-    dlg.setWindowTitle("Mesh Definition")
-    form = QFormLayout(dlg)
-    form.addRow("Element", QLabel("Quadratic tetrahedron"))
-    size = number(case["mesh"]["size_mm"], positive=True)
-    size.setSuffix(" mm")
-    form.addRow("Target size", size)
-    mesh = doc.meshes.get(doc.mesh_key(case))
-    if mesh is not None:
-        quality = mesh["quality"]
-        form.addRow("Last mesh", QLabel(f"{len(mesh['tets']):,} elements"))
-        form.addRow("Surface size", QLabel(f"{quality['surface_size_mm']:g} mm"))
-        form.addRow("Minimum quality", QLabel(f"{quality['min_quality']:.4g}"))
-        form.addRow("Volume error", QLabel(f"{quality['volume_error']:.3%}"))
-        form.addRow("Max. face area error", QLabel(f"{quality['max_face_area_error']:.3%}"))
-    buttons = QHBoxLayout()
-    form.addRow(buttons)
-    panel_button(buttons, "OK", dlg.accept, primary=True)
-    panel_button(buttons, "Cancel", dlg.reject)
-    if dlg.exec():
-        case["mesh"]["size_mm"] = size.value()
-        tab.commit()
-    dlg.deleteLater()
-
-
 class Definition(QDialog):
     """Select directly or use a shared group. Only OK touches the document."""
 

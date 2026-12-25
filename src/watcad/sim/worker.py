@@ -39,24 +39,39 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False):
                            "--extra sim --reinstall-package watcad.")
     study = StaticStudy.from_dict(part, request)
     material = study.material or part.material
+    from .document import _geometry, mesh_key
+    from .specification import resolved
+    settings = study.mesh.settings
+    identity = mesh_key(_geometry(part), **settings)
     if snapshot:
-        from .document import _geometry, mesh_key
         expected = json.loads((folder / "mesh-key.json").read_text(encoding="utf-8"))
-        if mesh_key(_geometry(part), study.size_mm) != expected:
+        if identity != expected:
             raise ValueError("The reconstructed PartBody differs from the analysis snapshot.")
     mesh_start = perf_counter()
     if reuse:
         import numpy as np
         print("Reusing the volume mesh")
         mesh = read_mesh(folder)
-        if (mesh["quality"]["size_mm"] != study.size_mm or study.changes
+        # A local size on PartBody can override the global target. Compare the
+        # entire specification, retaining the size check for legacy meshes.
+        quality = mesh["quality"]
+        if "identity" in quality:
+            compatible = quality["identity"] == identity
+        else:
+            from .specification import legacy, physical
+            compatible = physical(settings) == legacy(quality["size_mm"])
+        if (not compatible or study.changes
                 or not np.array_equal(np.unique(mesh["face_ids"]), [f.index for f in part.faces])):
             raise ValueError("The cached mesh no longer matches the selected Part. Generate a new mesh.")
     else:
-        mesh = generate_mesh(part, study.size_mm)
+        from .elements import prepare_elements
+        mesh = generate_mesh(part, study.size_mm, spec=resolved(part, settings))
+        print("Checking element geometry and CAD surface deviation")
+        prepare_elements(part, mesh, settings)
+        mesh["quality"]["identity"] = identity
         mesh["quality"]["gmsh_version"] = version("gmsh")
     mesh_s = perf_counter() - mesh_start
-    if snapshot and not reuse:
+    if (snapshot or mesh_only) and not reuse:
         # Keep a successful mesh even when, e.g., an unsupported solid prevents solution.
         write_mesh(folder, mesh)
     if mesh_only:
@@ -68,7 +83,7 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False):
     metrics.update(format=1, created=datetime.now(timezone.utc).isoformat(), source=source, mesh_reused=reuse,
                    units=dict(length="mm", displacement="mm", stress="MPa", density="kg/m³",
                               force="N", moment="N·mm", acceleration="m/s²", young_modulus="GPa"),
-                   element="ElementTetP2", stress_location="centroid",
+                   element=f"ElementTetP{settings['order']}", stress_location="centroid",
                    stress_components=["xx", "yy", "zz", "xy", "yz", "zx"],
                    material=materials.to_record(material), quality=mesh["quality"],
                    mesh_s=mesh_s, total_s=perf_counter() - started, elements=len(mesh["tets"]),

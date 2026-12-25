@@ -1,19 +1,10 @@
 """Stage and verify both documents before publishing an editable Part and its simulation."""
-from contextlib import ExitStack, contextmanager, suppress
-import hashlib
 import os
-from pathlib import Path
-import tempfile
-from uuid import uuid4
 
 from .. import storage
-from ..partfile import prepare_candidate
+from ..saveexec import digest as _digest, execute
+from ..saveplan import SavePlan, DocumentGraph
 from .storage import read_sim, write_sim
-
-
-def _digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def open_sim(path):
@@ -33,62 +24,26 @@ def inspect_sim(path):
     return open_sim(path)[0].stamp if path.exists() else None
 
 
-@contextmanager
-def _stage(path):
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".watcad-", suffix=path.suffix)
-    os.close(fd)
-    temp = Path(name)
-    try:
-        yield temp
-    finally:
-        with suppress(OSError):
-            temp.unlink()
+def stage_sim(temp, doc, part_path, source, uid):
+    """Verify the reference before publishing any file in the transaction."""
+    write_sim(temp, doc, part_path, source, uid)
+    restored, link = read_sim(temp, snapshot=False)
+    if restored.document_id != uid or link != part_path or restored.source != source:
+        raise ValueError("The simulation reference could not be verified.")
+    with temp.open("rb") as stream:
+        os.fsync(stream.fileno())
+    return storage.FileStamp(uid, restored.save_revision, _digest(temp))
 
 
 def save_pair(history, doc, part_path, sim_path, view, expected_part, expected_sim):
-    """Never change a live session before both publications succeed."""
-    record = prepare_candidate(history, part_path, view)
-    header = record["document"]
-    source = dict(name=part_path.name, **{key: header[key] for key in (
-        "document_id", "save_revision", "model_revision")})
-    uid = doc.document_id if doc.document_id and doc.path == sim_path else str(uuid4())
-    with ExitStack() as stack:
-        part = stack.enter_context(_stage(part_path))
-        sim = stack.enter_context(_stage(sim_path))
-        part.unlink()
-        part_stamp = storage.write_part(part, record, None)
-        write_sim(sim, doc, part_path, source, uid)
-        restored, link = read_sim(sim, snapshot=False)
-        if restored.document_id != uid or link != part_path or restored.source != source:
-            raise ValueError("The simulation reference could not be verified.")
-        with sim.open("rb") as stream:
-            os.fsync(stream.fileno())
-        stamp = storage.FileStamp(uid, restored.save_revision, _digest(sim))
-        # Hard link the previous Part on its own volume. If the second publication
-        # fails, roll back only the exact bytes we published.
-        backup = None
-        if expected_part:
-            backup = stack.enter_context(_stage(part_path))
-            backup.unlink()
-            os.link(part_path, backup)
-            if _digest(backup) != expected_part.digest:
-                raise ValueError("The Part changed outside WATCAD. Use Save As.")
-        storage._publish(part, part_path, expected_part, "Part")
-        try:
-            storage._publish(sim, sim_path, expected_sim, "Sim")
-        except Exception:
-            try:
-                if _digest(part_path) != part_stamp.digest:
-                    raise ValueError("Part changed during rollback.")
-                if backup:
-                    os.replace(backup, part_path)
-                else:
-                    part_path.unlink()
-            except Exception as exc:
-                if backup:
-                    recovery = backup.with_suffix(".recovery.watPart")
-                    os.rename(backup, recovery)
-                    raise RuntimeError(f"Restore the previous Part from {recovery}.") from exc
-                raise RuntimeError("Check the newly created Part before saving again.") from exc
-            raise
-    return record, part_stamp, source, stamp
+    """Compatibility API using the same transaction as Save Management."""
+    graph = DocumentGraph()
+    part = graph.add(history, view)
+    sim = graph.add_sim(doc, part)
+    plan = SavePlan(graph)
+    plan.save(part, part_path)
+    plan.save(sim, sim_path)
+    if plan.fork(part):
+        plan.redirect(sim, part)
+    saved = execute(plan, {part: expected_part, sim: expected_sim})
+    return saved[part].record, saved[part].stamp, saved[sim].record, saved[sim].stamp

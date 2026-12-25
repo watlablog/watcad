@@ -13,7 +13,8 @@ from .compute import ComputeQueue
 from .conditions_display import visible_conditions
 from .controls import Progress
 from .document import SimulationDocument
-from .panels import ComputeDialog, Definition, edit_material, edit_mesh
+from .mesh_panel import MeshPanel, confirm_priorities
+from .panels import ComputeDialog, Definition, edit_material
 from .scene import SimulationScene
 from .tree import CONDITIONS, ROLE, SimulationTree
 
@@ -25,6 +26,9 @@ class SimulationTab:
         self.missing = missing
         self.editor = self.queue = self.progress = self.scene = None
         self.selected = []
+        self._part_faces = set()
+        self._comparison = ()
+        self._comparison_index = 0
         self.active = False
         self.tree = SimulationTree(self)
         self.tree.hide()
@@ -41,10 +45,17 @@ class SimulationTab:
         if self.active:
             return
         notices = doc.bind(None if self.missing else ws.history)
+        # A Part pick is a hand-off only when it has changed. The Part
+        # viewport keeps its picks even while Mesh or Results are displayed.
+        previous = {f.key for i, f in getattr(self, "faces", {}).items() if i in self.selected and f.key}
         self.faces = {f.index: f for f in doc.part.faces} if doc.part else {}
         keys = {p.key[3][0] for p in ws.part_selection.items
                 if p.kind == "face" and p.key and p.key[1] == 0}
-        self.selected = [i for i, f in self.faces.items() if f.key in keys]
+        fresh = bool(keys) and keys != self._part_faces and not restore
+        self._part_faces = keys
+        wanted = keys if fresh else previous
+        self.selected = [i for i, f in self.faces.items() if f.key in wanted]
+        self._part_selection_text = w.selection_label.text()
         self.original_notice = (w.rebuild_warning.diagnostic, w.rebuild_warning.error,
                                 not w.rebuild_warning.isHidden())
         w.rebuild_warning.display(None)
@@ -60,10 +71,16 @@ class SimulationTab:
         mode = doc.view.get("mode")
         self.tree.setVisible(w.settings.tree_visible)
         self.refresh()
-        if not self.selected and doc.active and (not doc.part or mode == "results") and doc.active_id in doc.results:
+        if not fresh and mode == "results" and len(self._comparison) == 2 and all(
+                self.lookup(uid) and doc.status(self.lookup(uid)) == "Up to date"
+                for uid in self._comparison):
+            self.compare_pair(*self._comparison)
+            if len(self.scene.results) == 2 and self._comparison_index:
+                self.scene.choose(self._comparison_index)
+        elif not fresh and doc.active and (not doc.part or mode == "results") and doc.active_id in doc.results:
             self.show_results()
-        elif not self.selected and doc.active and (mode == "mesh" or not doc.part):
-            mesh = doc.meshes.get(doc.saved_mesh_key(doc.active))
+        elif not fresh and (mode == "mesh" or not doc.part):
+            mesh = self.scene._mesh()
             if mesh is not None:
                 self.show_mesh(mesh)
         if restore and "camera" in doc.view:
@@ -80,6 +97,10 @@ class SimulationTab:
             self.relink()
             return
         w, ws = self.w, self.ws
+        # Keep only the case IDs, never a reference to the old VTK scene.
+        ids = {id(value): uid for uid, value in self.doc.results.items()}
+        self._comparison = tuple(ids.get(id(result)) for result in self.scene.results)
+        self._comparison_index = self.scene.result_index
         self.scene.clear()
         self.scene = None
         self.active = False
@@ -93,7 +114,8 @@ class SimulationTab:
         diagnostic, error, visible = self.original_notice
         w.rebuild_warning.display(diagnostic, error=error, reopen=True)
         w.rebuild_warning.setVisible(visible)
-        w.selection_label.setText("No selection")
+        w.selection_label.setText(self._part_selection_text)
+        w.update_title()
         w._set_busy(w.files.active)
         w._prompt()
 
@@ -140,6 +162,10 @@ class SimulationTab:
         if self.missing:
             return "Saved results only. Right-click Reference Model and choose Relink."
         if self.editor:
+            if self.editor.kind == "mesh":
+                pick = self.editor.pick_kind
+                return (f"Click a {pick} to add or remove it. OK to apply, Esc to cancel." if pick
+                        else "Choose Local to select geometry or Quality to inspect generated elements.")
             return ("Set the acceleration in global XYZ." if self.editor.kind == "gravity" else
                     "Click faces to add or remove them. OK to apply, Esc to cancel.")
         if not self.doc.active:
@@ -161,11 +187,15 @@ class SimulationTab:
         return None
 
     def pick(self, indices):
+        if self.editor and self.editor.kind == "mesh":
+            return
         valid = [i for i in indices if i in self.faces and self.faces[i].key]
         if self.editor:
             self.editor.pick(valid)
         else:
             self.selected = valid
+            if self.scene.targets.targets:
+                self.scene.targets.show([])
             self.scene.select(valid)
         count = len(self.editor.selection) if self.editor else len(valid)
         self.w.selection_label.setText(f"{count} faces")
@@ -198,6 +228,7 @@ class SimulationTab:
 
     def history_step(self, redo):
         if self.w.can_switch() and self.doc.part and (self.doc.redo if redo else self.doc.undo)():
+            self.scene.mesh_id = None
             self.selected = []
             self.refresh()
 
@@ -205,11 +236,13 @@ class SimulationTab:
         return [item.data(0, ROLE)[1] for item in self.tree.selectedItems() if item.data(0, ROLE)[0] == "case"]
 
     def add_case(self, copy_id=None):
+        self.scene.mesh_id = None
         self.doc.add_case(copy_id)
         self.tree.setCurrentItem(None)
         self.refresh()
 
     def activate(self, uid):
+        self.scene.mesh_id = None
         if self.doc.active_id != uid:
             self.doc.active_id = uid
             self.doc.commit()
@@ -244,8 +277,15 @@ class SimulationTab:
                 self.w._prompt()
             elif kind == "material":
                 edit_material(self)
-            elif kind == "mesh":
-                edit_mesh(self)
+            elif kind in ("mesh", "new_mesh"):
+                mesh_id = None
+                if kind == "mesh":
+                    mesh_id = (self.doc.active["mesh_id"] if self.doc.active else
+                               self.doc.specs[0]["id"] if self.doc.specs else None)
+                    row, uid, owner = self.tree.key()
+                    if row in ("spec", "global", "locals", "quality", "local"):
+                        mesh_id = owner if row == "local" else uid
+                self.open_mesh(mesh_id)
             elif kind == "compute":
                 dlg = ComputeDialog(self)
                 if dlg.exec():
@@ -260,13 +300,38 @@ class SimulationTab:
         except (OSError, ValueError, RuntimeError) as exc:
             self.warning(exc, error=True)
 
+    def open_mesh(self, mesh_id, page="global", rule_id=None):
+        if not self.w.can_switch() or not self.doc.part:
+            return
+        self.editor = dlg = MeshPanel(self, mesh_id, page, rule_id)
+        dlg.finished.connect(self._finish_edit)
+        self.scene.targets.editor = dlg
+        self.scene.controls.setEnabled(False)
+        dlg.preview()
+        self.w._set_busy(False)
+        self.w._place_panel(dlg)
+
     def _finish_edit(self, accepted):
+        generate = None
+        inspect_mesh = None
+        if self.editor.kind == "mesh":
+            self.scene.targets.editor = None
+            self.scene.targets.show([])
+            if accepted and self.editor.generate:
+                generate = self.editor.mesh_id
+            elif self.scene.mode == "mesh" and self.editor.mesh_id:
+                inspect_mesh = self.editor.mesh_id
         self.editor.deleteLater()
         self.editor = None
         self.scene.controls.setEnabled(True)
         if accepted:
             self.selected = []
         self.refresh()
+        if generate:
+            self.compute([], True, mesh_ids=[generate])
+        elif inspect_mesh and (mesh := self.doc.generated_mesh(inspect_mesh)) is not None:
+            self.scene.mesh_id = inspect_mesh
+            self.show_mesh(mesh)
 
     def edit_symbol(self, uid):
         item = self.lookup(uid)
@@ -277,6 +342,15 @@ class SimulationTab:
         if self.w.active_simulation is not self or not self.w.can_switch():
             return
         kind, uid, owner = key or self.tree.key()
+        if kind in ("spec", "global", "locals", "local", "quality"):
+            mesh_id = owner if kind == "local" else uid
+            if self.doc.part:
+                page = {"locals": "local", "local": "local", "quality": "quality"}.get(kind, "global")
+                self.open_mesh(mesh_id, page, uid if kind == "local" else None)
+            elif (mesh := self.doc.generated_mesh(mesh_id)) is not None:
+                self.scene.mesh_id = mesh_id
+                self.show_mesh(mesh)
+            return
         if owner:
             self.activate(owner)
         if kind in ("reference", "part", "body"):
@@ -285,7 +359,9 @@ class SimulationTab:
             self.command(kind, self.lookup(uid))
         elif kind == "mesh" and not self.doc.part:
             self.scene.switch("mesh")
-        elif kind in ("mesh", "material", "results"):
+        elif kind == "mesh":
+            self.open_mesh(self.doc.active["mesh_id"])
+        elif kind in ("material", "results"):
             self.command(kind)
         elif kind == "field":
             self.doc.view["field"] = {"Displacement": "Displacement [mm]", "Von Mises": "Von Mises [MPa]",
@@ -302,14 +378,16 @@ class SimulationTab:
         self.scene.view.redraw()
 
     def deletable(self):
-        return self.tree.key()[0] in ("case", "group", *CONDITIONS) and len(self.tree.selectedItems()) == 1
+        return self.tree.key()[0] in ("case", "group", "spec", "local", *CONDITIONS) and len(self.tree.selectedItems()) == 1
 
     def delete(self, key=None):
         if (self.w.active_simulation is not self or not self.w.can_switch()
                 or not self.doc.part or not (key or self.deletable())):
             return
         kind, uid, owner = key or self.tree.key()
-        if kind == "case":
+        if kind in ("spec", "local"):
+            self.tree.mesh_command("delete", kind, uid, owner)
+        elif kind == "case":
             self.doc.delete_case(uid)
             self.refresh()
         elif kind == "group":
@@ -327,6 +405,9 @@ class SimulationTab:
 
     def rename(self, key=None):
         kind, uid, owner = key or self.tree.key()
+        if kind in ("spec", "local") and self.w.active_simulation is self and self.w.can_switch() and self.doc.part:
+            self.tree.mesh_command("rename", kind, uid, owner)
+            return
         if (kind in ("case", "group", *CONDITIONS) and self.w.active_simulation is self
                 and self.w.can_switch() and self.doc.part):
             item = self.lookup(uid)
@@ -335,19 +416,26 @@ class SimulationTab:
                 item["name"] = value.strip()
                 self.commit()
 
-    def compute(self, ids, mesh_only=False):
-        if not self.w.can_switch() or not ids or not self.doc.part:
+    def compute(self, ids, mesh_only=False, *, mesh_ids=None):
+        if not self.w.can_switch() or not (ids or mesh_ids) or not self.doc.part:
             return
         self.jobs = list(dict.fromkeys(ids))
+        self.mesh_jobs = list(dict.fromkeys(mesh_ids or []))
+        meshes = self.mesh_jobs + [self.lookup(uid)["mesh_id"] for uid in self.jobs]
+        if not confirm_priorities(self, meshes):
+            return
         self.mesh_only = mesh_only
         self.queue = ComputeQueue(self.ws.viewport)
         self.queue.finished.connect(self._computed)
         self.scene.set_busy(True)
         self.tree.setEnabled(False)
         self.w._set_busy(True)
-        self.progress = Progress(self, [self.lookup(uid)["name"] for uid in self.jobs])
+        names = [self.lookup(uid)["name"] for uid in self.jobs]
+        names.extend(self.doc.spec(uid)["name"] for uid in self.mesh_jobs)
+        self.progress = Progress(self, names)
         try:
-            self.queue.start(self.doc, self.ws.history, self.jobs, mesh_only)
+            self.queue.start(self.doc, self.ws.history, self.jobs, mesh_only, mesh_ids=self.mesh_jobs)
+            self.tree.rebuild()
         except (ValueError, RuntimeError, OSError) as exc:
             self._computed(True)
             self.warning(exc, error=True)
@@ -360,6 +448,18 @@ class SimulationTab:
         self.scene.set_busy(False)
         self.tree.setEnabled(True)
         doc = self.doc
+        if self.mesh_jobs:
+            self.refresh()
+            errors = [doc.mesh_errors[uid] for uid in self.mesh_jobs if uid in doc.mesh_errors]
+            if stopped:
+                self.warning("Stopped. Previous meshes and results are available.")
+            elif errors:
+                self.warning("\n".join(errors), error=True)
+            else:
+                self.scene.mesh_id = self.mesh_jobs[0]
+                self.show_mesh(doc.generated_mesh(self.scene.mesh_id))
+            return
+        self.scene.mesh_id = None
         errors = [uid for uid in self.jobs if uid in doc.errors]
         if not stopped:
             if errors:
