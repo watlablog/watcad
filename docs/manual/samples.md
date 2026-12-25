@@ -4,7 +4,13 @@
 
 白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。**Products** は部品を組み合わせた組立、**Parts** は加工履歴を持つ単品です。毎回、新しい文書 ID を持つ未保存のコピーが開きます。
 
-![上段に組立2件、下段に部品6件が並ぶSamples画面](../assets/screenshots/samples.png)
+![Samples で Products と Parts を選択する画面](../assets/screenshots/samples.png)
+
+## 片持ち梁のたわみを調べる
+
+**Parts** を下にスクロールして **Cantilever Beam** を開きます。長さ 200 mm、幅 20 mm、高さ 10 mm の部品で、材料は SS400 です。**Sketch.1** の寸法または **Pad.1** の長さを編集し、**File > Save As** で保存すると、[静解析](simulation.md)で寸法による違いを確認できます。
+
+[![SS400 の片持ち梁](../../src/watcad/assets/samples/basics/Cantilever%20Beam.png)](simulation.md)
 
 ## 冷却ファンを調べる
 

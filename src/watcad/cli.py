@@ -67,8 +67,12 @@ def main(argv: list[str] | None = None) -> int:
     verification.add_argument("--output", type=Path, default=Path(".local/m1"))
     viewer = commands.add_parser("view", help="Open the CAD workbench (requires the gui extra)")
     viewer.add_argument("--holes", type=int, choices=(4,), help="Start with the editable four-hole sample")
+    from .sim import cli as simulation
+    simulation.add_commands(commands)
     args = parser.parse_args(argv)
     try:
+        if args.command == "sim":
+            return simulation.main(args)
         if args.command == "view":
             # Keep Qt/VTK entirely optional for verification and --help.
             cache = Path(".local/m3/.cache").resolve()

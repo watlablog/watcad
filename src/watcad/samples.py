@@ -40,6 +40,7 @@ PARTS = (
     Sample("Socket Screw", "Recessed hex socket", "fan/Socket Screw.watPart"),
     Sample("Four-Hole Plate", "Start with Pad and Pocket", "basics/Plate.watPart"),
     Sample("Simple Bolt", "The fastener in Bolted Plate", "basics/Bolt.watPart"),
+    Sample("Cantilever Beam", "SS400 · 200 × 20 × 10 mm", "basics/Cantilever Beam.watPart"),
 )
 
 

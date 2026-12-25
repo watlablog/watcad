@@ -604,6 +604,53 @@ public:
         return export_solid(it->second.solid(), topology.at(owner).edges, {});
     }
 
+    // Keep the final material regions and their shells separate. A void
+    // contributes an inner boundary to its solid, never a volume to fill.
+    py::dict analysis_surface(long owner, double size_mm) const
+    {
+        const auto it = bodies.find(owner);
+        if (it == bodies.end() || !it->second.solid())
+            throw py::value_error("A solid is required for volume meshing.");
+        if (!(size_mm > 0.) || !std::isfinite(size_mm))
+            throw py::value_error("Mesh size must be finite and positive.");
+        auto* solid = it->second.solid();
+        const auto& faces = topology.at(owner).faces;
+        std::unordered_map<SmFace*, int> indices;
+        for (ULONG i = 0; i < faces.GetSize(); ++i) indices.emplace(faces[i], static_cast<int>(i));
+
+        SmTArray<SmRegion*> regions;
+        solid->GetRegions(regions);
+        py::list materials;
+        for (auto* region : regions)
+        {
+            if (region->IsInfiniteRegion() || region->IsVoid()) continue;
+            SmTArray<SmShell*> shells;
+            region->GetShells(shells);
+            py::list boundaries;
+            for (const auto* shell : shells)
+            {
+                if (!shell->IsClosed()) throw py::value_error("Open shell in the analysis solid.");
+                SmTArray<SmFaceuse*> uses;
+                shell->GetFaceuses(uses);
+                std::vector<int> members;
+                for (const auto* use : uses) members.push_back(indices.at(use->GetFace()));
+                boundaries.append(py::cast(members));
+            }
+            py::dict material;
+            material["shells"] = boundaries;
+            material["volume"] = cell_volume(region);
+            materials.append(material);
+        }
+        SmTessellationParams params;
+        params.dMaxEdgeLength = size_mm;
+        params.dChordHeightTol = size_mm * .01;
+        params.dCurveAngleTolDeg = 10.;
+        params.dSurfaceAngleTolDeg = 15.;
+        auto result = tessellate(solid, faces, params, SurfaceUse::Analysis);
+        result["regions"] = materials;
+        return result;
+    }
+
     py::list solve_pairs(const py::object& requests) const
     {
         if (!populated) throw std::runtime_error("No geometry in the measurement context.");

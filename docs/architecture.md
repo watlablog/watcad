@@ -4,13 +4,13 @@
 
 WATCAD では、部品を設計した人が、その形状を使って組立や解析を進め、結果を見て寸法や材料を変更できる環境を目指します。
 
-**現在使える範囲**は部品設計、組立、材料設定、計測です。[4 穴プレート](manual/tutorial.md)に [Apply Material](manual/materials.md) で SS400 と A5052 を順に適用すると、形状を変えずに質量を比較できます。SS400 で約 462 g、A5052 で約 158 g です。
+**現在使える範囲**は部品設計、組立、材料設定、計測、PartBody の線形静解析です。[4 穴プレート](manual/tutorial.md)に [Apply Material](manual/materials.md) で SS400 と A5052 を順に適用すると、形状を変えずに質量を比較できます。SS400 で約 462 g、A5052 で約 158 g です。
 
-**次の開発目標**は「同じ荷重を受けたとき、どのくらいたわむか」を比較する静解析です。以下の Simulation ワークベンチと `.watSim` は計画段階です。現行版で有限要素解析を実行することはできません。
+[静解析の Step 1](manual/simulation.md) では Python API と CUI で条件を指定し、PyVista で結果を確認できます。現行版は JSON と結果フォルダを使います。次の開発目標は Simulation ワークベンチと `.watSim` です。
 
 ## 文書の役割と参照関係
 
-部品を 1 個設計するには `.watPart` が 1 つあれば足ります。静解析を追加するときは、対応する `.watSim` を横に置きます。複数人で設計変更と計算の経緯を管理したいときに、任意で `.watProject` を作る構成です。
+部品を 1 個設計するには `.watPart` が 1 つあれば足ります。将来は静解析を追加するときに、対応する `.watSim` を横に置けるようにします。複数人で設計変更と計算の経緯を管理したいときに、任意で `.watProject` を作る構成です。
 
 | 文書 | 担当するデータ | 段階 |
 |---|---|---|
@@ -41,7 +41,7 @@ flowchart TD
 ### どのモデルから結果が得られたか
 
 - [Save As](manual/files.md) で部品を別名保存すると、新しい文書 ID が付きます。既存の組立や解析が参照する部品は元のままです。
-- 解析では、参照先の相対パス、文書 ID、形状の版、計算に使った物性値を記録します。ファイルの移動は `Relink` で解決し、同名の別部品への意図しない切替を防ぎます。
+- 現行版では解析のたびに対象の Part ファイルを指定し、文書 ID と面の加工履歴を照合します。将来の `.watSim` では、参照先の相対パス、文書 ID、形状の版、計算に使った物性値を記録します。ファイルの移動は `Relink` で解決し、同名の別部品への意図しない切替を防ぎます。
 - 将来の組立解析では、文書 ID に加えて組立内の配置を特定する ID の列を記録します。例えば、同じねじを 4 本使った組立で、1 本だけに荷重を設定できます。
 - SPDM（Simulation Process and Data Management）では、どの設計変更を受けて、どの条件で計算し、どの結果を採用したかを追跡します。個々の文書はプロジェクトから取り出して単独で開けるようにします。
 
@@ -55,13 +55,13 @@ flowchart TD
 flowchart TB
     GUI["GUI / PySide6・PyVista"] --> Core["文書・履歴・操作の検証"]
     Python["Python API"] --> Core
-    Commands["CUI / watcad"] -.-> Core
+    Commands["CUI / watcad"] --> Core
     AI["WATCAD AI・Python Console"] --> Script["登録済みの作図・計測関数"]
     Script --> Core
     Core --> Design["部品設計・組立・材料・計測"]
     Design --> Kernel["SMLib"]
-    Core -.-> Sim["解析条件・実行・結果管理"]
-    Sim -.-> FEM["Gmsh・scikit-fem・SciPy"]
+    Core --> Sim["解析条件・実行・結果管理"]
+    Sim --> FEM["Gmsh・scikit-fem・SciPy"]
     Sim -.-> External["OpenModelica・OpenFOAM"]
     Core -.-> Project["SPDM"]
 ```
@@ -131,7 +131,7 @@ Bracket.watSim
 
 ## 片持ち梁による検証計画
 
-今後 `Help > Samples > Simulations` に梁の `.watPart` と `.watSim` を追加します。以下は理論値と合格目標です。有限要素解析の実測値はソルバー実装後に記録します。
+`Help > Samples > Parts > Cantilever Beam` に梁の `.watPart` を用意しました。以下は理論値と合格目標です。[実測結果と再現方法](manual/simulation.md)を公開しています。
 
 ```text
  Z ↑              L = 200 mm
@@ -163,8 +163,8 @@ Bracket.watSim
 
 | 段階 | 目標 | 利用するデータ |
 |---|---|---|
-| 1・現在 | 材料設定と質量・慣性計測 | Part 全体で共有する材料名、密度、ヤング率、ポアソン比 |
-| 2 | Part 静解析、梁の検証、GUI・Python API・CUI で同じ Study を作成・再計算 | 形状、面参照、メッシュ、境界条件、結果 |
+| 1 | 材料設定と質量・慣性計測 | Part 全体で共有する材料名、密度、ヤング率、ポアソン比 |
+| 2・現在 | Part 静解析、梁の検証、Python API・CUI で Study を作成・再計算。次に Simulation ワークベンチを追加 | 形状、面参照、メッシュ、境界条件、結果 |
 | 3 | Product 静解析 | 各配置の形状と材料、部品間の結合・接触 |
 | 4 | 定常・非定常熱伝導、熱応力 | 熱伝導率、比熱、線膨張係数を追加し、温度場を構造解析に渡す |
 | 5 | [固有値解析](https://scikit-fem.readthedocs.io/en/latest/listofexamples.html)、振動モードの表示 | 剛性行列、質量行列、固有振動数、固有モード |

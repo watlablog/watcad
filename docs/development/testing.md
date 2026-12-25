@@ -25,6 +25,18 @@ GUI の表示を伴わない検証です。GUI 依存を導入しない環境で
 - 実行ごとに出力先に日時付きのサブフォルダができます。失敗時は終了コード 1 と `measurements.json` で対象を特定します。比較用の PNG、メッシュの `.npz`、SMLib の実形状の `.smb` も同じ場所に保存します。
 - `verify` の対象は上の3例です。自作の部品は GUI の [Properties](../manual/history.md) で計測します。加工履歴の編集には [`.watPart`](../manual/files.md) を使用します。
 
+## 静解析の回帰テスト
+
+```sh
+uv sync --locked --extra gui --extra sim --reinstall-package watcad
+.venv/bin/python -m pytest -q tests/test_sim_*.py
+.venv/bin/watcad sim verify --output .local/verification
+```
+
+テストでは拘束不足、面の分割、空洞、材料変更、圧力の向き、重力、反力、保存後の結果表示を調べます。検証コマンドの合否と数値は `verification.json`、画像と比較表は `report.html` で確認できます。[条件と合格基準](../manual/simulation.md)を参照してください。
+
+画面のない環境では `--extra gui` を省き、テスト時に `--ignore=tests/test_sim_viewer.py` を指定します。Gmsh の [4.15.2 配布版](https://pypi.org/project/gmsh/4.15.2/) は GPLv2+ です。Gmsh は `sim` で選択したときに外部依存として取得し、WATCAD の wheel には同梱しません。[Gmsh の配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits)はバイナリ配布前にも確認してください。
+
 ## Python と GUI のテスト
 
 GUI テストには実際に Qt ウィンドウと VTK の描画領域を作れる Mac のデスクトップを使います。テスト中はマウスやキー操作を控えてください。

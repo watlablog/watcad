@@ -238,19 +238,15 @@ void edge_metadata(py::dict& mesh, const SmTArray<SmEdge*>& edges,
     mesh["corner_points"] = corners;
 }
 
-py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
-              std::vector<SmVertex*>* ordered_vertices = nullptr, bool triangles_only = false)
+enum class SurfaceUse { Display, Partition, Analysis };
+
+py::dict tessellate(SmBrep* brep, const SmTArray<SmFace*>& faces,
+                    const SmTessellationParams& parameters, SurfaceUse use)
 {
-    SmTArray<SmFace*> faces;
-    check(SmApiGetFaces(brep, faces), "SmApiGetFaces");
     std::unordered_map<SmFace*, int> face_ids;
     for (ULONG i = 0; i < faces.GetSize(); ++i)
         face_ids[faces[i]] = static_cast<int>(i);
 
-    SmTessellationParams parameters;
-    parameters.dChordHeightTol = .01;
-    parameters.dCurveAngleTolDeg = 15;
-    parameters.dSurfaceAngleTolDeg = 15;
     SmPolyBrep* raw = nullptr;
     const auto status = SmApiTessellate(brep, raw, parameters, FALSE);
     std::unique_ptr<SmPolyBrep> poly(raw);
@@ -288,11 +284,11 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
         // SmTess aims outer normals at infinity. For material islands in
         // enclosed cavities the outward side is a bounded void instead.
         const auto up = original->first->GetUpwardFaceuse()->GetRegion();
-        const bool reverse = !triangles_only && !up->IsInfiniteRegion() && up->IsVoid();
+        const bool reverse = use != SurfaceUse::Partition && !up->IsInfiniteRegion() && up->IsVoid();
         if (reverse) std::swap(ids[1], ids[2]);
         indices.push_back(ids);
         source_faces.push_back(original->second);
-        if (!triangles_only)
+        if (use == SurfaceUse::Display)
         {
             auto normal = xyz(triangle->GetNormal(TRUE, FALSE));
             if (reverse) for (auto& coord : normal) coord = -coord;
@@ -303,6 +299,21 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
     result["points"] = points;
     result["triangles"] = indices;
     result["triangle_face_ids"] = source_faces;
+    if (use == SurfaceUse::Display) result["face_normals"] = normals;
+    return result;
+}
+
+py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
+              std::vector<SmVertex*>* ordered_vertices = nullptr, bool triangles_only = false)
+{
+    SmTArray<SmFace*> faces;
+    check(SmApiGetFaces(brep, faces), "SmApiGetFaces");
+    SmTessellationParams parameters;
+    parameters.dChordHeightTol = .01;
+    parameters.dCurveAngleTolDeg = 15;
+    parameters.dSurfaceAngleTolDeg = 15;
+    auto result = tessellate(brep, faces, parameters,
+                             triangles_only ? SurfaceUse::Partition : SurfaceUse::Display);
     if (triangles_only) return result;
     SmTArray<SmPoint3d> edge_points;
     SmTArray<ULONG> counts;
@@ -320,7 +331,6 @@ py::dict mesh(SmBrep* brep, SmTArray<SmEdge*>* ordered_edges = nullptr,
             boundary.push_back(xyz(edge_points[offset++]));
         boundaries.append(py::cast(boundary));
     }
-    result["face_normals"] = normals;
     result["edges"] = boundaries;
     edge_metadata(result, source_edges, ordered_vertices);
     return result; // All arrays are copies; no borrowed native pointers escape.
@@ -369,6 +379,7 @@ PYBIND11_MODULE(_watcad_native, m)
         .def(py::init<>())
         .def_property_readonly("ready", &MeasureContext::ready)
         .def("sheet_support", &MeasureContext::sheet_support, py::arg("owner"))
+        .def("analysis_surface", &MeasureContext::analysis_surface, py::arg("owner"), py::arg("size_mm"))
         .def("solve_pairs", &MeasureContext::solve_pairs, py::arg("requests"));
     m.def("evaluate_document", &evaluate_document, py::arg("features"), py::arg("sketches"),
           py::arg("resolve_dressup") = py::none(), py::arg("export_bodies") = py::tuple(),

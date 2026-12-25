@@ -242,8 +242,9 @@ def test_context_menu_and_hidden_sketch_on_moving_support(window):
     item.parent().setExpanded(True)
     tree.customContextMenuRequested.emit(tree.visualItemRect(item).center())
     menu = tree.findChild(QMenu)
-    assert menu.actions()[0].text() == "Show"
-    menu.actions()[0].trigger()
+    show, = (action for action in menu.actions() if action.text() == "Show")
+    assert show.isEnabled()
+    show.trigger()
     menu.close()
     assert layer.actors[sid].bounds[4] == pytest.approx(10)
     pad = window.history.document.features[0]

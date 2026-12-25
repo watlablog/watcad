@@ -74,6 +74,12 @@
 |---|---|
 | 30　<img src="assets/icons/assembly-product.png" alt="Assembly Design" width="26"> <img src="assets/icons/assembly-fix.png" alt="Fix" width="26"> [Assembly Design](manual/assembly.md) | 4 穴プレートにボルトを 4 本取り付ける。組立の階層を作り、拘束と参照を更新して保存する |
 
+## 部品の変形と応力を調べる
+
+| 章 | 目的 |
+|---|---|
+| 31　[PartBody の線形静解析](manual/simulation.md) | 梁理論と比較する、自作部品の面を固定して荷重を加える、PyVista で結果を回転する |
+
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。
 

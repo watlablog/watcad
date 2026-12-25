@@ -10,7 +10,7 @@ Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソ�
 共通の作図関数で穴を計測し、別の Body に簡易ボルトを作るなどの操作ができます。
 AI による部品の変更は 3D プレビューで確認し、Apply で確定します。
 [材料を設定](docs/manual/materials.md)すると、部品の質量や慣性を比較できます。
-次に予定している静解析と `.watSim` の設計は [WATCAD の全体構想](docs/architecture.md) にまとめています。
+[PartBody の静解析](docs/manual/simulation.md)では、荷重を受けた部品の変形・応力を 3D で確認できます。解析文書 `.watSim` とワークベンチの計画は [WATCAD の全体構想](docs/architecture.md) にまとめています。
 
 [![WATCADのAssembly Designで開いた冷却ファン。7枚の羽根を持つ羽根車とフレームを、4本のねじでL字ブラケットに取り付けた組立](docs/assets/screenshots/cooling-fan.jpg)](docs/manual/samples.md)
 
@@ -68,6 +68,19 @@ uv sync --locked --extra gui --reinstall-package watcad
 | `Impeller.1` を選んで [Manipulation](docs/manual/samples.md#羽根車だけを回す) で回転。部品を開き [Circular Pattern](docs/manual/circular-pattern.md) で羽根を増減できます。 | 4 穴プレートとボルトの組立です。[Fix・Coincidence・Contact](docs/manual/assembly.md) を順に試せます。 |
 
 組立の初回保存で、新しいフォルダに `.watProduct` と参照部品がまとまります。[サンプル一覧と保存方法](docs/manual/samples.md)
+
+## 静解析を試す（任意）
+
+SS400 の片持ち梁を 100 N で曲げ、3 段階のメッシュで理論値と比較します。4 穴プレートで円筒面への荷重配分も検証します。上の初回ビルド後、WATCAD を閉じて実行します。
+
+```sh
+uv sync --locked --extra gui --extra sim --reinstall-package watcad
+.venv/bin/watcad sim verify --output .local/verification
+.venv/bin/watcad sim view .local/verification/fine
+```
+
+初回の検証レポートは `.local/verification/report.html` です。再実行時は表示された新しい出力先を使ってください。
+**Help > Samples > Parts > Cantilever Beam** から梁を編集できます。[自作の部品に荷重を設定する手順と Python API](docs/manual/simulation.md)
 
 ## 最初の操作
 

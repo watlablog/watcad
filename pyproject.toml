@@ -14,6 +14,7 @@ dependencies = ["numpy>=2,<3", "matplotlib>=3.9,<4", "scipy>=1.16,<2"]
 watcad = "watcad.cli:main"
 
 [project.optional-dependencies]
+sim = ["gmsh==4.15.2", "scikit-fem>=11,<13"]
 gui = [
     "pyside6>=6.8,<7",
     "pyjwt[crypto]>=2.10,<3",
