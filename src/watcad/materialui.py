@@ -32,7 +32,7 @@ def _fields(material):
 
 
 class MaterialDialog(QDialog):
-    def __init__(self, window, document):
+    def __init__(self, window, document, *, scope="All bodies"):
         super().__init__(window)
         self.setWindowTitle("Apply Material")
         self.setWindowIcon(material_icon())
@@ -49,7 +49,7 @@ class MaterialDialog(QDialog):
         font.setBold(True)
         target.setFont(font)
         heading.addWidget(target, 1)
-        heading.addWidget(QLabel("All bodies"))
+        heading.addWidget(QLabel(scope))
         layout.addLayout(heading)
         columns = QHBoxLayout()
         layout.addLayout(columns)
@@ -64,6 +64,7 @@ class MaterialDialog(QDialog):
 
         properties = QGroupBox("Material Properties")
         columns.addWidget(properties, 1)
+        self.panes = library, properties
         details = QVBoxLayout(properties)
         form = QFormLayout()
         details.addLayout(form)

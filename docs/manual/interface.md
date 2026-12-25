@@ -8,7 +8,7 @@
 
 図は標準サンプルに丸みを付けた [Plate R1.watPart](../m24/Plate%20R1.watPart) です。標準サンプルの最後の加工は `Pocket.1` です。
 
-部品では **Part Design**、組立では [Assembly Design](assembly.md) のツールが表示されます。`Start` メニューまたは右上のアイコンから切り替えられます。組立で部品を 1 つ選び `Part Design` に切り替えると、その部品を開いて加工できます。
+部品設計には **Part Design**、組立には [Assembly Design](assembly.md)、部品の静解析には [Simulation](simulation-workbench.md) を使います。`Start` メニューまたは右上のアイコンから切り替えられます。組立で部品を 1 つ選び `Part Design` に切り替えると、その部品を開いて加工できます。`Simulation` には部品のタブから視点を保ったまま移れます。
 
 ## 作業場所を見つける
 

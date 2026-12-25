@@ -448,7 +448,8 @@ class SketchDisplay(QObject):
 
     def eventFilter(self, obj, event):
         window = self.window
-        if self.view is not window.viewport or window.busy or window.state not in ("Idle", "FeatureDefinition"):
+        if (self.view is not window.viewport or getattr(self.view, "sim_scene", None)
+                or window.busy or window.state not in ("Idle", "FeatureDefinition")):
             return False
         kind = event.type()
         if (kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Space

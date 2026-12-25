@@ -8,9 +8,9 @@
 
 ## 片持ち梁のたわみを調べる
 
-**Parts** を下にスクロールして **Cantilever Beam** を開きます。長さ 200 mm、幅 20 mm、高さ 10 mm の部品で、材料は SS400 です。**Sketch.1** の寸法または **Pad.1** の長さを編集し、**File > Save As** で保存すると、[静解析](simulation.md)で寸法による違いを確認できます。
+**Parts** を下にスクロールして **Cantilever Beam** を開きます。長さ 200 mm、幅 20 mm、高さ 10 mm の部品で、材料は SS400 です。**Start > Simulation** に切り替えると、保存前でも [片持ち梁の静解析](simulation-workbench.md) を始められます。
 
-[![SS400 の片持ち梁](../../src/watcad/assets/samples/basics/Cantilever%20Beam.png)](simulation.md)
+[![SS400 の片持ち梁](../../src/watcad/assets/samples/basics/Cantilever%20Beam.png)](simulation-workbench.md)
 
 ## 冷却ファンを調べる
 

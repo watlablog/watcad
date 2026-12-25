@@ -1,6 +1,6 @@
 # WATCAD
 
-WATCAD は、機械部品を作り、組み立てる 3D CAD です。
+WATCAD は、機械部品の設計・組立・静解析ができる 3D CAD です。
 Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソリッドやサーフェスを生成します。
 **Part Design** では、スケッチや ShapeSet の曲線から部品を作り、寸法や加工履歴を `.watPart` に保存します。
 **Assembly Design** では、複数の部品を参照し、軸や面を合わせて配置します。
@@ -10,7 +10,7 @@ Python で操作画面と履歴を管理し、NVIDIA USD BRep の SMLib でソ�
 共通の作図関数で穴を計測し、別の Body に簡易ボルトを作るなどの操作ができます。
 AI による部品の変更は 3D プレビューで確認し、Apply で確定します。
 [材料を設定](docs/manual/materials.md)すると、部品の質量や慣性を比較できます。
-[PartBody の静解析](docs/manual/simulation.md)では、荷重を受けた部品の変形・応力を 3D で確認できます。解析文書 `.watSim` とワークベンチの計画は [WATCAD の全体構想](docs/architecture.md) にまとめています。
+**[Simulation](docs/manual/simulation-workbench.md)** では、同じ部品に材料や荷重の異なる解析ケースを作り、変位と応力を比較できます。条件と計算結果は部品を参照する `.watSim` に保存します。[WATCAD の全体構想](docs/architecture.md)
 
 [![WATCADのAssembly Designで開いた冷却ファン。7枚の羽根を持つ羽根車とフレームを、4本のねじでL字ブラケットに取り付けた組立](docs/assets/screenshots/cooling-fan.jpg)](docs/manual/samples.md)
 
@@ -71,16 +71,24 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 ## 静解析を試す（任意）
 
-SS400 の片持ち梁を 100 N で曲げ、3 段階のメッシュで理論値と比較します。4 穴プレートで円筒面への荷重配分も検証します。上の初回ビルド後、WATCAD を閉じて実行します。
+上の初回ビルド後、WATCAD を閉じて解析用の依存パッケージを追加します。次回からは 2 行目で起動できます。
 
 ```sh
 uv sync --locked --extra gui --extra sim --reinstall-package watcad
+.venv/bin/watcad view
+```
+
+**Help > Samples > Parts > Cantilever Beam** で梁を開き、**Start > Simulation** に切り替えて **Insert > Static Analysis** を選びます。[画面から片持ち梁と 4 穴プレートを解析する](docs/manual/simulation-workbench.md)
+
+梁の先端に 100 N を加えたときのたわみと、4 穴プレートの荷重配分を自動検証するには次を実行します。
+
+```sh
 .venv/bin/watcad sim verify --output .local/verification
 .venv/bin/watcad sim view .local/verification/fine
 ```
 
 初回の検証レポートは `.local/verification/report.html` です。再実行時は表示された新しい出力先を使ってください。
-**Help > Samples > Parts > Cantilever Beam** から梁を編集できます。[自作の部品に荷重を設定する手順と Python API](docs/manual/simulation.md)
+[理論値との比較・コマンド操作・Python API](docs/manual/simulation.md)
 
 ## 最初の操作
 

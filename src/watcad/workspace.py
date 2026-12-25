@@ -46,6 +46,7 @@ class DocumentWorkspace(QObject):
         self.selection_text = "No selection"
         self.notice = (None, False, False)
         self.dialogs = []
+        self.simulation = None
 
     tree_class = SpecificationTree
 
@@ -61,8 +62,15 @@ class DocumentWorkspace(QObject):
         return path.name if path else self.history.document.name
 
     @property
+    def dirty(self):
+        return self.history.dirty or bool(self.simulation and self.simulation.doc.dirty)
+
+    @property
     def label(self):
-        return self.name + (" *" if self.history.dirty else "")
+        name = self.name
+        if self.simulation:
+            name += " / " + self.simulation.name
+        return name + (" *" if self.dirty else "")
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Resize:
@@ -71,6 +79,9 @@ class DocumentWorkspace(QObject):
 
     def layout_tree(self):
         width, height = self.viewport.width(), self.viewport.height()
+        if self.simulation and self.simulation.active:
+            self.simulation.layout()
+            return
         self.tree.setGeometry(12, 12, max(1, min(width - 24, 290, max(170, int(width * .3)))),
                               max(1, height - 24))
         self.tree.raise_()
@@ -99,7 +110,7 @@ class PartWorkspace(DocumentWorkspace):
         view.navigation_mode_changed.connect(self._active(w._navigation_hint))
         view.standard_view_changed.connect(self._active(w._sync_standard_view))
         view.render_style_changed.connect(self._active(w.set_render_style))
-        view.context_clicked.connect(self._active(w.appearance.context_menu))
+        view.context_clicked.connect(self._active(lambda *args: None if w.active_simulation else w.appearance.context_menu(*args)))
         view.installEventFilter(self)
 
     def _measure_tree_pick(self, item, column):
@@ -131,6 +142,8 @@ class PartWorkspace(DocumentWorkspace):
 
     def dispose(self):
         self.part_tree.refresh_timer.stop()
+        if self.simulation:
+            self.simulation.dispose()
         for dialog in tuple(self.dialogs):
             dialog.close()
         self.viewport.removeEventFilter(self.window)

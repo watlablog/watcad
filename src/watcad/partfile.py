@@ -64,13 +64,18 @@ def _decode(record):
     return doc
 
 
-def save_candidate(history, path: Path, view_state, expected):
+def prepare_candidate(history, path: Path, view_state):
     """Run off the UI thread with editing suspended. The caller publishes the new identity."""
     record = prepare_save(history, path, view_state)
     doc = _decode(record)
     if encode_document(doc) != (record["model"], record["appearance"]):
         raise ValueError("Part definitions changed during the file format check.")
     check_rebuild(doc, history.snapshot, record["validation"])
+    return record
+
+
+def save_candidate(history, path: Path, view_state, expected):
+    record = prepare_candidate(history, path, view_state)
     stamp = write_part(path, record, expected)
     return record, stamp
 

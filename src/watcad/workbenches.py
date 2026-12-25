@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QMenu, QToolBar, QToolButton, QWidget, QSizePolicy
 from .assemblyicons import icon
 from .assemblyui import AssemblyControls
 from .product import ProductHistory
+from .sim.controls import SimulationTools, sim_icon
 
 
 class Workbenches:
@@ -13,6 +14,7 @@ class Workbenches:
         self.w = w
         self.callers = {}
         self.product_mode = False
+        self.current = "Part Design"
         self.insert = menus["Insert"]
         self.part_actions = self.insert.actions()
         self.add_child = w._action("New Product", lambda: w.active_product.new_child())
@@ -20,6 +22,7 @@ class Workbenches:
         self.insert_component = w._action("Existing Component…", lambda: w.active_product.insert())
         self.insert_component.setIcon(icon("Part"))
         w.assembly = AssemblyControls(w)
+        w.simulation_tools = SimulationTools(w)
         self.update_action = w.view_toolbar.addWidget(w.assembly.update_button)
         self.update_action.setVisible(False)
         w.assembly.set_active(False)
@@ -36,9 +39,9 @@ class Workbenches:
         self.menu = QMenu(self.button)
         self.button.setMenu(self.menu)
         self.actions = {}
-        for kind in ("Part Design", "Assembly Design"):
+        for kind in ("Part Design", "Assembly Design", "Simulation"):
             action = w._action(kind, lambda k=kind: self.switch(k))
-            action.setIcon(icon(kind))
+            action.setIcon(sim_icon(kind) if kind == "Simulation" else icon(kind))
             action.setCheckable(True)
             menus["Start"].addAction(action)
             self.menu.addAction(action)
@@ -48,21 +51,28 @@ class Workbenches:
     def set_active(self, product):
         w = self.w
         active = "Assembly Design" if product else "Part Design"
-        if self.product_mode != product:
+        simulation = w.active_simulation
+        if simulation:
+            active = "Simulation"
+        part = active == "Part Design"
+        if self.current != active:
+            self.current = active
             self.product_mode = product
             for action in self.insert.actions():
                 self.insert.removeAction(action)
-            self.insert.addActions([self.add_child, self.insert_component] if product else self.part_actions)
-            w.part_toolbar.setVisible(not product)
-            w.appearance.toolbar.setVisible(not product)
+            self.insert.addActions([self.add_child, self.insert_component] if product
+                                   else w.simulation_tools.insert if simulation else self.part_actions)
+            w.simulation_tools.set_visible(bool(simulation))
+            w.part_toolbar.setVisible(part)
+            w.appearance.toolbar.setVisible(part)
             w.assembly.set_active(product)
             self.update_action.setVisible(product)
-            w.material_action.setVisible(not product)
+            w.material_action.setVisible(part)
             for action in w.measure_actions.values():
-                action.setVisible(not product)
+                action.setVisible(part)
         if w.state != "Sketcher":
             w.workbench.setText(f"  {active}  ")
-        self.button.setIcon(icon(active))
+        self.button.setIcon(sim_icon(active) if simulation else icon(active))
         self.button.setToolTip(active)
         self.button.setAccessibleName(active)
         for kind, action in self.actions.items():
@@ -74,6 +84,15 @@ class Workbenches:
 
     def switch(self, kind):
         w = self.w
+        if not w.can_switch():
+            return
+        if kind == "Simulation":
+            w.simulation_tools.enter()
+            self.set_active(bool(w.active_product))
+            return
+        if kind == "Part Design" and w.active_simulation:
+            w.active_simulation.leave()
+            return
         product = kind == "Assembly Design"
         self.set_active(bool(w.active_product))
         if not w.can_switch() or w.history and product == bool(w.active_product):
@@ -87,5 +106,7 @@ class Workbenches:
         for key in reversed(w.manager._recent):
             if isinstance(w.documents[key].history, ProductHistory) == product:
                 w.activate_document(key)
+                if not product and w.active_simulation:
+                    w.active_simulation.leave()
                 return
         (w.new_product if product else w.new_part)()

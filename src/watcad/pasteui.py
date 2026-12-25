@@ -98,6 +98,10 @@ class BodyCommands:
         return tuple(dict.fromkeys(keys))
 
     def refresh(self):
+        if self.window.active_simulation:
+            for action in (self.copy_action, self.paste_action, self.special_action):
+                action.setEnabled(False)
+            return
         if self.window.active_product:
             self.copy_action.setEnabled(False)
             self.paste_action.setEnabled(bool(self.component and self.window.can_switch()))

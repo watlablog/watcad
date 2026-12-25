@@ -78,7 +78,8 @@
 
 | 章 | 目的 |
 |---|---|
-| 31　[PartBody の線形静解析](manual/simulation.md) | 梁理論と比較する、自作部品の面を固定して荷重を加える、PyVista で結果を回転する |
+| 31　[Simulation で部品を解析する](manual/simulation-workbench.md) | 梁と 4 穴プレートを解析する、条件の異なるケースを比較する、`.watSim` を保存して開き直す |
+| 32　[線形静解析の自動検証と Python API](manual/simulation.md) | 梁理論と計算結果を比較する、面グループと条件を JSON で再利用する、コマンドや Python から計算する |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
 手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。

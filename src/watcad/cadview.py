@@ -22,6 +22,7 @@ class CADViewport(Viewport):
     sketch_pointer = Signal(str, float, float, bool)
 
     def __init__(self, parent=None):
+        self.sim_scene = None
         self.sketch_frame = None
         self.geometry_layer = None
         self.sketch_revealed = set()
@@ -91,9 +92,13 @@ class CADViewport(Viewport):
         super()._apply_selection(selections)
 
     def pick_surface(self, x, y):
-        return super().pick_surface(x, y) if self.data is not None else None
+        if self.sim_scene is not None or self.data is not None:
+            return super().pick_surface(x, y)
+        return None
 
     def fit(self):
+        if self.sim_scene is not None:
+            return super().fit()
         self.cancel_navigation()
         if self.preselection:
             self.preselection.clear()
@@ -129,6 +134,8 @@ class CADViewport(Viewport):
         super().reset_clipping_range([r.ComputeVisiblePropBounds() for r in (layer, wire) if r and r.GetDraw()])
 
     def dispose(self):
+        if self.sim_scene is not None:
+            self.sim_scene.clear()
         if self.geometry_layer and not self._disposed:
             self.geometry_layer.clear()
             self.render_window.RemoveRenderer(self.geometry_layer.wire)
@@ -176,6 +183,9 @@ class CADViewport(Viewport):
 
     def redraw(self):
         super().redraw()
+        if self.sim_scene is not None:
+            self.sim_scene.overlay.update()
+            return
         if hasattr(self, "measure_layer") and self.measure_layer.isVisible():
             self.measure_layer.update()
         editor = self.sketch_editor
@@ -203,6 +213,8 @@ class CADViewport(Viewport):
         self.sketch_editor.feedback()
 
     def pivot_at(self, x, y):
+        if self.sim_scene is not None:
+            return super().pivot_at(x, y)
         if self.sketch_editor is None:
             if self.geometry_layer and (hit := self.geometry_layer.pick(x, y)):
                 return np.asarray(hit[1], float)
@@ -233,6 +245,8 @@ class CADViewport(Viewport):
         return next((name for name, actor in self.datums.items() if actor == picker.GetActor()), None)
 
     def _toggle_click(self, event, control):
+        if self.sim_scene is not None:
+            return False
         if self.preselection is None or self.preselection.window.state not in ("Idle", "Measuring"):
             return False
         if event.button() == Qt.MouseButton.LeftButton:
@@ -242,6 +256,9 @@ class CADViewport(Viewport):
                 and bool(event.modifiers() & control) and not event.modifiers() & Qt.KeyboardModifier.AltModifier)
 
     def select_at(self, x, y, *, toggle=False):
+        if self.sim_scene is not None:
+            self.sim_scene.click(x, y)
+            return
         if self.sketch_editor is not None:
             # An empty Select press can become either a click or an orbit.
             # Only release without dragging clears the sketch selection.

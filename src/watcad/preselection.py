@@ -282,7 +282,7 @@ class Preselection(QObject):
         return True
 
     def eventFilter(self, obj, event):
-        if self.view is not self.window.viewport:
+        if self.view is not self.window.viewport or getattr(self.view, "sim_scene", None):
             return False
         kind = event.type()
         if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.Leave,

@@ -1,9 +1,9 @@
-[操作マニュアル](../README.md) · [材料](materials.md) · [サンプル](samples.md) · [全体構想](../architecture.md)
+[操作マニュアル](../README.md) · [Simulation の画面操作](simulation-workbench.md) · [材料](materials.md) · [全体構想](../architecture.md)
 
-# PartBody の線形静解析
+# PartBody の線形静解析をコマンドと Python で実行する
 
 SS400 の梁の端を固定し、反対の端に 100 N を加えると、先端はどのくらいたわむでしょうか。
-ここではサンプルを計算し、理論値と照合してから、自分の部品で固定面や荷重面を選んでみます。
+ここではサンプルを計算し、理論値と照合してから、自分の部品で固定面や荷重面を選んでみます。WATCAD の画面で試すには [Simulation のチュートリアル](simulation-workbench.md)を開いてください。
 
 ![PyVista で表示した 5 mm メッシュのミーゼス応力と変形前の梁](../assets/simulation/sim-mises.png)
 
@@ -88,6 +88,8 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 
 ### 寸法変更と保存済みの結果
 
+- [Simulation](simulation-workbench.md) の **Tools > Export Study JSON…** で書き出した条件を、参照先の `.watPart` と一緒に `sim solve` に渡せます。結果を画面から書き出す **Export Results…** の出力先も `sim view` で開けます。
+
 - 同じ部品を編集して上書き保存したら、同じ JSON で再計算できます。加工履歴から一意に対応する面を探し、重心や面積の変化を報告します。分割や消失で特定できなければ、再度 `inspect` で面を選んでください。**Save As** で作った別 ID の部品も新しいひな型が必要です。
 - 表示・非表示と作図先にかかわらず、PartBody の最終形状に残ったすべての立体を計算します。ブーリアンの工具 Body や独立した追加 Body は含みません。接続していない立体は個別に支持してください。
 - 結果フォルダの `study.json` は使用条件、`summary.json` は実際の材料・品質・版・時間・数値、`mesh.npz` と `results.npz` は配列です。`solver.log` に進捗が残ります。フォルダ全体を移動すれば、元の Part がなくても `sim view` で表示できます。
@@ -116,6 +118,21 @@ result.show()
 ```
 
 `sim.StaticStudy.load(part, "study.json")` で条件を再利用できます。`study.displacement(...)`、`study.pressure(...)`、`study.gravity(...)` は上の JSON と同じ単位です。`sim.load_result(folder)` で再読込します。`result.arrays["nodes"]` と `result.arrays["displacement_mm"]` は中間節点を含む節点順、`result.arrays["stress_MPa"]` は各四面体の重心における xx、yy、zz、xy、yz、zx の順です。
+
+### ケースを複製して荷重を半分にする
+
+上の `part` と `study` を使って、[画面での A/B 比較](simulation-workbench.md#3-荷重を変えて-ab-で比較する)と同じ 2 ケースを用意します。次のコードは条件だけを編集し、元の部品や計算結果は変更しません。
+
+```python
+doc = sim.SimulationDocument(part.history)
+first = doc.import_study(study.to_dict())
+second = doc.add_case(copy_id=first["id"])
+second["loads"][0]["vector_N"][2] = -50.0
+doc.commit()
+doc.study(second).save("half-load.json")
+```
+
+`doc.commit()` は条件の編集を確定し、`doc.undo()` と `doc.redo()` で戻したりやり直したりできるようにします。`half-load.json` は `sim solve` に渡せます。画面から取り込む場合は同じ部品 ID の `.watPart` で **Tools > Import Study JSON…** を使います。**Help > Samples** が作る独立コピーには別の ID が付きます。
 
 ## 5. 梁理論との比較
 
@@ -150,4 +167,4 @@ Apple Silicon Mac で [Gmsh](https://gmsh.info/doc/texinfo/gmsh.html#x2) 4.15.2 
 - **Under-constrained** は立体が自由に移動・回転できる状態です。対象の立体に不足する拘束を加えます。**Conflicting displacements** は同じ節点に異なる変位を与えています。面の共有辺も確認します。
 - 体積差が 1% を超える、各面の面積差が 2% を超える、要素が反転するなどの品質異常では、可能なら表面だけを 1 回細分化して再検査します。再試行時の表面目標寸法は `summary.json` の `quality.surface_size_mm` に残ります。
 - 直接法のメモリ消費を抑えるため、この段階では分割前に形状の規模を確認し、18 万自由度を超える求解は停止します。目標メッシュ寸法を大きくして再計算してください。実際のメモリ使用量は要素の接続関係にも依存します。
-- `Simulation` ワークベンチ、`.watSim`、組立解析は[次段階の計画](../architecture.md)です。
+- 組立の部品間で荷重を伝える接触や結合は[今後の開発項目](../architecture.md)です。

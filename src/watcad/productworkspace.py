@@ -490,7 +490,8 @@ class ProductWorkspace(DocumentWorkspace):
         for key, part in w.documents.items():
             if history_key(part.history) == link_key(node):
                 w.benches.callers[key] = self.key
-                w.activate_document(key)
+                if w.activate_document(key) and w.active_simulation:
+                    w.active_simulation.leave()
                 return
         if node["path"]:
             if ident in self.resolved.errors and (ident, ()) not in self.resolved.sources:

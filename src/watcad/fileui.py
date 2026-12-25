@@ -22,8 +22,9 @@ from .storage import inspect_path
 
 PART_FILTER = "WATCAD Part (*.watPart *.watpart *.WATPART)"
 PRODUCT_FILTER = "WATCAD Product (*.watProduct *.watproduct *.WATPRODUCT)"
-DOCUMENT_FILTER = ("WATCAD (*.watPart *.watpart *.WATPART *.watProduct *.watproduct *.WATPRODUCT);;"
-                   + PART_FILTER + ";;" + PRODUCT_FILTER)
+SIM_FILTER = "WATCAD Simulation (*.watSim *.watsim *.WATSIM)"
+DOCUMENT_FILTER = ("WATCAD (*.watPart *.watpart *.WATPART *.watProduct *.watproduct *.WATPRODUCT "
+                   "*.watSim *.watsim *.WATSIM);;" + PART_FILTER + ";;" + PRODUCT_FILTER + ";;" + SIM_FILTER)
 BUTTON = QMessageBox.StandardButton
 
 
@@ -114,9 +115,10 @@ class PartFiles:
         w = self.window
         if not self._discard_draft():
             return False
-        if not w.history or not w.history.dirty:
+        if not w.history or not w.manager.active.dirty:
             return True
-        name = w.history.session.path or w.history.document.name
+        ws = w.manager.active
+        name = ws.label.rstrip(" *") if ws.simulation else w.history.session.path or w.history.document.name
         answer = QMessageBox.question(w, "Unsaved changes", f"<p>Save changes to “{escape(str(name))}”?</p>",
                                       BUTTON.Save | BUTTON.Discard | BUTTON.Cancel, BUTTON.Save)
         return answer if answer == BUTTON.Save else answer == BUTTON.Discard
@@ -133,6 +135,8 @@ class PartFiles:
             history = self.window.documents[key].history
             path = history.session.path
             label = f"{path.name}  —  {path.parent}" if path else history.document.name
+            if self.window.documents[key].simulation:
+                label = self.window.documents[key].label
             item = QListWidgetItem(label, parts)
             item.setToolTip(str(path) if path else label)
             item.setCheckState(Qt.CheckState.Checked)
@@ -182,7 +186,7 @@ class PartFiles:
             return True
         if len(keys) > 1 and not self._discard_draft():
             return False
-        dirty = [key for key in keys if w.documents[key].history.dirty]
+        dirty = [key for key in keys if w.documents[key].dirty]
         if len(dirty) > 1:
             to_save = self.confirm_modified(dirty)
             if to_save is None:
@@ -220,7 +224,7 @@ class PartFiles:
                 if exiting:
                     w.close()
                 return
-            if not w.documents[key].history.dirty:
+            if not w.documents[key].dirty:
                 save_next()
                 return
             if key != w.active_key and not w.activate_document(key):
@@ -275,6 +279,8 @@ class PartFiles:
         """An open path stays reserved, even after an external replacement."""
         for key, part in self.window.documents.items():
             current = part.history.session.path
+            if path.suffix.lower() == ".watsim":
+                current = part.simulation.doc.path if part.simulation else None
             if current is None or key == exclude:
                 continue
             if current == path:
@@ -312,16 +318,24 @@ class PartFiles:
             for index, path in pending:
                 w.statusBar().showMessage(f"Opening {index} of {len(paths)} — {path.name}…")
                 try:
-                    if path.suffix.lower() not in (".watpart", ".watproduct") or path.is_symlink():
-                        raise ValueError("Select an original .watPart or .watProduct file.")
+                    if path.suffix.lower() not in (".watpart", ".watproduct", ".watsim") or path.is_symlink():
+                        raise ValueError("Select an original .watPart, .watProduct or .watSim file.")
                     existing = self._existing(path)
                 except (OSError, ValueError) as error:
                     errors.append(f"{path.name} — {error}")
                     continue
                 if existing is not None:
                     w.activate_document(existing)
+                    if path.suffix.lower() == ".watsim":
+                        try:
+                            w.manager.active.simulation.enter()
+                        except ValueError as exc:
+                            errors.append(f"{path.name} — {exc}")
                     continue
-                if samples.bundled(path):
+                if path.suffix.lower() == ".watsim":
+                    from .sim.files import open_analysis
+                    open_analysis(self, path, load_next, errors)
+                elif samples.bundled(path):
                     w.kernel.read_components([path], {}, partial(sample_loaded, path))
                 elif path.suffix.lower() == ".watproduct":
                     w.kernel.read_components([path], {}, partial(product_loaded, path))
@@ -409,6 +423,10 @@ class PartFiles:
         part = w.documents[key]
         history = part.history
         product = isinstance(history, ProductHistory)
+        if part.simulation:
+            from .sim.files import save_analysis
+            save_analysis(self, part, save_as, after, suggested_name, done)
+            return
         if product and self._save_references(part, save_as, after, done):
             return
         if product and self._bundle(part):
@@ -612,7 +630,7 @@ class PartFiles:
 
     def confirm_replace(self, path):
         box = QMessageBox(self.window)
-        kind = "Product" if self.window.active_product else "Part"
+        kind = "Simulation" if path.suffix.lower() == ".watsim" else "Product" if self.window.active_product else "Part"
         box.setWindowTitle("Replace " + kind)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)

@@ -270,7 +270,7 @@ class ModelBridge(QObject):
 
     def revision(self):
         w = self.window
-        return (_stamp(w), _selection(w), self._editing_context()) if w.history and not w.active_product else None
+        return (_stamp(w), _selection(w), self._editing_context()) if w.history and not w.active_product and not w.active_simulation else None
 
     @property
     def tab_count(self):
@@ -299,7 +299,7 @@ class ModelBridge(QObject):
         self.window.statusBar().showMessage("Revising proposal…")
 
     def targets(self):
-        if self.window.active_product:
+        if self.window.active_product or self.window.active_simulation:
             return []
         targets = [("new", "New Part")]
         if self.window.history:
@@ -308,7 +308,7 @@ class ModelBridge(QObject):
 
     def context(self, key):
         w = self.window
-        if w.active_product or not key or key not in ("new", self._key()):
+        if w.active_product or w.active_simulation or not key or key not in ("new", self._key()):
             raise ValueError("Choose the active Part again.")
         try:
             data = (dict(target="new", units="mm, deg", body="b0", selection=[]) if key == "new" else
@@ -331,7 +331,7 @@ class ModelBridge(QObject):
         w = self.window
         editing = bool(w.panel and not console and not w.busy and not w.files.active and not w.kernel.callback
                        and key == self._key() and self._editing_context())
-        if w.active_product:
+        if w.active_product or w.active_simulation:
             raise ValueError("Switch to Part Design to use Model or Python Console.")
         if self.task or not (w.can_switch() or editing):
             raise ValueError("Finish the current command before starting a modeling operation.")

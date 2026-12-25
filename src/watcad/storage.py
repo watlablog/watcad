@@ -402,7 +402,7 @@ def _publish(temp, path, expected, kind):
         original = os.fstat(stream.fileno())
         if not original.st_mode & 0o222:
             raise StorageError(f"This {kind.lower()} is read-only. Choose Save As.")
-        if original.st_size > MAX_BYTES or hashlib.file_digest(stream, "sha256").hexdigest() != expected.digest:
+        if (kind != "Sim" and original.st_size > MAX_BYTES) or hashlib.file_digest(stream, "sha256").hexdigest() != expected.digest:
             raise StorageError(conflict)
         temp.chmod(stat.S_IMODE(original.st_mode) & 0o777)
         current = path.lstat()

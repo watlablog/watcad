@@ -85,7 +85,7 @@ class AppearanceController:
 
     def _can_edit(self):
         w, editor = self.window, self.editor
-        if not w.history or w.active_product or w.busy or w.state not in ("Idle", "Sketcher"):
+        if not w.history or w.active_product or w.active_simulation or w.busy or w.state not in ("Idle", "Sketcher"):
             return False
         return (not editor or (not editor.solving and editor.input is None
                                and editor.tool != "constraints"))

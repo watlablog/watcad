@@ -61,11 +61,15 @@ class StaticStudy:
         self.changes = []
         self.groups = dict(part.groups)
 
-    def set_mesh(self, size_mm, order=2):
+    @staticmethod
+    def _mesh_size(size_mm, order=2):
         size = _number(size_mm)
-        if size <= 0 or order != 2:
+        if size <= 0 or type(order) is not int or order != 2:
             raise ValueError("Use a positive mesh size in mm and order 2.")
-        self.size_mm = size
+        return size
+
+    def set_mesh(self, size_mm, order=2):
+        self.size_mm = self._mesh_size(size_mm, order)
 
     def _name(self, faces):
         if isinstance(faces, str):
@@ -112,8 +116,8 @@ class StaticStudy:
 
     def save(self, path):
         path = Path(path)
-        if path.suffix.lower() in (".watpart", ".watproduct") or (
-                path.exists() and path.samefile(self.part.path)):
+        if path.suffix.lower() in (".watpart", ".watproduct", ".watsim") or (
+                self.part.path and path.exists() and path.samefile(self.part.path)):
             raise ValueError("Choose a JSON path for the study. CAD documents must be preserved.")
         write_json(path, self.to_dict())
 
@@ -158,4 +162,7 @@ class StaticStudy:
 
     def solve(self, *, progress=print):
         from .run import solve
+        if self.part.path is None or self.part.history.dirty:
+            raise ValueError("Save the Part before running a file-based study, or compute the current "
+                             "Part in the Simulation workbench.")
         return solve(self, progress=progress)

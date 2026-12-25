@@ -110,6 +110,9 @@ class MeasureLayer(QWidget):
 
     def refresh(self):
         w = self.part.window
+        if getattr(self.view, "sim_scene", None):
+            self.hide()
+            return
         if self.view._disposed:
             return
         active = self.part is w.manager.active

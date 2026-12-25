@@ -193,32 +193,100 @@ def _surface(arrays):
     return surface, wire
 
 
+def result_fields(result):
+    a = result.arrays
+    u = a["displacement_mm"]
+    nodal = {
+        "Displacement [mm]": np.linalg.norm(u, axis=1),
+        **{f"U{axis} [mm]": component for axis, component in zip("xyz", u.T)},
+        "Reaction force [N]": np.linalg.norm(a["reaction_N"], axis=1),
+    }
+    stress = {
+        "Von Mises [MPa]": a["von_mises_MPa"],
+        **{f"{name} [MPa]": component for name, component in
+           zip(("σxx", "σyy", "σzz", "τxy", "τyz", "τzx"), a["stress_MPa"].T)},
+    }
+    return {**{name: (values, "node") for name, values in nodal.items()},
+            **{name: (values, "element") for name, values in stress.items()}}
+
+
+class ResultPlot:
+    """Quadratic solution display shared by the CLI and Simulation workbench."""
+
+    def __init__(self, view, result, fields=None):
+        self.view = view
+        self.fields = fields or result_fields(result)
+        self.surface, self.wire = _surface(result.arrays)
+        self.xyz = self.surface.points.copy()
+        self.delta = result.arrays["displacement_mm"][self.surface["node"]]
+        maximum = self.fields["Displacement [mm]"][0].max()
+        span = np.linalg.norm(np.ptp(self.xyz, axis=0))
+        self.auto_scale = max(1, .08 * span / maximum) if maximum else 1
+        self.original = self.view.add_mesh(self.wire.copy(), color="white", opacity=.25, lighting=False,
+                                           pickable=False, reset_camera=False, render=False)
+        self.edges = self.view.add_mesh(self.wire, color="#152838", lighting=False,
+                                        pickable=False, reset_camera=False, render=False)
+        self.edges.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        self.edges.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -2)
+
+    def clear(self):
+        if self.view.scalar_bars:
+            self.view.remove_scalar_bar(render=False)
+        self.view.remove_actor([self.original, self.edges, "contour"], reset_camera=False, render=False)
+        self.view.surface_picker.InitializePickList()
+
+    def plot(self, title, limits=None):
+        if self.view.scalar_bars:
+            self.view.remove_scalar_bar(render=False)
+        self.view.remove_actor("contour", reset_camera=False, render=False)
+        self.surface.point_data.pop("field", None)
+        self.surface.cell_data.pop("field", None)
+        self.surface.set_active_scalars(None)
+        if title == "Mesh":
+            description = "Exterior element edges"
+            style = dict(color="#a8cad9")
+        else:
+            values, association = self.fields[title]
+            low, high = values.min(), values.max()
+            stress = association == "element"
+            mapping = self.surface[association]
+            location = "Element centroids" if stress else "Nodal values"
+            description = f"{location}\nMin   {low:.6g}\nMax  {high:.6g}"
+            if limits is not None:
+                low, high = limits
+            limit = max(abs(low), abs(high))
+            clim = (-limit, limit) if low < 0 else (0, limit or 1)
+            target = self.surface.cell_data if stress else self.surface.point_data
+            target["field"] = values[mapping]
+            self.surface.set_active_scalars("field")
+            # VTK's built-in fonts omit Greek characters on some platforms.
+            legend = title.replace("σ", "Normal stress ").replace("τ", "Shear stress ")
+            style = dict(scalars="field", preference="cell" if stress else "point",
+                         cmap="coolwarm" if low < 0 else "turbo", clim=clim, lighting=False,
+                         scalar_bar_args=dict(title=legend, color="white", vertical=False,
+                                              fmt="%.3g", width=.72, height=.11,
+                                              position_x=.14, position_y=.035))
+        actor = self.view.add_mesh(self.surface, name="contour", reset_camera=False, render=False, **style)
+        self.view.surface_picker.InitializePickList()
+        self.view.surface_picker.AddPickList(actor)
+        return description
+
+    def redraw(self, scale, reference, edges):
+        self.surface.points = self.xyz + scale * self.delta
+        self.wire.points = self.surface.points
+        self.original.visibility = reference
+        self.edges.visibility = edges
+        self.view.redraw()
+
+
 class ResultViewer(_Window):
     def __init__(self, result):
         super().__init__("Static Analysis  ·  Results")
+        self.plot = ResultPlot(self.view, result)
+        self.surface, self.fields = self.plot.surface, self.plot.fields
+        self.original, self.edges = self.plot.original, self.plot.edges
         a = result.arrays
-        self.surface, self.wire = _surface(a)
-        self.xyz = self.surface.points.copy()
-        u = a["displacement_mm"]
-        self.delta = u[self.surface["node"]]
-        nodal = {
-            "Displacement [mm]": np.linalg.norm(u, axis=1),
-            **{f"U{axis} [mm]": component for axis, component in zip("xyz", u.T)},
-            "Reaction force [N]": np.linalg.norm(a["reaction_N"], axis=1),
-        }
-        stress = {
-            "Von Mises [MPa]": a["von_mises_MPa"],
-            **{f"{name} [MPa]": component for name, component in
-               zip(("σxx", "σyy", "σzz", "τxy", "τyz", "τzx"), a["stress_MPa"].T)},
-        }
-        self.fields = {**{name: (values, "node") for name, values in nodal.items()},
-                       **{name: (values, "element") for name, values in stress.items()}}
         self.view.add_axes(interactive=False, viewport=AXES_VIEWPORT, color="white")
-        self.original = self.view.add_mesh(self.wire.copy(), color="white", opacity=.25, lighting=False,
-                                           pickable=False, render=False)
-        self.edges = self.view.add_mesh(self.wire, color="#152838", lighting=False, pickable=False, render=False)
-        self.edges.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-        self.edges.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -2)
         self.label("<b>Result field</b>")
         self.field = QComboBox()
         self.field.addItems([*self.fields, "Mesh"])
@@ -230,9 +298,7 @@ class ResultViewer(_Window):
         self.scale.setRange(0, 1e6)
         self.scale.setSuffix(" ×")
         self.scale.setKeyboardTracking(False)
-        maximum = nodal["Displacement [mm]"].max()
-        span = np.linalg.norm(np.ptp(self.xyz, axis=0))
-        self.scale.setValue(max(1, .08 * span / maximum) if maximum else 1)
+        self.scale.setValue(self.plot.auto_scale)
         self.panel.addWidget(self.scale)
         self.reference = QCheckBox("Show undeformed mesh")
         self.mesh = QCheckBox("Show element edges")
@@ -252,46 +318,13 @@ class ResultViewer(_Window):
         self.view.set_view("iso")
 
     def _plot(self, title):
-        if self.view.scalar_bars:
-            self.view.remove_scalar_bar(render=False)
-        self.view.remove_actor("contour", reset_camera=False, render=False)
-        self.surface.point_data.pop("field", None)
-        self.surface.cell_data.pop("field", None)
-        self.surface.set_active_scalars(None)
         self.mesh.setEnabled(title != "Mesh")
-        if title == "Mesh":
-            self.range_label.setText("Exterior element edges")
-            style = dict(color="#a8cad9")
-        else:
-            values, association = self.fields[title]
-            low, high = values.min(), values.max()
-            stress = association == "element"
-            mapping = self.surface[association]
-            location = "Element centroids" if stress else "Nodal values"
-            self.range_label.setText(f"{location}\nMin   {low:.6g}\nMax  {high:.6g}")
-            limit = max(abs(low), abs(high))
-            clim = (-limit, limit) if low < 0 else (0, limit or 1)
-            target = self.surface.cell_data if stress else self.surface.point_data
-            target["field"] = values[mapping]
-            self.surface.set_active_scalars("field")
-            # VTK's built-in fonts omit Greek characters on some platforms.
-            legend = title.replace("σ", "Normal stress ").replace("τ", "Shear stress ")
-            style = dict(scalars="field", preference="cell" if stress else "point",
-                         cmap="coolwarm" if low < 0 else "turbo", clim=clim, lighting=False,
-                         scalar_bar_args=dict(title=legend, color="white", vertical=False,
-                                              fmt="%.3g", width=.72, height=.11,
-                                              position_x=.14, position_y=.035))
-        actor = self.view.add_mesh(self.surface, name="contour", reset_camera=False, render=False, **style)
-        self.view.surface_picker.InitializePickList()
-        self.view.surface_picker.AddPickList(actor)
+        self.range_label.setText(self.plot.plot(title))
         self._redraw()
 
     def _redraw(self):
-        self.surface.points = self.xyz + self.scale.value() * self.delta
-        self.wire.points = self.surface.points
-        self.original.visibility = self.reference.isChecked()
-        self.edges.visibility = self.mesh.isChecked() or self.field.currentText() == "Mesh"
-        self.view.redraw()
+        self.plot.redraw(self.scale.value(), self.reference.isChecked(),
+                         self.mesh.isChecked() or self.field.currentText() == "Mesh")
 
 
 def show_result(result):

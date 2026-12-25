@@ -158,6 +158,11 @@ class ViewerWindow(QMainWindow):
         return self.manager.active if isinstance(self.history, ProductHistory) else None
 
     @property
+    def active_simulation(self):
+        sim = getattr(self.manager.active, "simulation", None)
+        return sim if sim and sim.active else None
+
+    @property
     def active_key(self):
         return self.manager.active.key if self.manager.active else None
 
@@ -427,10 +432,12 @@ class ViewerWindow(QMainWindow):
             return True
         if (obj is self.viewport and event.type() == QEvent.Type.KeyPress
                 and (self.dressup_command or self.pattern_command or self.boolean_command
-                     or self.measure_command or self.geometry_command)
+                     or self.measure_command or self.geometry_command
+                     or (self.active_simulation and self.active_simulation.editor))
                 and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             if not self.busy and not event.isAutoRepeat():
-                self.panel.ok.click()
+                panel = self.active_simulation.editor if self.active_simulation else self.panel
+                panel.ok.click()
             return True
         if obj is self.viewport and isinstance(self.panel, SketchEditor):
             if self.busy and event.type() == QEvent.Type.MouseButtonDblClick:
@@ -469,7 +476,8 @@ class ViewerWindow(QMainWindow):
 
     def can_switch(self):
         return (self.state == "Idle" and self.panel is None and not self.busy
-                and not self.files.active and not (getattr(self, "assembly", None) and self.assembly.busy))
+                and not self.files.active and not (self.active_simulation and self.active_simulation.editor)
+                and not (getattr(self, "assembly", None) and self.assembly.busy))
 
     def _switch_blocked(self):
         if not self.busy:
@@ -480,7 +488,7 @@ class ViewerWindow(QMainWindow):
         return [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
 
     def dragEnterEvent(self, event):
-        if any(path.suffix.lower() in (".watpart", ".watproduct") for path in self._drop_paths(event)):
+        if any(path.suffix.lower() in (".watpart", ".watproduct", ".watsim") for path in self._drop_paths(event)):
             if self.can_switch():
                 event.setDropAction(Qt.DropAction.CopyAction)
                 event.accept()
@@ -490,7 +498,7 @@ class ViewerWindow(QMainWindow):
 
     def dropEvent(self, event):
         paths = self._drop_paths(event)
-        if self.can_switch() and any(path.suffix.lower() in (".watpart", ".watproduct") for path in paths):
+        if self.can_switch() and any(path.suffix.lower() in (".watpart", ".watproduct", ".watsim") for path in paths):
             event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
             self.files.open_paths(paths)
@@ -500,10 +508,11 @@ class ViewerWindow(QMainWindow):
     def _set_busy(self, busy):
         self.busy = busy
         product = self.active_product
+        sim = self.active_simulation
         self.benches.set_active(bool(product))
         if product:
             self.assembly.refresh()
-        self.console_action.setEnabled(not product and self.can_switch())
+        self.console_action.setEnabled(not product and not sim and self.can_switch())
         self.model_bridge.changed.emit()
         self.workspace.set_locked(not self.can_switch())
         has_document = self.history is not None
@@ -519,13 +528,13 @@ class ViewerWindow(QMainWindow):
             if self.feature_view:
                 self.feature_view.clear_hover()
         available = has_document and not busy
-        idle = self.panel is None and self.state == "Idle" and not product
-        self.material_action.setEnabled(has_document and not product and self.can_switch())
+        idle = self.panel is None and self.state == "Idle" and not product and not sim
+        self.material_action.setEnabled(has_document and not product and not sim and self.can_switch())
         for kind, action in self.measure_actions.items():
             active = self.measure_command is not None and self.measure_command.kind == kind
             action.setEnabled(available and (idle or active))
             highlight_tool(self.view_toolbar.widgetForAction(action), active)
-        if has_document and not product:
+        if has_document and not product and not sim:
             self.manager.active.measure_layer.refresh()
         self.body_action.setEnabled(available and idle)
         self.group_action.setEnabled(available and idle)
@@ -542,12 +551,12 @@ class ViewerWindow(QMainWindow):
             action.setEnabled(self.can_switch())
         for action in (self.save_action, self.save_as_action, self.close_action, self.close_all_action):
             action.setEnabled(has_document and self.can_switch())
-        camera_available = available or (has_document and self.model_bridge.task is not None)
+        camera_available = available or bool(sim and sim.queue) or (has_document and self.model_bridge.task is not None)
         self.fit_action.setEnabled(camera_available)
         for action in (self.tree_action, self.properties_action):
             action.setEnabled(available)
         for palette in (self.standard_palette, self.style_palette):
-            enabled = camera_available if palette is self.standard_palette else available
+            enabled = camera_available if palette is self.standard_palette else available and not sim
             palette.menu_action.setEnabled(enabled)
             palette.opener.setEnabled(enabled)
             for button in palette.buttons.values():
@@ -576,6 +585,7 @@ class ViewerWindow(QMainWindow):
         idle = idle or bool(product and not self.assembly.busy)
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
+        self.simulation_tools.refresh()
         if defining or isinstance(self.panel, GeometryPanel):
             self.panel.set_busy(busy)
 
@@ -708,9 +718,11 @@ class ViewerWindow(QMainWindow):
         part = self.manager.activate(key)
         self._hint = None
         self.selection_label.setText(part.selection_text)
-        self._selection_mode(self.settings.selection_mode)
+        self._selection_mode("face" if self.active_simulation else self.settings.selection_mode)
         self._sync_standard_view(self.viewport.standard_view)
-        if not self.active_product:
+        if self.active_simulation:
+            self.active_simulation.sync_case_label()
+        elif not self.active_product:
             self.part_tree.style_bodies()
         diagnostic, error, visible = part.notice
         self.rebuild_warning.display(diagnostic, error=error, reopen=True)
@@ -744,7 +756,7 @@ class ViewerWindow(QMainWindow):
         self.settings.style = style
         self.style_palette.sync(style)
         for part in self.documents.values():
-            if part.viewport.render_style != style:
+            if not getattr(part.viewport, "sim_scene", None) and part.viewport.render_style != style:
                 part.viewport.set_render_style(style)
 
     @property
@@ -866,6 +878,8 @@ class ViewerWindow(QMainWindow):
             return
         if not self.history:
             text = "Ready"
+        elif self.active_simulation:
+            text = self.active_simulation.prompt()
         elif self.active_product:
             text = self.active_product.prompt()
         elif self.geometry_command and isinstance(self.panel, GeometryPanel):
@@ -973,7 +987,7 @@ class ViewerWindow(QMainWindow):
         if self.state == "Idle":
             self.settings.selection_mode = self.viewport.mode
             for part in self.documents.values():
-                if part.viewport is not self.viewport:
+                if part.viewport is not self.viewport and not getattr(part.viewport, "sim_scene", None):
                     part.viewport.mode = self.viewport.mode
                     part.viewport.set_point_markers(self.viewport.mode == "point")
         self.viewport.cancel_navigation()
@@ -992,7 +1006,7 @@ class ViewerWindow(QMainWindow):
         self._prompt()
 
     def _update_point_markers(self):
-        if self.viewport is not None:
+        if self.viewport is not None and not self.active_simulation:
             if self.measure_command:
                 self.viewport.set_point_markers(self.measure_command.mode == "point")
                 return
@@ -1118,7 +1132,7 @@ class ViewerWindow(QMainWindow):
         self.viewport.redraw()
 
     def _selection_changed(self, selection):
-        if self._syncing or self.boolean_command or self.measure_command or not self.history:
+        if self.active_simulation or self._syncing or self.boolean_command or self.measure_command or not self.history:
             return
         self.part_selection.from_view()
 
@@ -1564,6 +1578,9 @@ class ViewerWindow(QMainWindow):
             return
         if self.files.active or not self.history:
             return
+        if self.active_simulation:
+            self.active_simulation.escape()
+            return
         if self.active_product:
             if self.assembly.busy:
                 self.assembly.cancel()
@@ -1605,6 +1622,8 @@ class ViewerWindow(QMainWindow):
     def undo(self):
         if self.busy or not self.history:
             return
+        if self.active_simulation:
+            return self.active_simulation.history_step(False)
         if self.active_product:
             if self.can_switch() and self.history.undo():
                 self.active_product.changed(restored=True)
@@ -1625,6 +1644,8 @@ class ViewerWindow(QMainWindow):
     def redo(self):
         if self.busy or not self.history:
             return
+        if self.active_simulation:
+            return self.active_simulation.history_step(True)
         if self.active_product:
             if self.can_switch() and self.history.redo():
                 self.active_product.changed(restored=True)
@@ -1656,7 +1677,8 @@ class ViewerWindow(QMainWindow):
         self.preselection.clear()
         self.settings.tree_visible = not self.settings.tree_visible
         for part in self.documents.values():
-            part.tree.setVisible(self.settings.tree_visible)
+            tree = part.simulation.tree if part.simulation and part.simulation.active else part.tree
+            tree.setVisible(self.settings.tree_visible)
 
     def insert_body(self):
         if self.state != "Idle" or self.busy or not self.history:
@@ -1728,6 +1750,8 @@ class ViewerWindow(QMainWindow):
         self.part_tree.set_visibility([("body", body_id)])
 
     def delete_selected(self):
+        if self.active_simulation:
+            return self.active_simulation.delete()
         if self.active_product:
             return self.active_product.delete_selected()
         if not self.history or not self.part_tree.deletable():
@@ -1842,6 +1866,8 @@ class ViewerWindow(QMainWindow):
         dialog.open()
 
     def properties(self, body_id=None):
+        if self.active_simulation:
+            return self.active_simulation.edit()
         if self.active_product:
             return self.active_product.properties()
         if not self.history:
@@ -1904,6 +1930,8 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
+        if self.active_simulation and self.active_simulation.editor:
+            self.active_simulation.editor.reject()
         if self.material_dialog:
             self.material_dialog.reject()
         if not self.files.close_all(exiting=True):

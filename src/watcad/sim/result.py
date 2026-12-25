@@ -40,11 +40,12 @@ class Result:
     def max_von_mises_mpa(self):
         return self.metrics["max_von_mises_mpa"]
 
-    def _write(self, folder):
+    def _write(self, folder, *, include_mesh=True):
         write_json(folder / "summary.json", self.metrics)
         write_json(folder / "study.json", self.study)
         (folder / "solver.log").write_text(self.log, encoding="utf-8")
-        np.savez_compressed(folder / "mesh.npz", **{k: v for k, v in self.mesh.items() if k != "quality"})
+        if include_mesh:
+            np.savez_compressed(folder / "mesh.npz", **{k: v for k, v in self.mesh.items() if k != "quality"})
         np.savez_compressed(folder / "results.npz", **self.arrays)
 
     def save(self, path):
@@ -62,34 +63,61 @@ class Result:
         return show_result(self)
 
 
+def _check(container, name, shape, limit=None):
+    a = container[name]
+    if a.shape != shape or not a.size or a.dtype.kind not in "iuf" or not np.isfinite(a).all():
+        raise ValueError(f"Invalid result array: {name}.")
+    if limit is not None and (a.dtype.kind not in "iu" or a.min() < 0 or a.max() >= limit):
+        raise ValueError(f"Invalid indices in {name}.")
+
+
+def validate_mesh(mesh):
+    """Check a mesh independently of a solution, including mesh-only previews."""
+    n, m, b = (len(mesh[k]) for k in ("points", "tets", "triangles"))
+    _check(mesh, "points", (n, 3))
+    _check(mesh, "tets", (m, 4), n)
+    _check(mesh, "triangles", (b, 3), n)
+    _check(mesh, "face_ids", (b,), 2**31)
+    _check(mesh, "regions", (m,), m)
+    quality = mesh["quality"]
+    count = quality["solid_count"]
+    if (type(count) is not int or not 1 <= count <= m
+            or not np.array_equal(np.unique(mesh["regions"]), np.arange(count))):
+        raise ValueError("Invalid solid regions in the mesh.")
+
+
+def write_mesh(folder, mesh):
+    """Exchange a checked volume mesh with a private worker, without compression."""
+    validate_mesh(mesh)
+    np.savez(folder / "mesh.npz", **{k: v for k, v in mesh.items() if k != "quality"})
+    write_json(folder / "quality.json", mesh["quality"])
+
+
+def read_mesh(folder):
+    with np.load(folder / "mesh.npz", allow_pickle=False) as saved:
+        mesh = dict(saved)
+    mesh["quality"] = json.loads((folder / "quality.json").read_text(encoding="utf-8"))
+    validate_mesh(mesh)
+    return mesh
+
+
 def _validate(mesh, data):
     """Check the shape and connectivity before handing data to VTK."""
-    def check(container, name, shape, limit=None):
-        a = container[name]
-        if a.shape != shape or not a.size or a.dtype.kind not in "iuf" or not np.isfinite(a).all():
-            raise ValueError(f"Invalid result array: {name}.")
-        if limit is not None and (a.dtype.kind not in "iu" or a.min() < 0 or a.max() >= limit):
-            raise ValueError(f"Invalid indices in {name}.")
-
-    n, m, b = (len(mesh[k]) for k in ("points", "tets", "triangles"))
+    validate_mesh(mesh)
+    n, m = len(mesh["points"]), len(mesh["tets"])
     p = len(data["nodes"])
-    check(mesh, "points", (n, 3))
-    check(mesh, "tets", (m, 4), n)
-    check(mesh, "triangles", (b, 3), n)
-    check(mesh, "face_ids", (b,))
-    check(mesh, "regions", (m,))
     for key in ("nodes", "displacement_mm", "reaction_N", "load_N"):
-        check(data, key, (p, 3))
-    check(data, "tetra10", (m, 10), p)
-    check(data, "stress_MPa", (m, 6))
-    check(data, "stress_xx_corners_MPa", (m, 4))
-    check(data, "von_mises_MPa", (m,))
+        _check(data, key, (p, 3))
+    _check(data, "tetra10", (m, 10), p)
+    _check(data, "stress_MPa", (m, 6))
+    _check(data, "stress_xx_corners_MPa", (m, 4))
+    _check(data, "von_mises_MPa", (m,))
     if not np.array_equal(data["tetra10"][:, :4], mesh["tets"]) or not np.allclose(
             data["nodes"][:n], mesh["points"], rtol=1e-10, atol=1e-10):
         raise ValueError("The result and mesh do not match.")
 
 
-def load_result(path):
+def load_result(path, *, mesh=None):
     folder = Path(path)
     def archive(name):
         with np.load(folder / name, allow_pickle=False) as saved:
@@ -100,8 +128,11 @@ def load_result(path):
         if summary["format"] != 1:
             raise ValueError("Unsupported result version.")
         study = json.loads((folder / "study.json").read_text(encoding="utf-8"))
-        mesh = archive("mesh.npz")
-        mesh["quality"] = summary["quality"]
+        if mesh is None:
+            mesh = archive("mesh.npz")
+            mesh["quality"] = summary["quality"]
+        elif mesh["quality"] != summary["quality"]:
+            raise ValueError("Solution and mesh metadata differ.")
         arrays = archive("results.npz")
         _validate(mesh, arrays)
         return Result(study, summary, mesh, arrays, (folder / "solver.log").read_text(encoding="utf-8"))
