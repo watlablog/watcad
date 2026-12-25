@@ -162,6 +162,11 @@ class ComputeQueue(QObject):
                 result = load_result(self._folder, mesh=mesh)
                 result.log = "".join(self._lines)
                 result.metrics.update(mesh_key=mesh_key, result_key=result_key)
+                # Condition records in a Step 1 study are deliberately physics-only.
+                # Retain names and identities separately for the last successful result.
+                result.metrics["condition_display"] = [
+                    {k: item[k] for k in ("id", "name", "visible")}
+                    for item in case["restraints"] + case["loads"]]
                 doc.results[key] = result
         except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
             self._advance(str(exc))

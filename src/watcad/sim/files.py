@@ -101,6 +101,7 @@ def _load(path):
 
 def open_analysis(files, path, next_file, errors):
     w = files.window
+    bundled = samples.bundled(path)
 
     def fail(reason):
         errors.append(f"{path.name} — {reason}")
@@ -112,6 +113,10 @@ def open_analysis(files, path, next_file, errors):
             fail(error)
             return
         doc, source = pair
+        sample_part = samples.bundled(source)
+        if bundled and not sample_part:
+            fail("The sample must reference a bundled Part.")
+            return
 
         def attach(ws, missing=False):
             old = ws.simulation
@@ -155,6 +160,9 @@ def open_analysis(files, path, next_file, errors):
             next_file()
 
         def offline():
+            if bundled:
+                fail(f"Cannot open the matching sample Part {source.name}.")
+                return
             # Use an empty viewport host. There is no fabricated source on disk
             # and no editing or Part commands until the correct ID is relinked.
             blank = PartDocument(name=Path(doc.source["name"]).stem)
@@ -172,10 +180,12 @@ def open_analysis(files, path, next_file, errors):
                 offline()
                 return
             history, view = result
+            if sample_part:
+                samples.detach_simulation(doc, history)
             key = w.add_document(history, view)
             attach(w.documents[key])
 
-        key = files._existing(source)
+        key = None if sample_part else files._existing(source)
         if key is not None:
             w.activate_document(key)
             attach(w.documents[key])
@@ -205,6 +215,8 @@ def relink(tab):
             return
         history, view = result
         try:
+            if samples.bundled(path):
+                samples.detach_simulation(doc, history)
             doc.bind(history, relink=True)
         except ValueError as exc:
             w.files._error(exc)

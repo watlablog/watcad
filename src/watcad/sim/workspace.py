@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from ..panels import panel_button
 from .compute import ComputeQueue
+from .conditions_display import visible_conditions
 from .controls import Progress
 from .document import SimulationDocument
 from .panels import ComputeDialog, Definition, edit_material, edit_mesh
@@ -55,6 +56,7 @@ class SimulationTab:
         w._selection_mode("face")
         self.scene = SimulationScene(ws.viewport, doc, self.pick, self.edit_symbol)
         self.scene.mode_changed.connect(self._mode)
+        self.scene.section.changed.connect(w._prompt)
         mode = doc.view.get("mode")
         self.tree.setVisible(w.settings.tree_visible)
         self.refresh()
@@ -129,6 +131,10 @@ class SimulationTab:
             self.w._prompt()
 
     def prompt(self):
+        if self.scene and self.scene.section.active and not self.editor:
+            if self.scene.section.restore is not None:
+                return "Select a planar face to orient the section. Esc closes Section View."
+            return "Drag the arrow to move the section or the arcs to tilt it. Esc closes Section View."
         if self.doc.empty_body:
             return "Restore a solid in Part Design to compute this study."
         if self.missing:
@@ -140,6 +146,8 @@ class SimulationTab:
             return "Choose Insert > Static Analysis to create the first case."
         if self.scene and self.scene.mode == "results":
             return "Select a field or compare two cases. Choose Setup to edit conditions."
+        if self.scene and self.scene.mode == "mesh":
+            return "Select a restraint or load in the tree to highlight its mesh support. Choose Setup to edit."
         return "Select PartBody faces and choose a restraint or load. Double-click a case to activate it."
 
     def lookup(self, uid):
@@ -165,33 +173,28 @@ class SimulationTab:
             self.warning("Choose a uniquely identifiable PartBody face.", error=True)
 
     def symbols(self, draft=None):
-        symbols = []
-        case = self.doc.active
-        if case and self.doc.part:
-            for item in case["restraints"] + case["loads"]:
-                if not item["visible"] or (self.editor and item["id"] == self.editor.uid):
-                    continue
-                try:
-                    indices = self.doc.indices(item["faces"]) if "faces" in item else []
-                except ValueError:
-                    continue
-                symbols.append((item, indices))
-            if draft and "type" in draft:
-                symbols.append((draft, self.editor.selection))
+        symbols = list(visible_conditions(self.doc, exclude=self.editor.uid if self.editor else None))
+        if draft and "type" in draft:
+            symbols.append((draft, self.editor.selection))
         self.scene.symbols(symbols)
 
     def escape(self):
         if self.editor:
             self.editor.reject()
+        elif not self.queue and self.scene.section.active:
+            self.scene.section.close()
+        elif not self.queue and self.scene.mode in ("mesh", "results"):
+            self.tree.clearSelection()
+            self.scene.condition_display.highlight(None)
         elif not self.queue:
             self.pick([])
 
-    def commit(self):
+    def commit(self, *, setup=True):
         try:
             self.doc.commit()
         except ValueError as exc:
             self.warning(exc, error=True)
-        self.refresh()
+        self.refresh(setup=setup)
 
     def history_step(self, redo):
         if self.w.can_switch() and self.doc.part and (self.doc.redo if redo else self.doc.undo)():
@@ -294,7 +297,9 @@ class SimulationTab:
     def toggle(self, uid):
         item = self.lookup(uid)
         item["visible"] = not item["visible"]
-        self.commit()
+        self.commit(setup=False)
+        self.symbols()
+        self.scene.view.redraw()
 
     def deletable(self):
         return self.tree.key()[0] in ("case", "group", *CONDITIONS) and len(self.tree.selectedItems()) == 1

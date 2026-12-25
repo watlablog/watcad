@@ -1,22 +1,21 @@
 """Simulation scenes mounted in an existing Part viewport, sharing its camera."""
 
-from dataclasses import replace
 from html import escape
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
-    QScrollArea, QToolButton, QVBoxLayout, QWidget,
-)
-import pyvista as pv
+from PySide6.QtWidgets import QWidget
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from ..displaylayers import set_cell_colors
-from ..viewdata import DisplayData
-from ..viewport import AXES_VIEWPORT, _edge_mesh
-from .viewer import ResultPlot, result_fields
+from ..viewport import AXES_VIEWPORT
+from .conditions_display import CONDITION_COLORS, FOCUS_COLOR, ConditionDisplay
+from .scene_controls import ViewControls
+from .scene_plot import CADShape, WorkbenchPlot, lines, perimeter
+from .section_controls import SectionController
+from .section_geometry import MeshSection, cad_cap, clip
+from .viewer import result_fields
 
 
 def _value(condition):
@@ -100,6 +99,8 @@ class _Symbols(QWidget):
         super().__init__(view)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.labels = True
+        self.highlighted = None
         self.guides = []
         self.hits = []
         self.hide()
@@ -126,8 +127,8 @@ class _Symbols(QWidget):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             for condition, guides in self.guides:
                 kind = condition["type"]
-                color = QColor("#57f1a2" if kind in ("clamp", "displacement") else
-                               "#deb0ff" if kind == "gravity" else "#ff7069")
+                selected = self.highlighted and self.highlighted == condition.get("id")
+                color = QColor(*(FOCUS_COLOR if selected else CONDITION_COLORS[kind]))
                 label = None
                 force_tips = []
                 for point, vector in guides:
@@ -186,7 +187,7 @@ class _Symbols(QWidget):
                         self.hits.append((QRectF(tip, end).normalized().adjusted(-8, -8, 8, 8), condition["id"]))
                     if label is None:
                         label = end
-                if label is None:
+                if label is None or not self.labels:
                     continue
                 labels.append((label, color, condition))
             boxes = [QRectF(view.sim_scene.controls.geometry())]
@@ -218,109 +219,6 @@ class _Symbols(QWidget):
                     self.hits.append((box, condition["id"]))
 
 
-def _button(layout, title, callback, checkable=False):
-    button = QToolButton()
-    button.setText(title)
-    button.setCheckable(checkable)
-    button.clicked.connect(callback)
-    layout.addWidget(button, 1)
-    return button
-
-
-class _Controls(QScrollArea):
-    """A compact overlay; scrolling keeps controls reachable in a tiled window."""
-
-    def __init__(self, scene):
-        super().__init__(scene.view)
-        self.scene = scene
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setWidgetResizable(True)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        body = QWidget()
-        body.setObjectName("analysis")
-        self.setWidget(body)
-        body.setStyleSheet("""
-        QWidget#analysis { background: #203246; border: 1px solid #7990a6; }
-        QLabel, QCheckBox { color: #f2f7fc; font-size: 12px; }
-        QToolButton { background: #394f65; color: white; padding: 4px; border-radius: 3px; }
-        QToolButton:checked { background: #ffad37; color: #162336; }
-        QToolButton:disabled { color: #97a4b0; }
-        """)
-        layout = QVBoxLayout(body)
-        layout.setContentsMargins(7, 7, 7, 7)
-        layout.setSpacing(4)
-        row = QHBoxLayout()
-        layout.addLayout(row)
-        self.modes = {mode: _button(row, mode.title(), lambda _, m=mode: scene.switch(m), True)
-                      for mode in ("setup", "mesh", "results")}
-        self.fold = _button(row, "−", self.collapse, True)
-        self.fold.setToolTip("Collapse results")
-        self.fold.setFixedWidth(22)
-        self.note = QLabel()
-        self.note.setWordWrap(True)
-        self.note.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.note)
-        self.results = QWidget()
-        layout.addWidget(self.results)
-        details = QVBoxLayout(self.results)
-        details.setContentsMargins(0, 0, 0, 0)
-        details.setSpacing(4)
-        ab = QHBoxLayout()
-        details.addLayout(ab)
-        self.ab = [_button(ab, letter, lambda _, i=i: scene.choose(i), True) for i, letter in enumerate("AB")]
-        self.field = QComboBox()
-        details.addWidget(self.field)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        details.addWidget(self.summary)
-        details.addWidget(QLabel("Deformation scale"))
-        row = QHBoxLayout()
-        details.addLayout(row)
-        self.scale = QDoubleSpinBox()
-        self.scale.setRange(0., 1e6)
-        self.scale.setKeyboardTracking(False)
-        self.scale.setSuffix(" ×")
-        row.addWidget(self.scale)
-        self.auto = _button(row, "Auto", lambda: self.set_scale(None), True)
-        _button(row, "1×", lambda: self.set_scale(1.))
-        self.reference = QCheckBox("Show undeformed mesh")
-        self.edges = QCheckBox("Show element edges")
-        for box, prop in ((self.reference, "reference"), (self.edges, "edges")):
-            details.addWidget(box)
-            box.setChecked(bool(scene.doc.view.get(prop)))
-            box.toggled.connect(scene.deform)
-        self.field.currentTextChanged.connect(scene.field_changed)
-        self.scale.valueChanged.connect(self.set_scale)
-        self.results.hide()
-        self.hide()
-
-    def collapse(self, collapsed):
-        self.fold.setText("+" if collapsed else "−")
-        self.fold.setToolTip("Expand results" if collapsed else "Collapse results")
-        self.results.setVisible(not collapsed)
-        self.place()
-
-    def set_scale(self, value):
-        self.scene.doc.view["scale"] = value
-        self.auto.setChecked(value is None)
-        with QSignalBlocker(self.scale):
-            self.scale.setValue(self.scene.auto_scale if value is None else value)
-        self.scene.deform()
-
-    def place(self):
-        view = self.scene.view
-        self.widget().layout().activate()
-        size = self.widget().sizeHint()
-        wide = len(self.scene.results) == 2 and not self.fold.isChecked()
-        width = min(view.width(), 318 if wide else max(238, min(252, size.width())))
-        # Reserve the lower strip for the scalar bar, including its maximum.
-        bottom = int(view.height()*.87) if self.scene.mode == "results" else view.height() - 12
-        height = min(size.height(), max(52, bottom - 34))
-        top = min(int(view.height()*.23), max(5, bottom - height))
-        self.setGeometry(max(0, view.width() - width - 12), top, width, height)
-        self.raise_()
-
-
 class SimulationScene(QObject):
     mode_changed = Signal(str)
 
@@ -333,11 +231,15 @@ class SimulationScene(QObject):
         self.conditions = []
         self.setup_snapshot = None
         self.data = self.plot = self.current_mesh = None
+        self.actor = self.plane = self.mesh_section = self.region = None
+        self._cad_snapshot = self._cad = None
+        self.result_index = 0
         self.actors = []
         self.results = self.fields = ()
         self.overlay = _Symbols(view)
         self.overlay.setGeometry(view.rect())
-        self.controls = _Controls(self)
+        self.controls = ViewControls(self)
+        self.condition_display = ConditionDisplay(self)
         # Suspend the existing CAD drawing and picker. Do not clear the
         # renderer or recreate the Qt/VTK widget when changing workbenches.
         view.cancel_navigation()
@@ -357,25 +259,64 @@ class SimulationScene(QObject):
         view.surface_picker.SetTolerance(1e-6)
         if not hasattr(view, "global_axes"):
             view.global_axes = view.add_axes(interactive=False, viewport=AXES_VIEWPORT, color="white")
+        self.axes_viewport = view.renderer.axes_widget.GetViewport()
         view.interactor.installEventFilter(self)
+        self.section = SectionController(self)
+
+    def position_axes(self):
+        # VTK uses a normalized lower-left origin, Qt uses top-left logical pixels.
+        w, h = self.view.width(), self.view.height()
+        if not w or not h:
+            return
+        right = max(1, self.controls.x() - 8)
+        size = min(right, 140, .20 * min(w, h))
+        top = min(12, h - size)
+        self.view.renderer.axes_widget.SetViewport(
+            (right - size)/w, 1 - (top + size)/h, right/w, 1 - top/h)
 
     def set_busy(self, value):
         self.busy = bool(value)
         self.controls.setEnabled(not self.busy)
+        self.section.set_busy(self.busy)
         self._hover(None)
 
-    def _reset(self):
-        self.view.cancel_navigation()
-        if self.plot is not None:
-            self.plot.clear()
+    def _clear_geometry(self):
         self.view.surface_picker.InitializePickList()
         if self.actors:
             self.view.remove_actor(self.actors, reset_camera=False, render=False)
         self.actors = []
-        self.overlay.set_conditions([], None)
+        self.actor = None
+
+    def _reset(self):
+        self.view.cancel_navigation()
+        self.condition_display.clear()
+        if self.plot is not None:
+            self.plot.clear()
+        self._clear_geometry()
         self.setup_snapshot = None
+        self.mesh_section = self.region = None
         self.data = self.current_mesh = self.plot = self.hovered = None
         self.results = self.fields = ()
+
+    def _shape(self):
+        if self._cad_snapshot is not self.doc.part.snapshot:
+            self._cad = CADShape(self.doc.part)
+            self._cad_snapshot = self.doc.part.snapshot
+        return self._cad
+
+    def set_plane(self, plane):
+        """Temporary world-space section, shared across views but never persisted."""
+        self.plane = plane
+        if self.mode == "setup" and self.data is not None:
+            self.hovered = None
+            self._draw_setup()
+        elif self.mode == "mesh" and self.current_mesh is not None:
+            self._draw_mesh()
+        elif self.mode == "results" and self.plot is not None:
+            self.deform()
+            return
+        self.condition_display.refresh()
+        self.view.redraw()
 
     def _mesh(self):
         if self.doc.active is None:
@@ -394,14 +335,8 @@ class SimulationScene(QObject):
         c.modes["setup"].setEnabled(self.doc.part is not None)
         c.modes["mesh"].setEnabled(self._mesh() is not None)
         c.modes["results"].setEnabled(self.doc.active_id in self.doc.results)
-        for name, button in c.modes.items():
-            button.setChecked(name == mode)
-        c.fold.setVisible(mode == "results")
-        c.results.setVisible(mode == "results" and not c.fold.isChecked())
-        c.note.setText(note)
-        c.note.setVisible(bool(note))
-        c.show()
-        c.place()
+        c.set_mode(mode, note)
+        self.condition_display.refresh()
         self.view.redraw()
         self.mode_changed.emit(mode)
 
@@ -429,27 +364,36 @@ class SimulationScene(QObject):
             self._show("setup", "Empty PartBody" if getattr(self.doc, "empty_body", False) else
                        "Part unavailable. Relink to edit conditions.")
             return
-        data = DisplayData.from_snapshot(part.snapshot["bodies"][0])
-        self.ids = np.array([f.index for f in part.faces])[data.face_ids]
-        self.data = replace(data, face_ids=self.ids)
-        surface = pv.PolyData(data.points, np.column_stack((np.full(len(data.triangles), 3), data.triangles)))
-        surface.cell_data["Normals"] = data.normals
-        surface.GetCellData().SetActiveNormals("Normals")
-        self.actor = self.view.add_mesh(surface, color="#aec2d0", ambient=.38, diffuse=.62,
-                                        reset_camera=False, render=False)
-        self.actors.append(self.actor)
-        self.view.surface_picker.AddPickList(self.actor)
-        if data.edges:
-            edge = self.view.add_mesh(_edge_mesh(data.edges), color="#132739", line_width=2, lighting=False,
-                                      pickable=False, reset_camera=False, render=False)
-            edge.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-            edge.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -2)
-            self.actors.append(edge)
+        self.data = self._shape().data
         self.setup_snapshot = part.snapshot
         self.selected = list(dict.fromkeys(selected))
-        self._paint()
-        self.overlay.set_conditions(self.conditions, self.data)
+        self._draw_setup()
         self._show("setup")
+
+    def _draw_setup(self):
+        self._clear_geometry()
+        shape = self._shape()
+        surface = clip(shape.surface, self.plane)
+        self.ids = surface.cell_data["face_id"] if surface.n_cells else np.empty(0, int)
+        if surface.n_cells:
+            self.actor = self.view.add_mesh(surface, color="#aec2d0", ambient=.38, diffuse=.62,
+                                            reset_camera=False, render=False)
+            self.actors.append(self.actor)
+            self.view.surface_picker.AddPickList(self.actor)
+            self._paint(render=False)
+        edges = clip(shape.outline, self.plane)
+        if edges.n_cells:
+            self.actors.append(lines(self.view, edges, "#132739", 2))
+        cap = cad_cap(shape.surface, self.plane)
+        if cap.n_cells:
+            # The cap blocks picking through it and supports middle-click pivot,
+            # but _pick accepts only real CAD faces for loads and restraints.
+            actor = self.view.add_mesh(cap, color="#edcca1", lighting=False, reset_camera=False, render=False)
+            self.actors.append(actor)
+            self.view.surface_picker.AddPickList(actor)
+            rim = perimeter(cap)
+            if rim.n_cells:
+                self.actors.append(lines(self.view, rim, "#584733", 2))
 
     def select(self, indices):
         selected = list(dict.fromkeys(indices))
@@ -464,45 +408,60 @@ class SimulationScene(QObject):
             self.hovered = index
             self._paint()
 
-    def _paint(self):
+    def _paint(self, *, render=True):
+        if self.actor is None:
+            return
         colors = np.tile(np.array([174, 194, 208], np.uint8), (len(self.ids), 1))
         if self.hovered is not None:
             colors[self.ids == self.hovered] = (5, 212, 222)
         if self.selected:
             colors[np.isin(self.ids, self.selected)] = (255, 174, 60)
         set_cell_colors(self.actor, colors)
-        self.view.redraw()
+        if render:
+            self.view.redraw()
 
     def symbols(self, conditions):
         self.conditions = list(conditions)
-        self.overlay.set_conditions(self.conditions, self.data)
+        self.condition_display.refresh()
         self.controls.raise_()
 
     def mesh(self, mesh):
         if mesh is None:
             self.setup()
             return
-        tri = mesh["triangles"]
+        section = MeshSection(mesh)
         self._reset()
         self.current_mesh = mesh
-        surface = pv.PolyData(mesh["points"], np.column_stack((np.full(len(tri), 3), tri)))
-        self.actor = self.view.add_mesh(surface, show_edges=True, color="#9bc9d7", edge_color="#142333",
-                                        reset_camera=False, render=False)
-        self.view.surface_picker.AddPickList(self.actor)
-        self.actors.append(self.actor)
+        self.mesh_section = section
+        self._draw_mesh()
         count = len(mesh["tets"])
         note = f"{count:,} tetrahedra  ·  {len(mesh['points']):,} vertices"
         if self.doc.part is None:
             note += "\nSaved mesh  ·  " + self.doc.status(self.doc.active)
         self._show("mesh", note)
 
+    def _draw_mesh(self):
+        self._clear_geometry()
+        surface = self.mesh_section.surface(self.plane)
+        if not surface.n_cells:
+            return
+        self.actor = self.view.add_mesh(surface, show_edges=True, color="#9bc9d7", edge_color="#142333",
+                                        reset_camera=False, render=False)
+        self.view.surface_picker.AddPickList(self.actor)
+        self.actors.append(self.actor)
+        self._mesh_colors()
+
+    def _mesh_colors(self):
+        surface = self.actor.mapper.dataset
+        colors = np.where((surface["boundary"] < 0)[:, None], [245, 200, 137], [155, 201, 215]).astype(np.uint8)
+        if self.region is not None:
+            colors[self.current_mesh["regions"][surface["element"]] == self.region] = (255, 91, 70)
+        set_cell_colors(self.actor, colors)
+
     def highlight_region(self, region):
-        mesh = self.current_mesh
-        if mesh is not None:
-            vertices = mesh["tets"][mesh["regions"] == region].ravel()
-            selected = np.isin(mesh["triangles"][:, 0], vertices)
-            colors = np.where(selected[:, None], [255, 91, 70], [155, 201, 215]).astype(np.uint8)
-            set_cell_colors(self.actor, colors)
+        if self.current_mesh is not None and self.actor is not None:
+            self.region = region
+            self._mesh_colors()
             self.view.redraw()
 
     def result(self, result):
@@ -539,8 +498,10 @@ class SimulationScene(QObject):
     def choose(self, index):
         if self.plot:
             self.plot.clear()
+        self.result_index = index
         r = self.results[index]
-        self.plot = ResultPlot(self.view, r, self.fields[index])
+        cad = self._shape() if self.doc.matches_shape(r) else None
+        self.plot = WorkbenchPlot(self.view, r, self.fields[index], cad)
         for i, button in enumerate(self.controls.ab):
             button.setChecked(i == index)
         self.field_changed(self.controls.field.currentText())
@@ -572,12 +533,23 @@ class SimulationScene(QObject):
     def deform(self):
         if self.plot:
             c = self.controls
-            self.doc.view.update(edges=c.edges.isChecked(), reference=c.reference.isChecked())
-            self.plot.redraw(c.scale.value(), c.reference.isChecked(), c.edges.isChecked())
+            reference, mesh = c.reference.isChecked(), c.edges.isChecked()
+            transparency = c.transparency.value()
+            self.doc.view.update(edges=mesh, reference=reference, transparency=transparency)
+            c.opacity_row.setVisible(reference)
+            c.fallback.setVisible(reference and self.plot.cad is None)
+            c.percent.setText(f"{transparency}%")
+            c.place()
+            self.plot.redraw(c.scale.value(), reference, mesh, plane=self.plane, transparency=transparency)
+            if self.mode == "results":
+                self.condition_display.refresh()
 
     def _pick(self, x, y):
         hit = self.view.pick_surface(x, y)
-        return int(self.ids[hit[0]]) if hit else None
+        if (hit and self.data is not None and self.actor is not None
+                and self.view.surface_picker.GetActor() == self.actor and 0 <= hit[0] < len(self.ids)):
+            return int(self.ids[hit[0]])
+        return None
 
     def click(self, x, y):
         if self.busy or self.data is None or self.overlay.hit(QPointF(x, y)):
@@ -617,6 +589,8 @@ class SimulationScene(QObject):
         if view.sim_scene is not self:
             return
         view.interactor.removeEventFilter(self)
+        self.section.dispose()
+        view.renderer.axes_widget.SetViewport(*self.axes_viewport)
         self._reset()
         view.sim_scene = None
         view.data, view.surface_picker = self.saved

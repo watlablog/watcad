@@ -266,9 +266,9 @@ class ResultPlot:
                          scalar_bar_args=dict(title=legend, color="white", vertical=False,
                                               fmt="%.3g", width=.72, height=.11,
                                               position_x=.14, position_y=.035))
-        actor = self.view.add_mesh(self.surface, name="contour", reset_camera=False, render=False, **style)
+        self.contour = self.view.add_mesh(self.surface, name="contour", reset_camera=False, render=False, **style)
         self.view.surface_picker.InitializePickList()
-        self.view.surface_picker.AddPickList(actor)
+        self.view.surface_picker.AddPickList(self.contour)
         return description
 
     def redraw(self, scale, reference, edges):

@@ -60,7 +60,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 ## サンプルを開く
 
-**Help > Samples** から画像をクリックすると、未保存の独立したコピーが開きます。上段の **Products** は組立、下段の **Parts** は個々の部品です。
+**Help > Samples** から画像をクリックすると、未保存の独立したコピーが開きます。**Parts**（部品）、**Products**（組立）、**Analysis**（計算済みの解析）の順に並びます。
 
 | [Cooling Fan Unit](src/watcad/assets/samples/fan) | [Bolted Plate](src/watcad/assets/samples/basics) |
 |---|---|
@@ -71,7 +71,9 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 ## 静解析を試す（任意）
 
-上の初回ビルド後、WATCAD を閉じて解析用の依存パッケージを追加します。次回からは 2 行目で起動できます。
+**Help > Samples > Analysis > Cantilever Bending** で、片持ち梁の計算済みの変位分布が開きます。**Compare** から 100 N と 50 N の結果を比較できます。画面下の **Section View** で[内部の要素や応力分布](docs/manual/simulation-workbench.md#断面を見る)も確認できます。保存済みの結果を見るだけなら GUI の初回ビルドで試せます。
+
+荷重や形状を変えて再計算する場合は、WATCAD を閉じて解析用の依存パッケージを追加します。次回からは 2 行目で起動できます。
 
 ```sh
 uv sync --locked --extra gui --extra sim --reinstall-package watcad

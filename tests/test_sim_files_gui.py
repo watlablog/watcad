@@ -90,6 +90,9 @@ def test_missing_part_view_and_relink(window, tmp_path, monkeypatch):
     open_files(w, sim)
     tab = w.active_simulation
     assert tab.missing and tab.scene.mode == "results"
+    tab.scene.controls.reference.setChecked(True)
+    assert tab.scene.controls.fallback.isVisible() and tab.scene.plot.cad is None
+    assert "saved mesh surface" in tab.scene.controls.fallback.text()
     assert not w.save_action.isEnabled() and not w.save_as_action.isEnabled()
     assert not w.simulation_tools.actions["compute"].isEnabled()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **kw: (str(path), ""))

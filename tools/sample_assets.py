@@ -1,16 +1,18 @@
 """Capture the sample browser, README and card previews from the WATCAD renderer."""
 
+import argparse
 from pathlib import Path
 import time
 
 import numpy as np
 from PySide6.QtCore import QLocale, QSize
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from watcad.chrome import tool_icon
-from watcad.samples import PARTS, PRODUCTS
+from watcad.samples import PARTS, PRODUCTS, SIMULATIONS
 from watcad.sampleui import SampleGallery
+from watcad.sim.icons import sim_icon
 from watcad.ui import ViewerWindow
 
 ASSETS = Path(__file__).resolve().parents[1] / "docs/assets"
@@ -37,7 +39,14 @@ def thumbnail(view, item):
     # Size the orthographic frame from actual mesh vertices. A long screw needs
     # a different amount of space than a flat plate at the same viewing angle.
     camera = view.camera
-    points = np.asarray(view.surface.points)
+    if item in SIMULATIONS:
+        view.remove_scalar_bar(render=False)
+        view.camera_position = ((255, -420, 145), (100, 10, 5), (0, 0, 1))
+        plot = view.sim_scene.plot
+        plot.redraw(48., True, False)
+        points = np.vstack((plot.xyz, plot.surface.points))
+    else:
+        points = np.asarray(view.surface.points)
     forward = np.array(camera.direction)
     right = np.cross(forward, camera.up)
     right /= np.linalg.norm(right)
@@ -63,16 +72,25 @@ def thumbnail(view, item):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--simulation-only", action="store_true",
+                        help="Update the solved thumbnails and the gallery screenshot only.")
+    args = parser.parse_args()
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(["WATCAD"])
     app.setApplicationName("WATCAD")
-    icon = tool_icon("CircularPattern")
-    size = max(icon.availableSizes(), key=QSize.width)
-    assert icon.pixmap(size, 1.0).save(str(ASSETS / "icons/circularpattern.png"))
+    section = sim_icon("section")
+    assert section.pixmap(max(section.availableSizes(), key=QSize.width), 1.0).save(
+        str(ASSETS / "icons/section-view.png"))
+    if not args.simulation_only:
+        icon = tool_icon("CircularPattern")
+        size = max(icon.availableSizes(), key=QSize.width)
+        assert icon.pixmap(size, 1.0).save(str(ASSETS / "icons/circularpattern.png"))
     w = ViewerWindow()
     w.show()
     try:
-        for item in (*PRODUCTS, *PARTS):
+        items = SIMULATIONS if args.simulation_only else (*PARTS, *PRODUCTS, *SIMULATIONS)
+        for item in items:
             w.resize(1160, 750)
             w.files.open_paths([item.path])
             ready(w)
@@ -87,7 +105,8 @@ def main():
         w.samples_action.trigger()
         QTest.qWait(180)
         gallery = w.findChild(SampleGallery)
-        assert gallery.grab().save(str(ASSETS / "screenshots/samples.png"))
+        grid = gallery.findChild(QScrollArea).widget()
+        assert grid.grab().save(str(ASSETS / "screenshots/samples.png"))
         gallery.reject()
     finally:
         w.confirm_discard = lambda: True

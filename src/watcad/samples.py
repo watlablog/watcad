@@ -28,10 +28,14 @@ class Sample:
 
 
 PRODUCTS = (
-    Sample("Cooling Fan Unit", "Seven blades, four screws and a rotating impeller",
+    Sample("Cooling Fan Unit", "Seven blades and a rotating impeller",
            "fan/Cooling Fan Unit.watProduct"),
     Sample("Bolted Plate", "One plate and four instances of a single bolt",
            "basics/Assembly.watProduct"),
+)
+SIMULATIONS = (
+    Sample("Cantilever Bending", "SS400 · 100 N and 50 N · Solved",
+           "basics/Cantilever Bending.watSim"),
 )
 PARTS = (
     Sample("Fan Bracket", "L-bracket with mounting slots", "fan/Fan Bracket.watPart"),
@@ -48,16 +52,23 @@ def bundled(path):
     return Path(path).resolve().is_relative_to(ROOT)
 
 
-def _detach(ref):
+def _detach_history(h):
     """Keep feature IDs and model revision, but sever the original file binding."""
-    h = ref.history
     session = h.session
     fresh = DocumentSession()
     h.session = replace(session, document_id=fresh.document_id, created_at=fresh.created_at,
                         path=None, stamp=None, save_revision=None,
                         source=dict(source_document_id=session.document_id,
                                     source_save_revision=session.save_revision))
-    ref.stamp = None
+
+
+def detach_simulation(doc, history):
+    """Open a fresh Part/Simulation pair without changing the solved inputs."""
+    if history.session.document_id != doc.source["document_id"]:
+        raise ValueError("The sample does not reference this Part.")
+    _detach_history(history)
+    doc.path = doc.stamp = doc.document_id = doc.save_revision = None
+    doc.source.update(document_id=history.session.document_id, save_revision=None)
 
 
 class SampleCatalog(Catalog):
@@ -95,13 +106,14 @@ def detach(path, loaded, failed):
                     or ref.history.session.model_revision != node["revision"]):
                 raise ValueError("Invalid sample reference for " + node["name"])
         for ref in loaded.values():
-            _detach(ref)
+            _detach_history(ref.history)
+            ref.stamp = None
             catalog.templates[ref.history.session.document_id] = ref
             catalog.register(ref)
         for node in external_nodes(h.document):
             node["document_id"], node["path"] = history_key(loaded[node["path"]].history)
         h.initial = h.draft()
-    _detach(root)
+    _detach_history(h)
     return h, root.view, catalog
 
 

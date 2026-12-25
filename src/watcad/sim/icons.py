@@ -7,7 +7,7 @@ from ..materialui import material_icon
 LABELS = dict(clamp="Clamp", displacement="Displacement", force="Distributed Force",
               pressure="Pressure", gravity="Gravity", group="Face Group", mesh="Mesh",
               material="Material", compute="Compute", results="Results", compare="Compare",
-              case="Static Analysis", groups="Face Groups", loads="Loads", restraints="Restraints")
+              section="Section View", case="Static Analysis", groups="Face Groups", loads="Loads", restraints="Restraints")
 BLUE, GREEN, RED = "#94ddff", "#58d59d", "#fc6548"
 
 
@@ -30,6 +30,10 @@ _SHAPES = {
     "group": _path("M2 9L15 2L29 9L16 16Z", _INK, 1.6, "#ffc756")
              + _path("M2 9V22L16 30V16Z", _INK, 1.6, BLUE)
              + _path("M16 16V30L29 22V9Z", _INK, 1.6, "#ff9049"),
+    "section": _path("M3 11L16 4L29 11V24L16 31L3 24Z", _INK, 1.5, BLUE)
+               + _path("M3 11L16 18L29 11M16 18V31")
+               + _path("M8 2L24 10V29L8 21Z", _INK, 1.4, "#ffbf57")
+               + _path("M9 10L14 6M9 17L19 9M12 23L23 14M18 25L23 21", _INK, 1.1),
     "mesh": _NODES,
     "clamp": _BRACE + _path("M10 23L6 29M16 23L12 29M22 23L18 29M28 23L24 29", GREEN, 2.5),
     "displacement": _path("M4 3H9V29H4Z", _INK, 1.6, BLUE)

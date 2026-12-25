@@ -8,13 +8,14 @@ pytest.importorskip("PySide6")
 pytest.importorskip("pyvistaqt")
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QScrollArea
 
 from test_documents_gui import window
 from test_file_gui import choose, ready
 from watcad.productlinks import external_nodes, link_key
-from watcad.samples import PARTS, PRODUCTS
+from watcad.samples import PARTS, PRODUCTS, SIMULATIONS
 from watcad.sampleui import SampleCard, SampleGallery
+from watcad.sim.pair import open_sim
 
 
 def open_sample(w, sample):
@@ -22,9 +23,12 @@ def open_sample(w, sample):
     QApplication.processEvents()
     dialog = next(d for d in w.findChildren(SampleGallery) if d.isVisible())
     cards = dialog.findChildren(SampleCard)
-    assert [c.sample for c in cards] == [*PRODUCTS, *PARTS]
+    assert [c.sample for c in cards] == [*PARTS, *PRODUCTS, *SIMULATIONS]
+    assert [h.text() for h in dialog.findChildren(QLabel, "heading")] == ["Parts", "Products", "Analysis"]
+    assert cards[len(PARTS)-1].y() < cards[len(PARTS)].y() < cards[-1].y()
     assert all(not c.preview.isNull() for c in cards)
     card = next(c for c in cards if c.sample == sample)
+    dialog.findChild(QScrollArea).ensureWidgetVisible(card)
     QTest.mouseClick(card, Qt.MouseButton.LeftButton)
     ready(w)
     assert w.history and not w.history.session.path and not w.history.dirty
@@ -49,6 +53,58 @@ def test_help_gallery_and_protected_sample(window, tmp_path, monkeypatch):
     assert first.session.path == tmp_path / "My Plate.watPart"
     open_sample(w, PARTS[4])
     assert first.session.document_id != w.history.session.document_id
+
+
+def test_solved_beam_opens_independently_and_saves_both_files(window, tmp_path, monkeypatch):
+    w = window
+    sample = SIMULATIONS[0]
+    original, part = open_sim(sample.path)
+    originals = part.read_bytes(), sample.path.read_bytes()
+    open_sample(w, sample)
+    first = w.active_simulation
+    assert first.scene.mode == "results" and first.queue is None
+    doc = first.doc
+    assert not doc.dirty and doc.path is None and doc.stamp is None
+    assert doc.source["document_id"] == w.history.session.document_id != original.source["document_id"]
+    assert [doc.status(c) for c in doc.cases] == ["Up to date", "Up to date"]
+    assert [c["loads"][0]["vector_N"][2] for c in doc.cases] == [-100, -50]
+    first.compare_pair(*(c["id"] for c in doc.cases))
+    a, b = first.scene.results
+    assert a.mesh is b.mesh
+    assert a.max_displacement_mm == pytest.approx(.776224, abs=1e-6)
+    assert b.max_displacement_mm == pytest.approx(.388112, abs=1e-6)
+
+    open_sample(w, sample)
+    second = w.active_simulation
+    assert second is not first and second.doc.source["document_id"] != doc.source["document_id"]
+    second.command("force", second.doc.active["loads"][0])
+    second.editor.numbers[2].setValue(-75)
+    second.editor.ok.click()
+    assert second.doc.status(second.doc.active) == "Out of date"
+    assert doc.status(doc.active) == "Up to date" and not doc.dirty
+    w.undo()
+    assert not second.doc.dirty
+    second.command("results")
+
+    new_part, new_sim = tmp_path / "Beam.watPart", tmp_path / "Trial.watSim"
+    choices = iter((new_part, sample.path, new_part, new_sim))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(next(choices)), ""))
+    w.save_action.trigger()
+    ready(w)
+    assert w.rebuild_warning.error and not new_part.exists()
+    w.save_action.trigger()
+    ready(w)
+    copy, ref = open_sim(new_sim)
+    assert ref == new_part and copy.document_id != original.document_id
+    assert copy.source["document_id"] == second.doc.source["document_id"]
+    assert originals == (part.read_bytes(), sample.path.read_bytes())
+    w.close_action.trigger()
+    ready(w)
+    w.files.open_paths([new_sim])
+    ready(w)
+    restored = w.active_simulation
+    assert restored.scene.mode == "results" and w.history.session.path == new_part
+    assert [restored.doc.status(c) for c in restored.doc.cases] == ["Up to date", "Up to date"]
 
 
 def test_constraints_and_first_sample_save(window, tmp_path, monkeypatch):

@@ -8,13 +8,19 @@ from PySide6.QtWidgets import (
 )
 
 from .assemblyicons import icon
-from .samples import PARTS, PRODUCTS
+from .samples import PRODUCTS, SIMULATIONS, PARTS
+from .sim.icons import sim_icon
+
+
+def _icon(kind):
+    return sim_icon(kind) if kind == "Simulation" else icon(kind)
 
 
 class SampleCard(QPushButton):
-    def __init__(self, sample, height):
+    def __init__(self, sample, kind, height):
         super().__init__()
         self.sample = sample
+        self.kind = kind
         self.preview = QPixmap(str(sample.thumbnail))
         self.setAccessibleName(sample.title)
         self.setAccessibleDescription(sample.description)
@@ -46,7 +52,7 @@ class SampleCard(QPushButton):
             p.drawPixmap(image, self.preview, src)
         else:
             p.drawPixmap(int(image.center().x()) - 16, int(image.center().y()) - 16,
-                         icon("Part" if self.sample in PARTS else "Product").pixmap(32, 32))
+                         _icon(self.kind).pixmap(32, 32))
         font = self.font()
         font.setPixelSize(14)
         font.setWeight(font.Weight.DemiBold)
@@ -88,25 +94,27 @@ class SampleGallery(QDialog):
         cards = QGridLayout(grid)
         cards.setContentsMargins(20, 12, 20, 4)
         cards.setSpacing(12)
-        for col in range(6):
+        for col in range(3):
             cards.setColumnStretch(col, 1)
-        for kind, items, row, columns, height in (("Product", PRODUCTS, 0, 2, 202),
-                                                  ("Part", PARTS, 2, 3, 162)):
+        row = 0
+        for kind, name, items in (("Part", "Parts", PARTS),
+                                  ("Product", "Products", PRODUCTS),
+                                  ("Simulation", "Analysis", SIMULATIONS)):
             heading = QHBoxLayout()
             badge = QLabel()
-            badge.setPixmap(icon(kind).pixmap(22, 22))
+            badge.setPixmap(_icon(kind).pixmap(22, 22))
             heading.addWidget(badge)
-            title = QLabel(kind + "s")
+            title = QLabel(name)
             title.setObjectName("heading")
             heading.addWidget(title)
-            heading.addWidget(QLabel(".wat" + kind))
+            heading.addWidget(QLabel(items[0].path.suffix))
             heading.addStretch()
-            cards.addLayout(heading, row, 0, 1, 6)
-            span = 6 // columns
+            cards.addLayout(heading, row, 0, 1, 3)
             for index, item in enumerate(items):
-                card = SampleCard(item, height)
+                card = SampleCard(item, kind, 172)
                 card.clicked.connect(lambda checked=False, path=item.path: self._choose(path))
-                cards.addWidget(card, row + 1 + index // columns, index % columns * span, 1, span)
+                cards.addWidget(card, row + 1 + index // 3, index % 3)
+            row += 1 + (len(items) + 2) // 3
         cards.setRowStretch(cards.rowCount(), 1)
         footer = QHBoxLayout()
         footer.setContentsMargins(20, 2, 20, 14)
@@ -117,7 +125,7 @@ class SampleGallery(QDialog):
         footer.addWidget(buttons)
         layout.addLayout(footer)
         screen = window.screen().availableGeometry()
-        self.resize(min(862, screen.width() - 36), min(706, screen.height() - 68))
+        self.resize(min(936, screen.width() - 36), min(cards.sizeHint().height() + 60, screen.height() - 68))
 
     def _choose(self, path):
         self.accept()

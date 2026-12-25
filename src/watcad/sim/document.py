@@ -350,6 +350,16 @@ class SimulationDocument:
             raise ValueError("Relink the missing Part first.")
         return mesh_key(self._reference["geometry"], **case["mesh"])
 
+    def matches_shape(self, result):
+        """Compare the current CAD with the mesh using the original sizing settings."""
+        if self.part is None or "mesh" not in result.study:
+            return False
+        settings = result.study["mesh"]
+        return (isinstance(settings, dict) and type(settings.get("size_mm")) in (int, float)
+                and settings.get("order", 2) == 2
+                and mesh_key(self._reference["geometry"], settings["size_mm"], settings.get("order", 2))
+                == result.metrics.get("mesh_key"))
+
     def saved_mesh_key(self, case):
         """Return only a matching cached mesh, even if the Part is offline."""
         if self._reference is None:

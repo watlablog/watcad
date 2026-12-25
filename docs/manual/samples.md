@@ -2,15 +2,22 @@
 
 # サンプルを開く
 
-白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。**Products** は部品を組み合わせた組立、**Parts** は加工履歴を持つ単品です。毎回、新しい文書 ID を持つ未保存のコピーが開きます。
+白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。上から **Parts**（部品）、**Products**（組立）、**Analysis**（計算済みの解析）の順です。一覧の下にある解析は、スクロールして選びます。毎回、未保存の独立したコピーが開きます。
 
-![Samples で Products と Parts を選択する画面](../assets/screenshots/samples.png)
+![Samples の一覧。Parts、Products、Analysis の順に並ぶ](../assets/screenshots/samples.png)
 
 ## 片持ち梁のたわみを調べる
 
-**Parts** を下にスクロールして **Cantilever Beam** を開きます。長さ 200 mm、幅 20 mm、高さ 10 mm の部品で、材料は SS400 です。**Start > Simulation** に切り替えると、保存前でも [片持ち梁の静解析](simulation-workbench.md) を始められます。
+長さ 200 mm、幅 20 mm、高さ 10 mm の SS400 の梁で、荷重を半分にしたときの変形を比べます。
 
-[![SS400 の片持ち梁](../../src/watcad/assets/samples/basics/Cantilever%20Beam.png)](simulation-workbench.md)
+| 計算結果を見たいとき | 自分で固定端や荷重を設定したいとき |
+|---|---|
+| [![100 N を加えた梁の変位分布](../../src/watcad/assets/samples/basics/Cantilever%20Bending.png)](simulation-workbench.md) | [![解析前の梁](../../src/watcad/assets/samples/basics/Cantilever%20Beam.png)](simulation-workbench.md) |
+| **Analysis > Cantilever Bending** で 100 N の変位分布が開きます。**Compare** で 50 N の結果と比較できます。 | **Parts > Cantilever Beam** で部品を開き、**Start > Simulation** から [静解析の手順](simulation-workbench.md) に進みます。 |
+
+計算済みの作例は [Cantilever Bending.watSim](../../src/watcad/assets/samples/basics/Cantilever%20Bending.watSim) が [Cantilever Beam.watPart](../../src/watcad/assets/samples/basics/Cantilever%20Beam.watPart) を参照しています。手動でダウンロードするときは両方を同じフォルダに置き、`.watSim` を開きます。
+
+サンプル一覧から開いた解析を手元に残すには **File > Save**（⌘S）で部品と解析の保存先を順に選びます。次回は保存した `.watSim` から再開できます。
 
 ## 冷却ファンを調べる
 

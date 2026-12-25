@@ -19,6 +19,9 @@ class SimulationTree(SpecificationTree):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.context)
         self.itemSelectionChanged.connect(self.highlight)
+        # Re-clicking the selected row after changing viewer modes does not
+        # emit itemSelectionChanged. Restore its transient emphasis too.
+        self.itemClicked.connect(lambda *_: self.highlight() if tab.active and tab.scene.mode != "setup" else None)
         self.itemDoubleClicked.connect(lambda item, _: tab.edit(item.data(0, ROLE)))
 
     def key(self):
@@ -101,15 +104,14 @@ class SimulationTree(SpecificationTree):
 
     def highlight(self):
         tab = self.tab
-        kind, uid, owner = self.key()
+        kind, uid, owner = self.key() if self.selectedItems() else (None, None, None)
         if not tab.active or tab is not tab.w.active_simulation or not tab.w.can_switch():
             return
-        if kind in (*CONDITIONS, "group") and tab.doc.part:
+        tab.scene.condition_display.highlight(uid if kind in CONDITIONS else None)
+        if kind in (*CONDITIONS, "group") and tab.doc.part and tab.scene.mode == "setup":
             item = tab.lookup(uid)
             try:
                 indices = tab.doc.indices(item["faces"]) if "faces" in item else []
-                if tab.scene.mode != "setup":
-                    tab.scene.setup()
                 tab.pick(indices)
             except ValueError as exc:
                 tab.warning(exc, error=True)

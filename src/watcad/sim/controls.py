@@ -1,10 +1,11 @@
 """Shared Simulation workbench commands. Resolve the active Part tab at invocation."""
 from pathlib import Path
+from weakref import WeakSet
 
 from PySide6.QtCore import Qt, QSize, QElapsedTimer, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QToolBar,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QToolBar,
 )
 
 from ..chrome import ToolPalette, highlight_tool
@@ -39,6 +40,15 @@ class SimulationTools:
                 bar.addSeparator()
         self.insert = [self._action("case"), self.actions["group"]]
         self._connect(self.actions["case"])
+        self._scenes = WeakSet()
+        section = self._action("section")
+        section.setCheckable(True)
+        section.triggered.connect(lambda: w.active_simulation.scene.section.toggle())
+        w.view_toolbar.insertAction(w.material_action, section)
+        w.menus["View"].addAction(section)
+        button = w.view_toolbar.widgetForAction(section)
+        button.setAccessibleName(section.text())
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.io = []
         for kind, label in (("import", "Import Study JSON…"), ("export", "Export Study JSON…"),
                             ("report", "Export Results…")):
@@ -61,8 +71,24 @@ class SimulationTools:
 
     def set_visible(self, visible):
         self.toolbar.setVisible(visible)
+        self.actions["section"].setVisible(visible)
         for action in self.io:
             action.setVisible(visible)
+
+    def _sync_section(self):
+        tab = self.w.active_simulation
+        if not tab or not tab.scene:
+            return
+        scene = tab.scene
+        if scene not in self._scenes:
+            self._scenes.add(scene)
+            scene.section.changed.connect(self._sync_section)
+            scene.mode_changed.connect(self._sync_section)
+        action = self.actions["section"]
+        action.setEnabled(self.w.can_switch() and (
+            scene.data is not None or scene.current_mesh is not None or scene.plot is not None))
+        action.setChecked(scene.section.active)
+        highlight_tool(self.w.view_toolbar.widgetForAction(action), scene.section.active)
 
     def refresh(self):
         w = self.w
@@ -72,7 +98,10 @@ class SimulationTools:
         doc = tab.doc
         editable = w.can_switch() and doc.part is not None
         tool = tab.editor.kind if tab.editor else None
+        self._sync_section()
         for kind, action in self.actions.items():
+            if kind == "section":
+                continue
             enabled = editable and (bool(doc.active) or kind in ("case", "group", "import"))
             if kind in ("results", "report"):
                 enabled = w.can_switch() and doc.active_id in doc.results
@@ -119,11 +148,12 @@ class Progress(QFrame):
         self.cases = cases
         self.setObjectName("ComputeProgress")
         self.setStyleSheet("QFrame#ComputeProgress {background:#eef3f8; border:1px solid #526c88;}"
-                           "QLabel {color:#203650;} QProgressBar {min-width:80px;max-width:150px;}")
+                           "QLabel {color:#203650;} QProgressBar {min-width:30px;max-width:150px;}")
         row = QHBoxLayout(self)
         row.setContentsMargins(9, 4, 9, 4)
         self.title = QLabel("Preparing…")
         self.title.setTextFormat(Qt.TextFormat.PlainText)
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 0)
@@ -145,8 +175,17 @@ class Progress(QFrame):
         self.place()
 
     def place(self):
-        width = min(680, max(250, self.parent().width() - 30))
-        self.setGeometry((self.parent().width() - width)//2, 8, width, self.sizeHint().height())
+        view = self.parent()
+        right = view.sim_scene.controls.x() - 8
+        # On small viewports use the space below the orientation triad.
+        triad = int(min(140, .2 * min(view.width(), view.height())))
+        available, top = right - triad, 8
+        if available < 250:
+            available, top = right, triad + 20
+        width = min(680, max(1, available - 12))
+        self.elapsed.setVisible(width >= 245)
+        self.title.setVisible(width >= 210)
+        self.setGeometry(max(0, (available - width)//2), top, width, self.sizeHint().height())
         self.raise_()
 
     def tick(self):

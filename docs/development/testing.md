@@ -79,7 +79,21 @@ uv run --locked --extra gui pytest -q tests/test_samples.py tests/test_samples_g
     tests/test_fan_samples.py tests/test_circular_pattern.py tests/test_pattern_gui.py
 ```
 
-[Help > Samples](../manual/samples.md) の部品と組立は [src/watcad/assets/samples](../../src/watcad/assets/samples/) に含まれます。テストでは、羽根車の回転、枚数の変更、Update、組立と参照部品の初回保存、再読込、フォルダの移動を確認します。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
+[Help > Samples](../manual/samples.md) の部品、組立、解析は [src/watcad/assets/samples](../../src/watcad/assets/samples/) に含まれます。テストでは、羽根車の回転、枚数の変更、Update、初回保存、再読込、フォルダの移動を確認します。片持ち梁は 2 ケースの比較と、編集・保存後も同梱ファイルが変わらないことを確認します。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
+
+梁の部品や計算条件を更新した場合は、次の順で `Cantilever Bending.watSim` と一覧の画像を作り直します。画像だけを更新する場合は 2 行目を実行します。
+
+```sh
+uv run --locked --extra gui --extra sim python tools/beam_simulation_sample.py
+uv run --locked --extra gui --extra sim python tools/sample_assets.py --simulation-only
+```
+
+拘束節点・荷重面の表示、断面の移動と回転、解析ケースの切替を確認し、マニュアルの画面を撮り直すには、次を実行します。画像は `.local/simulation-views/` で確認できます。
+
+```sh
+WATCAD_GUI_ARTIFACTS=.local/simulation-views .venv/bin/python -m pytest -q \
+    tests/test_sim_{workbench,view_controls,scene_plot,conditions_display,section_controls,section_geometry}.py
+```
 
 冷却ファンの設計を変更する場合だけ、次の 1 行目で `fan/` の 5 ファイルをまとめて再生成します。文書 ID が更新されるため、組立と部品を一緒に反映してください。サムネイルと README の画面を撮り直すときは 2 行目だけを実行します。
 

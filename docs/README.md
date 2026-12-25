@@ -9,7 +9,7 @@
 [![完成した4穴プレートと仕様ツリー。クリックすると作例を開きます](assets/tutorials/11-plate.jpg)](manual/tutorial.md)
 
 起動したら `File > New Part` を選びます。まず完成形を触りたい場合は `Help > Samples > Four-Hole Plate` を開いてください。
-冷却ファンやボルトの組立を動かしたいときは、[Help > Samples の使い方](manual/samples.md)から始められます。
+冷却ファンの組立を動かしたり、片持ち梁の計算済みの変位や応力を確認したりするには、[Help > Samples](manual/samples.md) を開きます。
 このマニュアルでは画面上の名前を英語で、操作の説明を日本語で記載しています。
 
 ## 初めて使う
@@ -52,7 +52,7 @@
 | 18　[再編集と履歴](manual/history.md) | 加工をやり直す、体積と重心を調べる、Undo / Redo を使う |
 | 19　<img src="assets/icons/measure-between.png" alt="Measure Between" width="26"> <img src="assets/icons/measure-item.png" alt="Measure Item" width="26"> <img src="assets/icons/measure-inertia.png" alt="Measure Inertia" width="26"> [計測と結果の保存](manual/measure.md) | 穴の間隔と隙間を測り分け、半径・面積・質量・慣性を調べる |
 | 19a　<img src="assets/icons/apply-material.png" alt="Apply Material" width="26"> [材料設定と質量の比較](manual/materials.md) | Part に材料を割り当てる、物性値を編集する、同じ部品の質量を GUI と Python で調べる |
-| 20　[ファイルの操作](manual/files.md) | .watPart と .watProduct を開く、上書きと別名保存を使い分ける、まとめて閉じる |
+| 20　[ファイルの操作](manual/files.md) | .watPart、.watProduct、.watSim を開く、上書きと別名保存を使い分ける、まとめて閉じる |
 | 21　[複数の部品を並べる](manual/windows.md) | タブと子ウィンドウを切り替え、違う角度で並べる |
 | 22　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
 | 23　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
@@ -78,7 +78,7 @@
 
 | 章 | 目的 |
 |---|---|
-| 31　[Simulation で部品を解析する](manual/simulation-workbench.md) | 梁と 4 穴プレートを解析する、条件の異なるケースを比較する、`.watSim` を保存して開き直す |
+| 31　[Simulation で部品を解析する](manual/simulation-workbench.md) | 梁と 4 穴プレートを解析する、拘束節点や[断面の応力](manual/simulation-workbench.md#断面を見る)を確認する、ケースを比較する、`.watSim` を保存して開き直す |
 | 32　[線形静解析の自動検証と Python API](manual/simulation.md) | 梁理論と計算結果を比較する、面グループと条件を JSON で再利用する、コマンドや Python から計算する |
 
 GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
