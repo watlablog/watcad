@@ -19,6 +19,17 @@
 
 サンプル一覧から開いた解析を手元に残すには **File > Save**（⌘S）で部品と解析の保存先を順に選びます。次回は保存した `.watSim` から再開できます。
 
+## 円孔板の応力集中を調べる
+
+| 全板 | 1/4 対称モデル |
+|---|---|
+| ![全板の引張](../../src/watcad/assets/samples/basics/Kirsch%20Tension.png) | ![1/4 板の引張](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.png) |
+| **Analysis > Kirsch Plate** | **Analysis > Kirsch Plate Quarter** |
+
+**Results** の **Path A · Hole** を開くと、穴の周りの円周方向応力を角度別に読めます。1/4 板には通常荷重の **Finite** と無限平板の境界条件を使った **Exact BC** が入っています。[比較の手順と精度の読み方](verification.md)
+
+形状を編集するには **Parts** で同名の部品を選びます。手動でダウンロードするときは、[全板の Part](../../src/watcad/assets/samples/basics/KirschPlate.watPart) と [解析](../../src/watcad/assets/samples/basics/Kirsch%20Tension.watSim)、または [1/4 版の Part](../../src/watcad/assets/samples/basics/KirschPlateQuarter.watPart) と [解析](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.watSim) を同じフォルダに置いてください。
+
 ## 冷却ファンを調べる
 
 **Products > Cooling Fan Unit** を開きます。組立のツリーには 4 種類の部品が計 7 個並びます。部品の行をダブルクリックすると、その組立が参照している部品を別タブで編集できます。**Parts** から同じ名前の部品を開いた場合は独立したコピーです。

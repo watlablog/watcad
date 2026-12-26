@@ -17,6 +17,7 @@ from .mesh_panel import MeshPanel, confirm_priorities
 from .panels import ComputeDialog, Definition, edit_material
 from .scene import SimulationScene
 from .tree import CONDITIONS, ROLE, SimulationTree
+from .study import RESTRAINTS
 
 
 class SimulationTab:
@@ -67,6 +68,7 @@ class SimulationTab:
         w._selection_mode("face")
         self.scene = SimulationScene(ws.viewport, doc, self.pick, self.edit_symbol)
         self.scene.mode_changed.connect(self._mode)
+        self.scene.evaluate_requested.connect(self.evaluate)
         self.scene.section.changed.connect(w._prompt)
         mode = doc.view.get("mode")
         self.tree.setVisible(w.settings.tree_visible)
@@ -148,6 +150,8 @@ class SimulationTab:
         self.w.work_object.setText(self.doc.active["name"] if self.doc.active else "Reference Model")
 
     def _mode(self, mode):
+        if mode == "results":
+            self.tree.evaluation_status()
         if self.w.active_simulation is self:
             self.w.selection_label.setText(f"{len(self.selected)} faces" if mode == "setup" else mode.title())
             self.w._prompt()
@@ -166,6 +170,10 @@ class SimulationTab:
                 pick = self.editor.pick_kind
                 return (f"Click a {pick} to add or remove it. OK to apply, Esc to cancel." if pick
                         else "Choose Local to select geometry or Quality to inspect generated elements.")
+            if self.editor.kind in ("probe", "path"):
+                return "Pick on the result or section, or enter undeformed XYZ coordinates in mm. Esc to cancel."
+            if self.editor.kind == "vertex_displacement":
+                return "Select a PartBody vertex and check the XYZ components to prescribe. Unchecked axes are free."
             return ("Set the acceleration in global XYZ." if self.editor.kind == "gravity" else
                     "Click faces to add or remove them. OK to apply, Esc to cancel.")
         if not self.doc.active:
@@ -181,13 +189,13 @@ class SimulationTab:
             if obj["id"] == uid:
                 return obj
         for case in self.doc.cases:
-            for obj in case["loads"] + case["restraints"]:
+            for obj in case["loads"] + case["restraints"] + case["evaluations"]:
                 if obj["id"] == uid:
                     return obj
         return None
 
     def pick(self, indices):
-        if self.editor and self.editor.kind == "mesh":
+        if self.editor and self.editor.kind in ("mesh", "vertex_displacement", "probe", "path"):
             return
         valid = [i for i in indices if i in self.faces and self.faces[i].key]
         if self.editor:
@@ -228,9 +236,14 @@ class SimulationTab:
 
     def history_step(self, redo):
         if self.w.can_switch() and self.doc.part and (self.doc.redo if redo else self.doc.undo)():
+            keep_view = (self.scene.mode == "results" and len(self.scene.results) == 1
+                         and self.doc.results.get(self.doc.active_id) is self.scene.plot.result
+                         and self.doc.status(self.doc.active) == "Up to date")
             self.scene.mesh_id = None
             self.selected = []
-            self.refresh()
+            if keep_view:
+                self.scene.evaluations.refresh()
+            self.refresh(setup=not keep_view)
 
     def selected_cases(self):
         return [item.data(0, ROLE)[1] for item in self.tree.selectedItems() if item.data(0, ROLE)[0] == "case"]
@@ -259,6 +272,11 @@ class SimulationTab:
         self.command(kind)
 
     def command(self, kind, item=None):
+        if kind == "traction":
+            if item and self.w.can_switch() and self.doc.part:
+                from .panels import show_traction
+                show_traction(self, item)
+            return
         if not self.w.can_switch() or not self.w.simulation_tools.actions[kind].isEnabled():
             return
         self.w.rebuild_warning.display(None)
@@ -269,6 +287,8 @@ class SimulationTab:
                 if self.scene.mode != "setup":
                     self.scene.setup(self.selected)
                 self.editor = dlg = Definition(self, kind, item)
+                if kind == "vertex_displacement":
+                    self.scene.targets.editor = dlg
                 dlg.finished.connect(self._finish_edit)
                 self.scene.controls.setEnabled(False)
                 dlg.preview()
@@ -314,9 +334,10 @@ class SimulationTab:
     def _finish_edit(self, accepted):
         generate = None
         inspect_mesh = None
-        if self.editor.kind == "mesh":
+        if self.editor.kind in ("mesh", "vertex_displacement"):
             self.scene.targets.editor = None
             self.scene.targets.show([])
+        if self.editor.kind == "mesh":
             if accepted and self.editor.generate:
                 generate = self.editor.mesh_id
             elif self.scene.mode == "mesh" and self.editor.mesh_id:
@@ -332,6 +353,48 @@ class SimulationTab:
         elif inspect_mesh and (mesh := self.doc.generated_mesh(inspect_mesh)) is not None:
             self.scene.mesh_id = inspect_mesh
             self.show_mesh(mesh)
+
+    def evaluate(self, kind, item=None, owner=None):
+        from .evaluation_panel import EvaluationPanel
+
+        if not self.w.can_switch() or self.w.active_simulation is not self:
+            return
+        if owner is not None:
+            if owner not in self.doc.results:
+                self.warning("Compute this study to evaluate results.")
+                return
+            if not self.scene.plot or self.scene.plot.result is not self.doc.results[owner]:
+                self.activate(owner)
+                self.show_results()
+        if self.scene.mode != "results" or not self.scene.evaluations.case:
+            return
+        dlg = EvaluationPanel(self, kind, item)
+        self.editor = self.scene.evaluations.editor = dlg
+        dlg.finished.connect(self._finish_evaluation)
+        self.scene.controls.setEnabled(False)
+        self.w._set_busy(False)
+        self.w._place_panel(dlg)
+        self.w._prompt()
+
+    def _finish_evaluation(self, accepted):
+        editor = self.editor
+        editor.timer.stop()
+        self.editor = self.scene.evaluations.editor = None
+        self.scene.controls.setEnabled(True)
+        if accepted:
+            self.scene.evaluations.refresh()
+            self.refresh(setup=False)
+            key = editor.kind, editor.uid, editor.case["id"]
+            if key in self.tree.rows:
+                row = self.tree.rows[key]
+                row.parent().parent().setExpanded(True)
+                row.parent().setExpanded(True)
+                self.tree.setCurrentItem(row)
+        else:
+            self.scene.evaluations.preview()
+            self.w._set_busy(False)
+            self.w._prompt()
+        editor.deleteLater()
 
     def edit_symbol(self, uid):
         item = self.lookup(uid)
@@ -350,6 +413,9 @@ class SimulationTab:
             elif (mesh := self.doc.generated_mesh(mesh_id)) is not None:
                 self.scene.mesh_id = mesh_id
                 self.show_mesh(mesh)
+            return
+        if kind in ("probe", "path"):
+            self.evaluate(kind, self.lookup(uid), owner)
             return
         if owner:
             self.activate(owner)
@@ -374,11 +440,15 @@ class SimulationTab:
         item = self.lookup(uid)
         item["visible"] = not item["visible"]
         self.commit(setup=False)
+        if item["type"] in ("probe", "path"):
+            if self.scene.mode == "results":
+                self.scene.evaluations.refresh()
+            return
         self.symbols()
         self.scene.view.redraw()
 
     def deletable(self):
-        return self.tree.key()[0] in ("case", "group", "spec", "local", *CONDITIONS) and len(self.tree.selectedItems()) == 1
+        return self.tree.key()[0] in ("case", "group", "spec", "local", "probe", "path", *CONDITIONS) and len(self.tree.selectedItems()) == 1
 
     def delete(self, key=None):
         if (self.w.active_simulation is not self or not self.w.can_switch()
@@ -398,9 +468,14 @@ class SimulationTab:
                 return
             self.doc.groups.remove(self.lookup(uid))
             self.commit()
+        elif kind in ("probe", "path"):
+            self.lookup(owner)["evaluations"].remove(self.lookup(uid))
+            self.commit(setup=False)
+            if self.scene.mode == "results":
+                self.scene.evaluations.refresh()
         elif kind in CONDITIONS:
             case = self.lookup(owner)
-            case["restraints" if kind in CONDITIONS[:2] else "loads"].remove(self.lookup(uid))
+            case["restraints" if kind in RESTRAINTS else "loads"].remove(self.lookup(uid))
             self.commit()
 
     def rename(self, key=None):
@@ -408,13 +483,15 @@ class SimulationTab:
         if kind in ("spec", "local") and self.w.active_simulation is self and self.w.can_switch() and self.doc.part:
             self.tree.mesh_command("rename", kind, uid, owner)
             return
-        if (kind in ("case", "group", *CONDITIONS) and self.w.active_simulation is self
+        if (kind in ("case", "group", "probe", "path", *CONDITIONS) and self.w.active_simulation is self
                 and self.w.can_switch() and self.doc.part):
             item = self.lookup(uid)
             value, ok = QInputDialog.getText(self.w, "Rename", "Name", text=item["name"])
             if ok:
                 item["name"] = value.strip()
-                self.commit()
+                self.commit(setup=kind not in ("probe", "path"))
+                if self.scene.mode == "results":
+                    self.scene.evaluations.refresh()
 
     def compute(self, ids, mesh_only=False, *, mesh_ids=None):
         if not self.w.can_switch() or not (ids or mesh_ids) or not self.doc.part:

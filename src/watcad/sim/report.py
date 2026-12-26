@@ -142,6 +142,8 @@ def write_report(result, folder):
         ("メッシュ / 組立 / 求解", f"{m['mesh_s']:.3f} / {m['assembly_s']:.3f} / {m['solve_s']:.3f} s"),
         ("力 / モーメントの釣り合い誤差", f"{m['force_error']:.3%} / {m['moment_error']:.3%}"),
     ]
+    if "strain_energy_Nmm" in m:
+        summary.append(("ひずみエネルギー", f"{m['strain_energy_Nmm']:.7g} N·mm"))
     for key, label in (("max_aspect_ratio", "最大アスペクト比"), ("min_jacobian_mm3", "最小ヤコビアン [mm³]"),
                        ("min_scaled_jacobian", "最小スケールドヤコビアン"),
                        ("negative_jacobians", "負のヤコビアンを検出した要素数"),
@@ -156,10 +158,19 @@ def write_report(result, folder):
             [(d["name"], d["requested"], " / ".join(map(str, d["counts"])), d["corner_nodes"], d["nodes"])
              for d in q["distributions"]])
     content += "<h2>境界条件</h2>"
-    content += table(("種類", "面グループ", "値（グローバル XYZ）"), [
-        (item["type"], item.get("faces", "全体"), " ".join(
-            f"{k} = {v}" for k, v in item.items() if k not in ("type", "faces")) or "0 mm")
-        for item in s["restraints"] + s["loads"]])
+    supports = []
+    vertices = iter(m.get("vertex_points_mm", ()))
+    for item in s["restraints"] + s["loads"]:
+        target = item.get("faces", "全体")
+        if "vertex" in item:
+            target = f"頂点 {next(vertices, '?')} mm"
+        fields = " ".join(f"{k} = {v}" for k, v in item.items() if k not in ("type", "faces", "vertex"))
+        supports.append((item["type"], target, fields or "0 mm"))
+    content += table(("種類", "対象", "値（グローバル XYZ）"), supports)
+    if m.get("traction_resultants"):
+        content += table(("分布表面力", "合力 [N]", "原点まわり [N·mm]"),
+                         [(i, row["force_N"], row["moment_Nmm"])
+                          for i, row in enumerate(m["traction_resultants"], 1)])
     content += table(("原点基準", "X", "Y", "Z"), [
         (key, *(f"{value:.7g}" for value in m[key]))
         for key in ("force_N", "reaction_N", "force_moment_Nmm", "reaction_moment_Nmm")])

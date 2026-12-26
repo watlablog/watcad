@@ -10,7 +10,15 @@ _MAX_REL_VOLUME_ERROR = .01
 _MAX_REL_AREA_ERROR = .02
 
 
-class _MeshQualityError(ValueError):
+class MeshQualityError(ValueError):
+    """Diagnostics from a rejected candidate. Never publish it as a usable mesh."""
+
+    def __init__(self, message, **diagnostics):
+        super().__init__(message)
+        self.diagnostics = diagnostics
+
+
+class _MeshQualityError(MeshQualityError):
     """A finer boundary may allow Gmsh to fit valid cells."""
 
 
@@ -110,7 +118,7 @@ def _boundary(tets, triangles, labels, solids, regions):
     return facets[indices], labels[order]
 
 
-def _quality(points, tets, solids, triangles, labels, part, regions):
+def _quality(points, tets, solids, triangles, labels, part, regions, projected=False):
     a, b, c, d = points[tets].transpose(1, 0, 2)
     volumes = np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a)) / 6
     if not np.isfinite(volumes).all() or volumes.min() <= 0 or len(np.unique(tets)) != len(points):
@@ -128,16 +136,17 @@ def _quality(points, tets, solids, triangles, labels, part, regions):
     region_volumes = np.asarray([r["volume"] for r in regions])
     errors = np.abs(np.bincount(solids, weights=volumes) / region_volumes - 1)
     volume_error = abs(volume / cad_volume - 1)
-    if max(volume_error, errors.max()) > _MAX_REL_VOLUME_ERROR:
+    if not projected and max(volume_error, errors.max()) > _MAX_REL_VOLUME_ERROR:
         raise _MeshQualityError("Mesh volume differs from the CAD solid by more than 1%. "
                                 "Try a smaller mesh size.")
     a, b, c = points[triangles].transpose(1, 0, 2)
     areas = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
     errors = np.abs(np.bincount(labels, weights=areas) / [face.area_mm2 for face in part.faces] - 1)
-    if not np.all(np.isfinite(errors)) or errors.max() > _MAX_REL_AREA_ERROR:
+    if not np.all(np.isfinite(errors)) or (not projected and errors.max() > _MAX_REL_AREA_ERROR):
         face = part.faces[errors.argmax()]
         raise _MeshQualityError(f"Mesh area differs from CAD face F{face.index + 1} by more than 2%. "
-                                "Try a smaller mesh size.")
+                                "Try a smaller mesh size.", elements=len(tets), vertices=len(points),
+                                max_face_area_error=float(errors.max()) if np.isfinite(errors).all() else None)
     return dict(volume_mm3=volume, cad_volume_mm3=cad_volume, volume_error=volume_error,
                 max_face_area_error=float(errors.max()), min_quality=minimum, solid_count=len(regions))
 
@@ -148,7 +157,7 @@ def conflicts(part, spec):
     return Sizing(part, spec).conflicts
 
 
-def _mesh(gmsh, part, size, surface_size, progress, sizing=None):
+def _mesh(gmsh, part, size, surface_size, progress, sizing=None, projected=False):
     progress(f"Tessellating PartBody faces at {surface_size:g} mm…")
     source = part.context.analysis_surface(0, surface_size)
     xyz, tri, faces = _check_surface(source, part.snapshot["bodies"][0]["metrics"])
@@ -175,7 +184,9 @@ def _mesh(gmsh, part, size, surface_size, progress, sizing=None):
             gmsh.finalize()
     points, tets, solids, triangles, labels = result
     triangles, labels = _boundary(tets, triangles, labels, solids, regions)
-    quality = _quality(points, tets, solids, triangles, labels, part, regions)
+    quality = _quality(points, tets, solids, triangles, labels, part, regions, projected)
+    if projected:
+        quality["region_volumes"] = [r["volume"] for r in regions]
     quality.update(size_mm=size, surface_size_mm=surface_size)
     if sizing is not None:
         quality["distributions"] = verify_distributions(points, triangles, sizing, tracked)
@@ -183,11 +194,12 @@ def _mesh(gmsh, part, size, surface_size, progress, sizing=None):
                 face_ids=np.array([f.index for f in part.faces])[labels], quality=quality)
 
 
-def generate_mesh(part, size_mm, progress=print, *, spec=None):
+def generate_mesh(part, size_mm, progress=print, *, spec=None, _projecting=False):
     """Return oriented, zero-based arrays and quality metrics for all PartBody solids."""
     size = float(size_mm)
     if not np.isfinite(size) or size <= 0:
         raise ValueError("Mesh size must be finite and positive in mm.")
+    projected = bool(_projecting and spec and spec.get("order") == 2 and spec.get("geometry") == "curved")
     sizing = None
     if spec and (spec.get("local") or spec.get("sag_mm") or spec.get("min_size_mm")
                  or spec.get("max_size_mm") or not spec.get("curvature", True)
@@ -216,9 +228,9 @@ def generate_mesh(part, size_mm, progress=print, *, spec=None):
         raise RuntimeError("Gmsh is unavailable. Install WATCAD with the sim extra.") from exc
 
     try:
-        return _mesh(gmsh, part, size, size, progress, sizing)
+        return _mesh(gmsh, part, size, size, progress, sizing, projected)
     except _MeshQualityError as exc:
         if .8 * size < minimum:
             raise
         progress(f"{exc} Retrying once with a finer surface at the same volume target.")
-    return _mesh(gmsh, part, size, .8 * size, progress, sizing)
+    return _mesh(gmsh, part, size, .8 * size, progress, sizing, projected)

@@ -8,6 +8,8 @@
 
 ## 計算済みの作例を開く
 
+穴の周りの応力分布を調べるには **Help > Samples > Analysis > Kirsch Plate Quarter** を開きます。**Results** の [Probe と Path](probe-path.md) で点の値と経路のグラフを確認できます。[円孔板の拘束と表面力](verification-setup.md) も参照してください。
+
 **Help > Samples > Analysis > Cantilever Bending** を選びます。**Results** に 100 N の変位分布が表示されます。**Compare** を開き、A に `Beam · 100 N`、B に `Beam · 50 N` を選んで **Compare** を押します。**A** と **B** を切り替え、最大変位が約 0.776 mm から 0.388 mm に変わることを確認できます。
 
 **Setup** で固定端と荷重、**Mesh** で共通の 5 mm メッシュを確認できます。ここまでは GUI だけで試せます。下の手順 1 からは、同じ梁を使って条件を一から設定します。
@@ -149,6 +151,7 @@ Part Design で選択した PartBody の面は Simulation に引き継がれま�
 | Import Study JSON… | [Python API やコマンド](simulation.md)で同じ部品に作った条件を、追加のケースとして読み込みます |
 | Export Study JSON… | 選択したケースの設定を `sim solve` や `sim.StaticStudy.load` に渡します。対応する部品も保存してください |
 | Export Results… | 成功した計算の結果をフォルダに書き出します。HTML レポートを開くか、`watcad sim view` にそのフォルダを渡します |
+| Verification | [片持ち梁と円孔板で静解析を検証](verification.md)します。編集中の Study は変更しません |
 
 ## 6. 形状を編集した後に確認すること
 

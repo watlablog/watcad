@@ -61,6 +61,7 @@ def _check_restraints(nodes, cells, regions, fixed):
 def _conditions(basis, mesh, material, conditions):
     from skfem import FacetBasis, LinearForm, asm
     from skfem.helpers import dot
+    from .traction import traction_values
 
     @LinearForm
     def uniform(v, w):
@@ -73,8 +74,30 @@ def _conditions(basis, mesh, material, conditions):
     facets, face_ids = _boundary_facets(basis.mesh, mesh)
     force = np.zeros(basis.N)
     prescribed = np.full((basis.N // 3, 3), np.nan)
+    tractions = []
+
+    def restrain(nodes, values):
+        if len(values) != 3 or all(v is None for v in values):
+            raise ValueError("Specify at least one displacement component.")
+        for axis, value in enumerate(values):
+            if value is None:
+                continue
+            if not np.isfinite(value):
+                raise ValueError("Prescribed displacements must be finite.")
+            old = prescribed[nodes, axis]
+            if np.any(np.isfinite(old) & (old != value * 1e-3)):
+                raise ValueError(f"Conflicting displacements along {'XYZ'[axis]} at shared nodes.")
+            prescribed[nodes, axis] = value * 1e-3
+
     for item in conditions:
         kind = item["type"]
+        if kind == "vertex_displacement":
+            xyz = np.asarray(item["point_mm"], dtype=float)
+            ids = np.flatnonzero(np.linalg.norm(mesh["points"] - xyz, axis=1) <= 1e-7)
+            if len(ids) != 1:
+                raise ValueError("Vertex Displacement needs exactly one matching mesh vertex. Check the selection.")
+            restrain(ids, item["vector_mm"])
+            continue
         if kind == "gravity":
             load_basis = basis
             vector = material.density * np.asarray(item["vector_m_s2"], dtype=float)
@@ -85,20 +108,24 @@ def _conditions(basis, mesh, material, conditions):
             ids = facets[np.isin(face_ids, selected)]
             if kind in ("clamp", "displacement"):
                 values = (0., 0., 0.) if kind == "clamp" else item["vector_mm"]
-                if len(values) != 3 or all(v is None for v in values):
-                    raise ValueError("Specify at least one displacement component.")
-                nodes = np.unique(basis.get_dofs(facets=ids).all() // 3)
-                for axis, value in enumerate(values):
-                    if value is None:
-                        continue
-                    if not np.isfinite(value):
-                        raise ValueError("Prescribed displacements must be finite.")
-                    old = prescribed[nodes, axis]
-                    if np.any(np.isfinite(old) & (old != value * 1e-3)):
-                        raise ValueError(f"Conflicting displacements along {'XYZ'[axis]} at shared nodes.")
-                    prescribed[nodes, axis] = value * 1e-3
+                restrain(np.unique(basis.get_dofs(facets=ids).all() // 3), values)
                 continue
-            load_basis = FacetBasis(basis.mesh, basis.elem, facets=ids, intorder=2 if basis.mesh.affine else 5)
+            order = 6 if kind == "traction" else (2 if basis.mesh.affine else 5)
+            load_basis = FacetBasis(basis.mesh, basis.elem, facets=ids, intorder=order)
+            if kind == "traction":
+                # Consistent nodal loads at the physical quadrature points, including
+                # midside shape functions and the local outward normal on curved faces.
+                xyz = np.asarray(load_basis.global_coordinates()) * 1000.
+                values = traction_values(item["vector_MPa"], xyz, np.asarray(load_basis.normals)) * 1e6
+                applied = asm(uniform, load_basis, x_force=values[0], y_force=values[1], z_force=values[2])
+                force += applied
+                xyz_nodes = basis.doflocs[:, ::3].T * 1000.
+                tractions.append(dict(
+                    force_N=applied.reshape(-1, 3).sum(axis=0).tolist(),
+                    moment_Nmm=np.cross(xyz_nodes, applied.reshape(-1, 3)).sum(axis=0).tolist(),
+                    min_MPa=(values.min(axis=(1, 2)) * 1e-6).tolist(),
+                    max_MPa=(values.max(axis=(1, 2)) * 1e-6).tolist()))
+                continue
             if kind == "pressure":
                 force += asm(pressure, load_basis, pressure=item["pressure_MPa"] * 1e6)
                 continue
@@ -111,7 +138,7 @@ def _conditions(basis, mesh, material, conditions):
         force += asm(uniform, load_basis, x_force=vector[0], y_force=vector[1], z_force=vector[2])
     if not np.isfinite(force).all():
         raise ValueError("Applied loads must be finite.")
-    return prescribed, force
+    return prescribed, force, tractions
 
 
 def _stresses(basis, displacement, lam, mu):
@@ -187,7 +214,7 @@ def solve_mesh(mesh: dict, material: Material, conditions: list[dict], progress=
     basis = Basis(domain, ElementVector(element), intorder=2 if domain.affine else 5)
     nodes = np.ascontiguousarray(basis.doflocs[:, ::3].T * 1000.)
     cells = np.ascontiguousarray(basis.element_dofs[::3].T // 3)
-    prescribed, force = _conditions(basis, mesh, material, conditions)
+    prescribed, force, tractions = _conditions(basis, mesh, material, conditions)
     fixed = np.isfinite(prescribed)
     _check_restraints(nodes, cells, np.asarray(mesh["regions"]), fixed)
     progress(f"Assembling stiffness matrix ({basis.N:,} DOFs)")
@@ -210,7 +237,8 @@ def solve_mesh(mesh: dict, material: Material, conditions: list[dict], progress=
         raise ValueError("Non-finite displacements. Check supports and element quality.")
     solved = perf_counter()
     progress("Computing reactions and stresses")
-    residual = stiffness @ displacement - force
+    internal = stiffness @ displacement
+    residual = internal - force
     reaction = np.where(fixed, residual.reshape(-1, 3), 0.)
     stress, vm, corners = _stresses(basis, displacement, lam, mu)
     delta = displacement.reshape(-1, 3) * 1000.
@@ -223,6 +251,9 @@ def solve_mesh(mesh: dict, material: Material, conditions: list[dict], progress=
     metrics = _balance(nodes, loads, reaction)
     metrics.update(max_displacement_mm=float(np.linalg.norm(delta, axis=1).max()),
                    max_von_mises_mpa=float(vm.max()), dofs=int(basis.N),
+                   strain_energy_Nmm=float(500. * (displacement @ internal)),
+                   traction_resultants=tractions,
+                   vertex_points_mm=[list(map(float, c["point_mm"])) for c in conditions if c["type"] == "vertex_displacement"],
                    assembly_s=assembled - started, solve_s=solved - assembled)
     return arrays, metrics
 

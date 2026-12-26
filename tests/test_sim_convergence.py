@@ -134,3 +134,92 @@ def test_invalid_comparison_fails_before_meshing(plate, bad):
     params = dict(specification="Hole Distribution.1", divisions=[16, 32], region="LoadedHoles")
     with pytest.raises(ValueError):
         plate.convergence(**{**params, **bad})
+
+
+def test_sweep_solves_both_orders_with_custom_probe_and_preserves_source():
+    pytest.importorskip("gmsh")
+    pytest.importorskip("skfem")
+    study = StaticStudy(load_part(ROOT / "basics/Cantilever Beam.watPart"))
+    study.set_mesh(10., 2)
+    study.clamp(next(f for f in study.part.faces if f.center_mm[0] == 0.))
+    study.force(next(f for f in study.part.faces if f.center_mm[0] == 200.), [0., 0., -100.])
+    initial = study.to_dict()
+    previous = study.mesh.generate(progress=None)
+
+    def evaluate(result):
+        return {"tip": result.probe((200., 10., 5.))["displacement_z"],
+                "support": result.metrics["reaction_N"]}
+
+    report = study.sweep("element_order", [1, 2], evaluate=evaluate,
+                         tolerance={"tip": .01, "support": .001}, progress=None)
+    assert study.to_dict() == initial and study.mesh.cached() is previous
+    assert [row["status"] for row in report.rows] == ["solved", "solved"]
+    assert [row["mesh"]["geometry"] for row in report.rows] == ["straight", "curved"]
+    p1, p2 = report.rows
+    assert p1["dofs"] < p2["dofs"]
+    assert p2["values"]["tip"] == pytest.approx(-.7804878, rel=.02)
+    assert p2["values"]["support"] == pytest.approx([0., 0., 100.], abs=1.e-6)
+    assert p2["relative_changes"]["support"] < .001
+    assert not report.summary()["converged"]
+    json.dumps(report.summary(), allow_nan=False)
+
+
+@pytest.mark.parametrize("parameter,levels,rule,key", [
+    ("global_size", [7., 6., 5.], None, "size_mm"),
+    ("absolute_sag", [.2, .1, .05], None, "sag_mm"),
+    ("growth_rate", [1.6, 1.5, 1.3], None, "growth"),
+    ("edge_distribution", [16, 32, 48], "Edge Distribution.1", "divisions"),
+    ("hole_distribution", [16, 32, 48], "Hole Distribution.1", "divisions"),
+    ("local_size", [4., 3., 2.], "Local Size.1", "size_mm"),
+    ("local_sag", [.15, .1, .05], "Local Sag.1", "sag_mm"),
+])
+def test_sweep_parameters_require_two_consecutive_refinements(plate, monkeypatch, parameter, levels, rule, key):
+    plate.mesh.edge_distribution("E1", 5)
+    plate.mesh.local_size(faces="LoadedHoles", size_mm=5.)
+    plate.mesh.local_sag(faces="LoadedHoles", sag_mm=.2)
+    initial = plate.to_dict()
+    requests = []
+
+    def generate(mesh, *, progress):
+        item = (next(r for r in mesh.settings["local"] if r["name"] == rule) if rule else mesh.settings)
+        requests.append(item[key])
+        n = 10*len(requests)
+        counts = [item[key]] * (4 if parameter == "hole_distribution" else 1)
+        return dict(quality=dict(nodes=n, dofs=3*n, elements=2*n, distributions=[dict(name=rule, counts=counts)]))
+
+    def solve(study, *, progress):
+        return SimpleNamespace(metrics={}, max_displacement_mm=1., max_von_mises_mpa=100. + len(requests))
+
+    monkeypatch.setattr(MeshSpecification, "generate", generate)
+    monkeypatch.setattr(StaticStudy, "solve", solve)
+    report = plate.sweep(parameter, levels, specification=rule, progress=None)
+    assert requests == levels
+    assert plate.to_dict() == initial
+    assert [row["converged"] for row in report.rows] == [None, False, True]
+    assert report.tolerance == {"displacement": .01, "von_mises": .02}
+    assert report.summary()["parameter"] == parameter
+    assert report.rows[-1]["successive_refinements"] == 2
+
+
+def test_sweep_failure_or_skip_invalidates_streak(plate, monkeypatch):
+    def generate(mesh, *, progress):
+        h = mesh.settings["size_mm"]
+        if h == 7:
+            raise RuntimeError("Bad mesh")
+        n = 11 - h if h != 4 else 99_000
+        return dict(quality=dict(nodes=n, dofs=3*n, elements=n*3))
+
+    monkeypatch.setattr(MeshSpecification, "generate", generate)
+    monkeypatch.setattr(StaticStudy, "solve", lambda self, progress: SimpleNamespace(metrics={}))
+    report = plate.sweep("global_size", [10, 9, 9, 8, 7, 6, 5, 4, 3, 2, 1], progress=None,
+                         max_dofs=999_999, tolerance=.1, evaluate=lambda r: 12.)
+    assert report.max_dofs == 180_000
+    assert [r["status"] for r in report.rows] == [
+        "solved", "solved", "skipped", "solved", "error", "solved", "solved", "skipped",
+        "solved", "solved", "solved",
+    ]
+    assert [r["successive_refinements"] for r in report.rows] == [0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 2]
+    assert report.summary()["converged"]
+    for p in ("unknown", "local_size", "element_order", "absolute_sag"):
+        with pytest.raises(ValueError):
+            plate.sweep(p, [1, -1], progress=None)

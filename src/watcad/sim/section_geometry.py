@@ -163,7 +163,7 @@ def _parent_wire(surface):
     return pv.PolyData(surface.points, lines=pv.CellArray.from_regular_cells(outlines))
 
 
-def cut_result(arrays, scale, plane, field) -> tuple[pv.PolyData, pv.PolyData]:
+def cut_result(arrays, scale, plane, field, *, material=None) -> tuple[pv.PolyData, pv.PolyData]:
     """Slice deformed linear or quadratic tetrahedra with the exterior's field convention."""
     if plane is None:
         return pv.PolyData(), pv.PolyData()
@@ -181,6 +181,8 @@ def cut_result(arrays, scale, plane, field) -> tuple[pv.PolyData, pv.PolyData]:
     kind = pv.CellType.QUADRATIC_TETRA if tets.shape[1] == 10 else pv.CellType.TETRA
     volume = pv.UnstructuredGrid({kind: tets[parents]}, xyz)
     volume.cell_data["element"] = parents
+    if material is not None:
+        volume.point_data["material"] = material
     values, association = field
     if association == "node":
         # vtkCutter interpolates on the same midside-node subdivision as

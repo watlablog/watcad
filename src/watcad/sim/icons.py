@@ -4,7 +4,8 @@ from functools import lru_cache
 from ..chrome import _INK, _path, render_icon
 from ..materialui import material_icon
 
-LABELS = dict(clamp="Clamp", displacement="Displacement", force="Distributed Force",
+LABELS = dict(vertex_displacement="Vertex Displacement", traction="Distributed Traction",
+              clamp="Clamp", displacement="Displacement", force="Distributed Force",
               pressure="Pressure", gravity="Gravity", group="Face Group", mesh="Mesh",
               material="Material", compute="Compute", results="Results", compare="Compare",
               section="Section View", case="Static Analysis", groups="Face Groups", loads="Loads", restraints="Restraints")
@@ -38,6 +39,10 @@ _SHAPES = {
     "clamp": _BRACE + _path("M10 23L6 29M16 23L12 29M22 23L18 29M28 23L24 29", GREEN, 2.5),
     "displacement": _path("M4 3H9V29H4Z", _INK, 1.6, BLUE)
                     + _path("M10 13H21V7L30 16L21 25V19H10Z", _INK, 1.6, GREEN),
+    "vertex_displacement": _path("M1 8L8 16L3 29M8 16L12 2", _INK, 2)
+                           + _path("M9 13H21V7L30 16L21 25V19H9Z", _INK, 1.6, GREEN)
+                           + f'<circle cx="8" cy="16" r="4.5" fill="#ffca51" stroke="{_INK}" stroke-width="1.5"/>',
+    "traction": _BEAM + _arrow(7, 2, RED) + _arrow(16, 4, RED) + _arrow(25, 6, RED),
     "force": _BEAM + _arrow(11, 1, RED) + _arrow(23, 2, RED),
     "pressure": _path("M2 14Q16 25 30 14V21Q16 32 2 21Z", _INK, 1.6, BLUE)
                 + "".join(f'<g transform="rotate({angle} 16 1)">{_arrow(16, 1, RED)}</g>'
@@ -45,6 +50,12 @@ _SHAPES = {
     "gravity": _path("M13 2H19V15H26L16 27L6 15H13Z", _INK, 1.7, "#b599fa") + _path("M3 30H29"),
     "compute": _path("M7 3L29 16L7 29Z", _INK, 2, GREEN),
     "results": _HEAT,
+    "probe": _path("M16 29L7 16A11 11 0 1 1 25 16Z", _INK, 1.5, "#ffb94e")
+             + '<circle cx="16" cy="11" r="5" fill="#21374e"/>'
+             + '<circle cx="16" cy="11" r="2.2" fill="#ffffff"/>',
+    "path": _path("M4 25L11 10L19 18L28 5", _INK, 5) + _path("M4 25L11 10L19 18L28 5", BLUE, 2)
+            + "".join(f'<circle cx="{x}" cy="{y}" r="3.3" stroke="{_INK}" fill="#ffc54a"/>'
+                      for x, y in ((4, 25), (11, 10), (19, 18), (28, 5))),
     "compare": "".join(f'<g transform="translate(0 {y}) scale(1 .55)">{_HEAT}</g>' for y in (-1, 14)),
 }
 

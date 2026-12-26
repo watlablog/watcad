@@ -1,4 +1,4 @@
-"""Single-file .watSim v2, with support for reading v1 definitions and arrays.
+"""Single-file .watSim v3, with support for reading v1 and v2 definitions and arrays.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -23,7 +23,7 @@ from ..storage import APPLICATION_ID, StorageError, _check_path, _decode, _encod
 from .document import SimulationDocument
 from .result import Result, _validate, validate_mesh
 
-_VERSION = 2
+_VERSION = 3
 _CHUNK = 1024 * 1024
 _MAX_ARRAY = 64 * _CHUNK
 _MAX_DATASET = 256 * _CHUNK
@@ -170,7 +170,7 @@ def _validate_result(key, study, metrics, mesh):
 
     if (not _is_key(key) or key != metrics["mesh_key"] or not _is_key(metrics["result_key"])
             or type(metrics["format"]) is not int or metrics["format"] != 1
-            or study["type"] != "linear_static" or study["version"] not in (1, 2)
+            or study["type"] != "linear_static" or study["version"] not in (1, 2, 3)
             or not isinstance(study["name"], str) or not study["name"].strip()
             or metrics["quality"] != mesh["quality"] or metrics["source"] != study["source"]
             or not isinstance(metrics["warnings"], list)
@@ -179,7 +179,7 @@ def _validate_result(key, study, metrics, mesh):
                    for k in ("max_displacement_mm", "max_von_mises_mpa"))):
         raise StorageError("Invalid analysis result or mesh reference.")
     settings = study["mesh"]
-    if study["version"] == 2:
+    if study["version"] >= 2:
         specification.validate(settings)
     elif set(settings) != {"size_mm", "order"} or settings["order"] != 2:
         raise StorageError("Invalid legacy result mesh settings.")
@@ -189,6 +189,25 @@ def _validate_result(key, study, metrics, mesh):
         values = metrics[name]
         if len(values) != 3 or any(type(x) not in (float, int) for x in values):
             raise StorageError(f"Invalid simulation result: {name}.")
+    if study["version"] == 3:
+        from .study import _condition
+
+        def vector(values):
+            return (isinstance(values, list) and len(values) == 3
+                    and all(type(v) in (int, float) and np.isfinite(v) for v in values))
+
+        for section in ("loads", "restraints"):
+            for entry in study[section]:
+                _condition(entry, section == "restraints")
+        vertices = metrics.get("vertex_points_mm", [])
+        tractions = metrics.get("traction_resultants", [])
+        if (not isinstance(vertices, list) or not isinstance(tractions, list)
+                or len(vertices) != sum("vertex" in s for s in study["restraints"])
+                or len(tractions) != sum(c["type"] == "traction" for c in study["loads"])
+                or not all(map(vector, vertices))
+                or any(not vector(t[k]) for t in tractions
+                       for k in ("force_N", "moment_Nmm", "min_MPa", "max_MPa"))):
+            raise StorageError("Invalid saved vertex supports or traction resultants.")
     materials.from_record(metrics["material"])
 
 
@@ -229,6 +248,9 @@ def write_sim(path, doc, part_path, source, document_id):
         wanted = set(data["last_mesh"].values())
         meshes = {k: v for k, v in doc.meshes.items() if k in wanted}
         results = {uid: r for uid, r in doc.results.items() if uid in ids}
+        # Stale results can retain v3 inputs even when all new conditions were deleted.
+        version = _VERSION if any(r.study["version"] == 3 for r in results.values()) else data["version"]
+        db.execute(f"PRAGMA user_version={version}")
         for result in results.values():
             meshes.setdefault(result.metrics["mesh_key"], result.mesh)
         for key, mesh in meshes.items():
@@ -293,7 +315,7 @@ def read_sim(path, *, snapshot=True):
         try:
             _protect(db)
             if (db.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,)
-                    or db.execute("PRAGMA user_version").fetchone() not in ((1,), (_VERSION,))):
+                    or db.execute("PRAGMA user_version").fetchone() not in ((1,), (2,), (_VERSION,))):
                 raise StorageError("Unsupported simulation file version.")
             schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(_SCHEMA) + 1)
             if len(schema) != len(_SCHEMA) or {sql for sql, in schema} != set(_SCHEMA):

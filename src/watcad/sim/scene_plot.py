@@ -9,6 +9,8 @@ from ..viewdata import DisplayData
 from ..viewport import _edge_mesh
 from .section_geometry import cad_cap, clip, cut_result
 from .viewer import ResultPlot
+from .elements import EDGES
+from .facets import connectivity
 
 
 class CADShape:
@@ -38,12 +40,45 @@ def perimeter(cap):
                                      manifold_edges=False, non_manifold_edges=False)
 
 
+def material_coordinates(arrays):
+    """A continuous P1 coordinate field on the renderer's P2 subdivision.
+
+    vtkClipPolyData and vtkCutter interpolate it even at newly-created section
+    vertices. Elevate the picked material point back to the actual P2 element
+    before sampling. This also works at very large display deformation scales.
+    """
+    linear = arrays["nodes"]
+    if "tetra10" in arrays:
+        linear = linear.copy()
+        ids = arrays["tetra10"]
+        linear[ids[:, 4:]] = linear[ids[:, EDGES]].mean(axis=2)
+    return linear
+
+
+def material_point(arrays, dataset, cell_id, pcoords):
+    """Recover a material location from a vtkCellPicker hit on skin or section."""
+    cell = dataset.GetCell(cell_id)
+    weights = [0.] * cell.GetNumberOfPoints()
+    cell.InterpolateFunctions(pcoords, weights)
+    pt_ids = [cell.GetPointId(i) for i in range(len(weights))]
+    xyz = np.asarray(weights) @ dataset.point_data["material"][pt_ids]
+    if "tetra10" not in arrays:
+        return xyz
+    cell = connectivity(arrays)[dataset.cell_data["element"][cell_id]]
+    nodes = arrays["nodes"][cell]
+    rst = np.linalg.solve((nodes[1:4] - nodes[0]).T, xyz - nodes[0])
+    bary = np.r_[1. - rst.sum(), rst]
+    return np.r_[bary*(2*bary-1), 4*bary[EDGES].prod(axis=1)] @ nodes
+
+
 class WorkbenchPlot(ResultPlot):
     """Keep the full exterior as the source, including when the section is empty."""
 
     def __init__(self, view, result, fields, cad):
         super().__init__(view, result, fields)
         self.result = result
+        self.material = material_coordinates(result.arrays)
+        self.surface.point_data["material"] = self.material[self.surface["node"]]
         self.cad = cad
         self.reference_wire = self.original.mapper.dataset
         self.reference_surface = self.surface.copy()
@@ -83,7 +118,7 @@ class WorkbenchPlot(ResultPlot):
         if plane is None:
             return
         field = self.fields[self.title]
-        cap, edges = cut_result(self.result.arrays, scale, plane, field)
+        cap, edges = cut_result(self.result.arrays, scale, plane, field, material=self.material)
         if cap.n_cells:
             self.cap = self.view.add_mesh(
                 cap, scalars="field", preference="cell" if field[1] == "element" else "point",

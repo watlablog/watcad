@@ -17,12 +17,17 @@ from .scene_plot import CADShape, WorkbenchPlot, lines, perimeter
 from .section_controls import SectionController
 from .section_geometry import MeshSection, cad_cap, clip
 from .viewer import result_fields
+from .evaluation_display import Evaluations
 
 
 def _value(condition):
     kind = condition["type"]
     if kind == "clamp":
         return ""
+    if kind == "traction":
+        return "XYZ [MPa]"
+    if kind == "vertex_displacement":
+        kind = "displacement"
     if kind == "pressure":
         return f"{condition['pressure_MPa']:g} MPa"
     field, unit = {"force": ("vector_N", "N"), "displacement": ("vector_mm", "mm"),
@@ -62,18 +67,35 @@ def _guides(condition, faces, data):
     if kind == "gravity":
         yield (data.points.max(axis=0) + data.points.min(axis=0)) / 2, condition["vector_m_s2"]
         return
+    if kind == "vertex_displacement":
+        point = condition["point_mm"]
+        if np.any(np.linalg.norm(data.points - point, axis=1) <= 1e-7):
+            for axis, value in zip(np.eye(3), condition["vector_mm"]):
+                if value is not None:
+                    yield point, -axis if value < 0 else axis
+        return
     for face in faces:
         ids = np.flatnonzero(data.face_ids == face)
         if not len(ids):
             continue
         triangles = data.points[data.triangles[ids]]
         centers = triangles.mean(axis=1)
-        if kind == "force":
+        if kind in ("force", "traction"):
             # A planar rectangle may have only two triangles. Include interior
             # samples near each corner so a large face can show three arrows.
             samples = .68 * triangles + .32 * centers[:, None, :]
             centers = np.vstack((centers, samples.reshape(-1, 3)))
         chosen = np.linalg.norm(centers - centers.mean(axis=0), axis=1).argmin()
+        if kind == "traction":
+            from .traction import traction_values
+            # For a deformed view, use the original coordinates and normals.
+            ref = getattr(data, "reference", None)
+            source = triangles if ref is None else ref[data.triangles[ids]]
+            mids = source.mean(axis=1)
+            samples = .68 * source + .32 * mids[:, None, :]
+            sample_xyz = np.vstack((mids, samples.reshape(-1, 3)))
+            sample_normal = data.normals[np.r_[ids, np.repeat(ids, 3)]]
+
         if kind == "displacement":
             # Zero means constrained on that axis. Only None means free.
             for axis, value in zip(np.eye(3), condition["vector_mm"]):
@@ -81,16 +103,23 @@ def _guides(condition, faces, data):
                     yield centers[chosen], -axis if value < 0 else axis
             continue
         distance = np.full(len(centers), np.inf)
-        count = {"pressure": 5, "force": 3}.get(kind, 1)
+        count = {"pressure": 5, "force": 3, "traction": 5}.get(kind, 1)
         for _ in range(min(len(centers), count)):
             if kind == "pressure":
                 normal = data.normals[ids[chosen]]
                 direction = -normal if condition["pressure_MPa"] >= 0 else normal
+            elif kind == "traction":
+                try:
+                    direction = traction_values(condition["vector_MPa"], sample_xyz[chosen], sample_normal[chosen])
+                except ValueError:
+                    # An undefined visual sample must never prevent load inspection.
+                    direction = np.zeros(3)
             elif kind == "force":
                 direction = condition["vector_N"]
             else:
                 direction = data.normals[ids[chosen]]
-            yield centers[chosen], direction
+            if kind != "traction" or np.linalg.norm(direction) > 1.e-12:
+                yield centers[chosen], direction
             distance = np.minimum(distance, np.linalg.norm(centers - centers[chosen], axis=1))
             chosen = distance.argmax()
 
@@ -110,7 +139,8 @@ class _Symbols(QWidget):
         self.hits.clear()
         self.guides = [(c, list(_guides(c, indices, data))) for c, indices in conditions
                        if c.get("visible", True)] if data else []
-        self.setVisible(bool(self.guides))
+        layer = getattr(self, "evaluations", None)
+        self.setVisible(bool(self.guides or layer and (layer.rows or layer.draft)))
         self.update()
 
     def hit(self, pos):
@@ -126,6 +156,8 @@ class _Symbols(QWidget):
         labels, markers = [], set()
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if hasattr(self, "evaluations"):
+                self.evaluations.paint(painter)
             for condition, guides in self.guides:
                 kind = condition["type"]
                 selected = self.highlighted and self.highlighted == condition.get("id")
@@ -141,7 +173,7 @@ class _Symbols(QWidget):
                     norm = np.linalg.norm(projected)
                     direction = QPointF(*(projected / norm)) if norm > .04 else QPointF(0, -1)
                     side = QPointF(direction.y(), -direction.x())
-                    if kind == "force":
+                    if kind in ("force", "traction"):
                         # Avoid a stack of parallel arrows on a foreshortened face.
                         if any(abs(QPointF.dotProduct(tip - p, side)) < 12 and
                                (tip - p).manhattanLength() < 55 for p in force_tips):
@@ -158,7 +190,8 @@ class _Symbols(QWidget):
                     if tip != anchor:
                         painter.setPen(QPen(color, 1.2))
                         painter.drawLine(anchor, tip)
-                    held = kind == "displacement" and condition["vector_mm"][np.argmax(abs(delta))] == 0
+                    held = (kind in ("displacement", "vertex_displacement")
+                            and condition["vector_mm"][np.argmax(abs(delta))] == 0)
                     end = tip - direction * 35
                     for stroke, width in ((QColor("#132434"), 5), (color, 2.5)):
                         painter.setPen(QPen(stroke, width))
@@ -222,6 +255,7 @@ class _Symbols(QWidget):
 
 class SimulationScene(QObject):
     mode_changed = Signal(str)
+    evaluate_requested = Signal(str)
 
     def __init__(self, view, doc, on_select, on_edit):
         super().__init__(view)
@@ -240,6 +274,7 @@ class SimulationScene(QObject):
         self.highlighted_cells = None
         self.results = self.fields = ()
         self.overlay = _Symbols(view)
+        self.overlay.evaluations = self.evaluations = Evaluations(self)
         self.overlay.setGeometry(view.rect())
         self.controls = ViewControls(self)
         self.condition_display = ConditionDisplay(self)
@@ -294,6 +329,7 @@ class SimulationScene(QObject):
         self.view.cancel_navigation()
         self.targets.clear()
         self.highlighted_cells = None
+        self.evaluations.clear()
         self.condition_display.clear()
         if self.plot is not None:
             self.plot.clear()
@@ -558,6 +594,7 @@ class SimulationScene(QObject):
             status = self.doc.status(active)
             if status != "Up to date":
                 name += f"  ·  {status}\nLast successful run"
+        self.evaluations.refresh()
         self._show("results", name)
 
     def field_changed(self, title):
@@ -598,6 +635,9 @@ class SimulationScene(QObject):
         return None
 
     def click(self, x, y):
+        if self.evaluations.editor and not self.busy:
+            self.evaluations.editor.pick(x, y)
+            return
         if self.targets.editor and self.data is not None:
             hit = self.targets.pick(x, y)
             if hit:

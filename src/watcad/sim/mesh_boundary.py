@@ -311,6 +311,18 @@ def _boundary_graph(points, xyz, tri, labels, sizing, charts, concave):
             if i is not None and a in charts and b in charts:
                 sampled = _sample_edge(xyz[chain], sizing.edges[i], i, (a, b), sizing,
                                        a in concave or b in concave)
+                if (i in sizing.counts and chain[0] == chain[-1] and
+                        sizing.edges[i]["kind"] == "circle" and (a in sizing.holes or b in sizing.holes)):
+                    # A complete rim has no physical start vertex. Use the same
+                    # angular origin at both ends, independent of tessellation.
+                    hole = a if a in sizing.holes else b
+                    axis = np.asarray(sizing.faces[hole]["axis"])
+                    u, v = _basis(axis)
+                    center = sizing.edges[i]["center"]
+                    turn = np.cross(sampled[0]-center, sampled[1]-center)
+                    angle = np.sign(turn @ axis)*np.linspace(0., 2*pi, len(sampled))[:, None]
+                    sampled = center + sizing.edges[i]["radius"]*(np.cos(angle)*u+np.sin(angle)*v)
+                    points[chain[0]] = sampled[0]
                 new = list(range(len(points), len(points)+len(sampled)-2))
                 points.extend(sampled[1:-1])
                 chain = [chain[0], *new, chain[-1]]

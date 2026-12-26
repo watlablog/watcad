@@ -41,9 +41,13 @@ def thumbnail(view, item):
     camera = view.camera
     if item in SIMULATIONS:
         view.remove_scalar_bar(render=False)
-        view.camera_position = ((255, -420, 145), (100, 10, 5), (0, 0, 1))
         plot = view.sim_scene.plot
-        plot.redraw(48., True, False)
+        if item == SIMULATIONS[0]:
+            view.camera_position = ((255, -420, 145), (100, 10, 5), (0, 0, 1))
+            plot.redraw(48., True, False)
+        else:
+            # Keep the plate's saved view, with the bore and stress field unobscured.
+            plot.redraw(1., False, False)
         points = np.vstack((plot.xyz, plot.surface.points))
     else:
         points = np.asarray(view.surface.points)
@@ -73,16 +77,20 @@ def thumbnail(view, item):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--simulation-only", action="store_true",
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--simulation-only", action="store_true",
                         help="Update the solved thumbnails and the gallery screenshot only.")
+    subset.add_argument("--kirsch-only", action="store_true",
+                        help="Update the Kirsch cards and the gallery screenshot only.")
     args = parser.parse_args()
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
     app = QApplication(["WATCAD"])
     app.setApplicationName("WATCAD")
-    section = sim_icon("section")
-    assert section.pixmap(max(section.availableSizes(), key=QSize.width), 1.0).save(
-        str(ASSETS / "icons/section-view.png"))
-    if not args.simulation_only:
+    if not args.kirsch_only:
+        section = sim_icon("section")
+        assert section.pixmap(max(section.availableSizes(), key=QSize.width), 1.0).save(
+            str(ASSETS / "icons/section-view.png"))
+    if not args.simulation_only and not args.kirsch_only:
         icon = tool_icon("CircularPattern")
         size = max(icon.availableSizes(), key=QSize.width)
         assert icon.pixmap(size, 1.0).save(str(ASSETS / "icons/circularpattern.png"))
@@ -90,6 +98,8 @@ def main():
     w.show()
     try:
         items = SIMULATIONS if args.simulation_only else (*PARTS, *PRODUCTS, *SIMULATIONS)
+        if args.kirsch_only:
+            items = [item for item in items if item.title.startswith("Kirsch Plate")]
         for item in items:
             w.resize(1160, 750)
             w.files.open_paths([item.path])

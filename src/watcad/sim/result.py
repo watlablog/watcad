@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,6 +40,20 @@ class Result:
     @property
     def max_von_mises_mpa(self):
         return self.metrics["max_von_mises_mpa"]
+
+    @cached_property
+    def path(self):
+        """Construct paths in the reference (undeformed) model in mm."""
+        from .probe import Paths
+        return Paths(self)
+
+    def probe(self, point, *, element=None, axes=None):
+        """Sample a material point, optionally on the side of a zero-based element."""
+        return self.path.points([point]).evaluate(element=element, axes=axes).row(0)
+
+    def centroids(self):
+        """Solver evaluation locations, stresses, strains and physical volumes."""
+        return self.path.centroids()
 
     def _write(self, folder, *, include_mesh=True):
         write_json(folder / "summary.json", self.metrics)

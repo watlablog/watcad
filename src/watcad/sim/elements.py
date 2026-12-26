@@ -84,7 +84,7 @@ def _boundary(part, mesh, edges, midpoints, curved):
     return worst
 
 
-def _quality(corners, shifts):
+def _quality(corners, shifts, regions=None, targets=None):
     # h_max / minimum altitude, normalized to one for a regular tetrahedron.
     vectors = corners[:, EDGES[:, 1]] - corners[:, EDGES[:, 0]]
     lengths = np.linalg.norm(vectors, axis=2)
@@ -121,8 +121,16 @@ def _quality(corners, shifts):
                 volume[curved] += weights[k]*det
     invalid = (minimum <= 0) | (scaled <= 0) | ~np.isfinite(scaled)
     if np.any(invalid):
-        raise ValueError(f"{invalid.sum()} inverted or degenerate tetrahedra after projection. "
-                         "Refine the boundary or select straight geometry.")
+        from .meshing import MeshQualityError
+        raise MeshQualityError(f"{invalid.sum()} inverted or degenerate tetrahedra after projection. "
+                               "Refine the boundary or select straight geometry.",
+                               elements=len(corners), negative_jacobians=int((minimum < 0).sum()),
+                               invalid_elements=int(invalid.sum()),
+                               min_scaled_jacobian=float(scaled.min()) if np.isfinite(scaled).all() else None)
+    if targets is not None:
+        region_volumes = np.bincount(regions, weights=volume, minlength=len(targets))
+        if np.max(np.abs(region_volumes / targets - 1)) > .01:
+            raise ValueError("Projected solid volume differs from CAD by more than 1%.")
     q = dict(min_edge_mm=float(lengths.min()), max_edge_mm=float(lengths.max()),
              min_jacobian_mm3=float(minimum.min()), min_scaled_jacobian=float(scaled.min()),
              negative_jacobians=0, max_aspect_ratio=float(aspect.max()), volume_mm3=float(volume.sum()))
@@ -143,7 +151,8 @@ def prepare_elements(part, mesh, settings):
         mesh["tetra10"] = np.column_stack((tets, domain.t2e.T + count))
         count += len(midpoints)
     shifts = (midpoints - points[edges].mean(axis=1))[domain.t2e.T]
-    mesh["cell_quality"], stats = _quality(points[tets], shifts)
+    targets = mesh["quality"].pop("region_volumes", None)
+    mesh["cell_quality"], stats = _quality(points[tets], shifts, mesh.get("regions"), targets)
     q = mesh["quality"]
     q.update(stats, elements=len(tets), nodes=count, dofs=3*count, order=settings["order"],
              geometry=settings["geometry"], max_deviation_mm=error, deviation_method="sampled",

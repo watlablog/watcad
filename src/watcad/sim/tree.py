@@ -7,10 +7,12 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QTreeWidgetItem
 
 from ..chrome import SpecificationTree
 from .icons import LABELS, sim_icon
+from .study import RESTRAINTS, resolve_vertex
 from .mesh_panel import resolve_conflicts, supports
 
 ROLE = Qt.ItemDataRole.UserRole
-CONDITIONS = ("clamp", "displacement", "pressure", "force", "gravity")
+LOADS = ("pressure", "force", "gravity")
+CONDITIONS = (*RESTRAINTS, *LOADS, "traction")
 
 
 class SimulationTree(SpecificationTree):
@@ -50,9 +52,12 @@ class SimulationTree(SpecificationTree):
 
         def group_row(parent, kind, entry, owner=None):
             problem = None
-            if "faces" in entry:
+            if "faces" in entry or "vertex" in entry:
                 try:
-                    doc.indices(entry["faces"])
+                    if "vertex" in entry:
+                        resolve_vertex(doc.part, entry["vertex"])
+                    else:
+                        doc.indices(entry["faces"])
                 except ValueError as exc:
                     problem = str(exc)
             item = row(parent, kind, entry["name"], entry["id"], owner, error=bool(problem))
@@ -119,6 +124,8 @@ class SimulationTree(SpecificationTree):
                     for entry in case[section]:
                         group_row(folder, entry["type"], entry, uid)
                 results = row(node, "results", "Results", owner=uid, expanded=False)
+                for item in case.get("evaluations", []):
+                    group_row(results, item["type"], item, uid)
                 if uid in doc.results:
                     for field in ("Displacement", "Von Mises", "Stress Components", "Reaction Force"):
                         row(results, "field", field, field, uid, icon="results")
@@ -129,11 +136,27 @@ class SimulationTree(SpecificationTree):
                 self.rows[key].setSelected(True)
         self.schedule_mask()
 
+    def evaluation_status(self):
+        for uid, (item, table) in self.tab.scene.evaluations.rows.items():
+            row = self.rows.get((item["type"], uid, self.tab.scene.evaluations.case["id"]))
+            if row is not None:
+                problem = ""
+                if table is None:
+                    problem = "  ·  Evaluation unavailable"
+                elif not table["valid"].all():
+                    problem = f'  ·  Out of Domain ({(~table["valid"]).sum()}/{len(table["valid"])})'
+                row.setText(0, item["name"] + problem)
+                row.setToolTip(0, item["name"] + problem)
+                row.setIcon(0, sim_icon(item["type"], bool(problem)))
+
     def highlight(self):
         tab = self.tab
         kind, uid, owner = self.key() if self.selectedItems() else (None, None, None)
         if not tab.active or tab is not tab.w.active_simulation or not tab.w.can_switch():
             return
+        if tab.scene.mode == "results":
+            tab.scene.evaluations.focus = uid if kind in ("probe", "path") else None
+            tab.scene.evaluations.update()
         tab.scene.condition_display.highlight(uid if kind in CONDITIONS else None)
         if tab.scene.targets.targets:
             tab.scene.targets.show([])
@@ -148,6 +171,9 @@ class SimulationTree(SpecificationTree):
             try:
                 indices = tab.doc.indices(item["faces"]) if "faces" in item else []
                 tab.pick(indices)
+                if "vertex" in item:
+                    from .specification import resolve
+                    tab.scene.targets.show([("point", resolve(tab.doc.part, item["vertex"]))])
             except ValueError as exc:
                 tab.warning(exc, error=True)
         tab.w.simulation_tools.refresh()
@@ -251,8 +277,10 @@ class SimulationTree(SpecificationTree):
                 menu.addAction("Compare…", tab.compare)
             if uid in tab.doc.results or uid in tab.doc.errors:
                 menu.addAction("Calculation Details", lambda: tab.details(uid))
+        if kind in ("probe", "path") and owner in tab.doc.results:
+            menu.addAction("Inspect…" if tab.missing else "Edit…", lambda: tab.edit(key))
         if kind in ("material", "mesh", "group", *CONDITIONS) and tab.doc.part:
-            menu.addAction("Edit…", lambda: tab.edit(key))
+            menu.addAction("Properties…" if kind == "traction" else "Edit…", lambda: tab.edit(key))
         if kind in ("spec", "global", "locals", "local", "quality"):
             if tab.doc.part:
                 menu.addAction("Properties…", lambda: tab.edit(key))
@@ -260,6 +288,8 @@ class SimulationTree(SpecificationTree):
                 menu.addAction("Show Mesh", lambda: self.mesh_command("show", *key))
         if kind == "results" and uid is None and owner in tab.doc.results:
             menu.addAction("Show Results", lambda: tab.edit(key))
+            for choice in ("probe", "path"):
+                menu.addAction(choice.title() + "…", lambda _, k=choice: tab.evaluate(k, owner=owner))
             menu.addAction("Calculation Details", lambda: tab.details(owner))
         if tab.doc.part:
             if kind == "root":
@@ -281,11 +311,11 @@ class SimulationTree(SpecificationTree):
             if kind in ("root", "groups"):
                 menu.addAction(tab.w.simulation_tools.actions["case" if kind == "root" else "group"])
             if kind in ("restraints", "loads"):
-                for cmd in (CONDITIONS[:2] if kind == "restraints" else CONDITIONS[2:]):
+                for cmd in (RESTRAINTS if kind == "restraints" else LOADS):
                     menu.addAction(LABELS[cmd], lambda checked=False, c=cmd: tab.create(owner, c))
-            if kind in CONDITIONS:
+            if kind in ("probe", "path", *CONDITIONS):
                 menu.addAction("Hide" if tab.lookup(uid)["visible"] else "Show", lambda: tab.toggle(uid))
-            if kind in ("case", "group", "spec", "local", *CONDITIONS):
+            if kind in ("case", "group", "spec", "local", "probe", "path", *CONDITIONS):
                 menu.addAction("Rename…", lambda: tab.rename(key))
                 menu.addAction("Delete", lambda: tab.delete(key))
         if not menu.isEmpty():

@@ -19,7 +19,7 @@ from watcad.document import PartDocument, rectangle
 from watcad.panels import FeaturePanel
 from watcad.sketchui import SketchEditor
 from watcad import sketch as sk
-from gui_helpers import sample_window
+from gui_helpers import activate_window, sample_window
 from watcad.viewdata import Selection
 
 
@@ -86,9 +86,7 @@ def test_english_sample_tree_and_transparent_overlay(window):
     assert window.history.snapshot["metrics"]["volume"] == pytest.approx(58869.026645, rel=1e-6)
     # F3 is a window shortcut. After the viewer tests macOS may still be
     # activating this window even though the modeling worker has finished.
-    window.activateWindow()
-    window.viewport.setFocus()
-    assert QTest.qWaitForWindowActive(window, 5000)
+    activate_window(window, window.viewport)
     QTest.keyClick(window.viewport,Qt.Key.Key_F3)
     assert not window.tree.isVisible()
     QTest.keyClick(window.viewport,Qt.Key.Key_F3)

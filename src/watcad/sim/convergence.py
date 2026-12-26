@@ -1,4 +1,4 @@
-"""Compare an edge or hole distribution without changing the reference study."""
+"""Non-destructive mesh sweeps and regional edge / hole distribution comparisons."""
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from math import isfinite
@@ -22,13 +22,17 @@ class ConvergenceReport:
     tolerance: dict | None
     rows: list
     region: str | None
+    parameter: str | None = None
 
     def summary(self):
         """Return plain values for JSON, without mesh arrays or solver logs."""
-        return dict(specification=self.specification, region=self.region, faces=list(self.faces),
+        data = dict(specification=self.specification, region=self.region, faces=list(self.faces),
                     quantities=list(self.quantities), max_dofs=self.max_dofs,
                     tolerance=deepcopy(self.tolerance), rows=deepcopy(self.rows),
                     converged=self.rows[-1]["converged"])
+        if self.parameter:
+            data["parameter"] = self.parameter
+        return data
 
 
 def _region(study, region):
@@ -54,6 +58,10 @@ def _limits(quantities, tolerance):
         raise ValueError("Choose distinct quantities from von_mises, displacement and reaction.")
     if tolerance is None:
         return None
+    return _thresholds(quantities, tolerance)
+
+
+def _thresholds(quantities, tolerance):
     limits = tolerance if isinstance(tolerance, dict) else dict.fromkeys(quantities, tolerance)
     if (set(limits) != set(quantities) or any(type(v) not in (int, float) or not isfinite(v) or v < 0
                                             for v in limits.values())):
@@ -109,26 +117,37 @@ def _values(result, faces, quantities):
     return values
 
 
-def _stage(study, row, report, faces, previous, progress):
-    settings = study.mesh.settings
-    rule = next(r for r in settings["local"] if r["name"] == report.specification)
-    rule["divisions"] = row["divisions"]
-    study.mesh.replace(settings)
-    quality = study.mesh.generate(progress=progress)["quality"]
+def _mesh_stats(row, quality, rule=None):
     row.update(nodes=quality["nodes"], elements=quality["elements"], dofs=quality["dofs"],
                quality={k: quality[k] for k in ("min_quality", "max_aspect_ratio", "min_scaled_jacobian",
                                                  "negative_jacobians", "max_deviation_mm") if k in quality})
-    counts = [n for d in quality["distributions"] if d["name"] == report.specification for n in d["counts"]]
+    if not rule or rule["type"] not in ("edge", "hole"):
+        return
+    counts = [n for d in quality["distributions"] if d["name"] == rule["name"] for n in d["counts"]]
     expected = len(rule["targets"]) * (2 if rule["type"] == "hole" else 1)
     if len(counts) != expected:
         raise ValueError("Missing measured divisions on one or more selected edges or rims.")
     # When sag takes precedence, holes of different radii can legitimately
     # need different counts. Keep the measured counts for every rim.
     row.update(actual_divisions=counts[0] if len(set(counts)) == 1 else None, counts=counts)
+
+
+def _trial(study):
+    part = copy(study.part)
+    part.groups = dict(part.groups)
+    return type(study).from_dict(part, study.to_dict())
+
+
+def _stage(study, row, report, faces, previous, progress):
+    settings = study.mesh.settings
+    rule = next(r for r in settings["local"] if r["name"] == report.specification)
+    rule["divisions"] = row["divisions"]
+    study.mesh.replace(settings)
+    _mesh_stats(row, study.mesh.generate(progress=progress)["quality"], rule)
     if row["dofs"] > report.max_dofs:
         row.update(status="skipped", reason=f"Mesh exceeds the {report.max_dofs:,} DOF limit.")
         return
-    if previous and counts == previous["counts"]:
+    if previous and row["counts"] == previous["counts"]:
         row.update(status="skipped", reason="Effective distribution was not refined. Check sag priority.")
         return
     values = _values(study.solve(progress=progress), faces, report.quantities)
@@ -165,9 +184,7 @@ def convergence(study, specification, divisions, region, quantities, max_dofs, t
     faces = _region(study, region)
     report = ConvergenceReport(specification, tuple(f.label for f in faces), quantities, min(max_dofs, MAX_DOFS),
                                limits, [], region if isinstance(region, str) else None)
-    part = copy(study.part)
-    part.groups = dict(part.groups)
-    trial = type(study).from_dict(part, study.to_dict())
+    trial = _trial(study)
     previous = None
     for n in levels:
         if progress:
@@ -183,3 +200,144 @@ def convergence(study, specification, divisions, region, quantities, max_dofs, t
         row["elapsed_s"] = perf_counter() - started
         report.rows.append(row)
     return report
+
+
+# Parameter -> optional local rule type, setting key. Size and sag in mm.
+_PARAMETERS = {
+    "global_size": (None, "size_mm"), "absolute_sag": (None, "sag_mm"),
+    "growth_rate": (None, "growth"), "element_order": (None, "order"),
+    "local_size": ("size", "size_mm"), "local_sag": ("sag", "sag_mm"),
+    "edge_distribution": ("edge", "divisions"), "hole_distribution": ("hole", "divisions"),
+}
+
+
+def _levels(study, parameter, values, specification):
+    """Validate the entire requested series before starting the first worker."""
+    from .specification import resolved
+    if parameter not in _PARAMETERS:
+        raise ValueError("Choose a mesh parameter from " + ", ".join(_PARAMETERS) + ".")
+    kind, key = _PARAMETERS[parameter]
+    if not kind and specification is not None:
+        raise ValueError("Global parameters do not take a local specification.")
+    levels = []
+    for value in values:
+        if isinstance(value, np.generic):
+            value = value.item()
+        if type(value) not in (int, float) or not isfinite(value):
+            raise ValueError("Choose finite numeric mesh parameters.")
+        settings = study.mesh.settings
+        rule = None
+        if kind:
+            rule = next((r for r in settings["local"] if r["name"] == specification), None)
+            if not rule or not rule["enabled"] or rule["type"] != kind:
+                raise ValueError(f"Choose an enabled {parameter} specification by name.")
+            rule[key] = value
+        else:
+            settings[key] = value
+            if key == "order" and value == 1:
+                settings["geometry"] = "straight"
+        resolved(study.part, settings)
+        levels.append((value, settings, rule))
+    if len(levels) < 2:
+        raise ValueError("Supply at least two mesh levels.")
+    return levels
+
+
+def _measure(result, evaluate):
+    if evaluate is None:
+        return {"displacement": result.max_displacement_mm, "von_mises": result.max_von_mises_mpa}
+    raw = evaluate(result)
+    if not isinstance(raw, dict):
+        raw = {"value": raw}
+    if not raw or not all(isinstance(k, str) and k for k in raw):
+        raise ValueError("Return a measurement or a nonempty dictionary of named measurements.")
+    values = {}
+    for key, x in raw.items():
+        a = np.asarray(x, dtype=float)
+        if a.ndim > 1 or not a.size or not np.isfinite(a).all():
+            raise ValueError(f"Expected a finite scalar or vector for {key}.")
+        values[key] = a.tolist()
+    return values
+
+
+def _refined(current, previous, parameter):
+    if "counts" in current:
+        delta = np.subtract(current["counts"], previous["counts"])
+        return bool((delta >= 0).all() and (delta > 0).any())
+    if parameter == "element_order":
+        return current["value"] > previous["value"]
+    return current["value"] < previous["value"] and current["dofs"] > previous["dofs"]
+
+
+def sweep(study, parameter, values, *, specification=None, evaluate=None,
+          max_dofs=180_000, tolerance=None, progress=print):
+    """Compare a scalar or named measurements over a sequence of mesh settings.
+
+    Counts and order increase with refinement. Size, sag and growth rate
+    decrease. Convergence requires two consecutive, effective refinements
+    satisfying every requested limit. Failed or skipped trials break the run.
+    """
+    from .solver import MAX_DOFS
+    if type(max_dofs) is not int or max_dofs < 1:
+        raise ValueError("Set a positive integer DOF budget.")
+    limit = min(MAX_DOFS, max_dofs)
+    levels = _levels(study, parameter, values, specification)
+    if evaluate is not None and not callable(evaluate):
+        raise ValueError("Pass a callable evaluate(result).")
+    names = ("displacement", "von_mises") if evaluate is None else ()
+    if isinstance(tolerance, dict) and not names:
+        names = tuple(tolerance)
+    limits = _thresholds(names or ("value",), tolerance) if tolerance is not None else None
+    rows = []
+    trial = _trial(study)
+    previous = None
+    streak = 0
+    for value, settings, rule in levels:
+        if progress:
+            progress(f"{specification or parameter} · {value}")
+        row = dict(value=value, mesh=settings, converged=None, relative_changes=None)
+        started = perf_counter()
+        try:
+            trial.mesh.replace(settings)
+            quality = trial.mesh.generate(progress=progress)["quality"]
+            row["mesh_s"] = perf_counter() - started
+            _mesh_stats(row, quality, rule)
+            row["distributions"] = deepcopy(quality.get("distributions", []))
+            if row["dofs"] > limit:
+                row.update(status="skipped", reason=f"Mesh exceeds the {limit:,} DOF limit.")
+            elif previous and (previous["value"] == value or
+                               ("counts" in row and previous["counts"] == row["counts"])):
+                row.update(status="skipped", reason="No change in the effective mesh level.")
+            else:
+                result = trial.solve(progress=progress)
+                for k in ("assembly_s", "solve_s", "peak_rss_MiB"):
+                    if k in result.metrics:
+                        row[k] = result.metrics[k]
+                measurements = _measure(result, evaluate)
+                if names and set(measurements) != set(names):
+                    raise ValueError("Return the same measurements and tolerance names at each level.")
+                if not names:
+                    names = tuple(measurements)
+                if tolerance is None:
+                    limits = {k: .01 if k.startswith("displacement") else .02 for k in names}
+                elif not isinstance(tolerance, dict):
+                    limits = _thresholds(names, tolerance)
+                row.update(status="solved", values=measurements)
+                if previous:
+                    old = previous["values"]
+                    if any(np.shape(old[k]) != np.shape(measurements[k]) for k in names):
+                        raise ValueError("The number of components changed during the sweep.")
+                    changes = {k: _change(measurements[k], old[k]) for k in names}
+                    refined = _refined(row, previous, parameter)
+                    within = all(v is not None and v <= limits[k] for k, v in changes.items())
+                    streak = streak + 1 if refined and within else 0
+                    row.update(relative_changes=changes, compared_to=previous["value"],
+                               refined=refined, converged=streak >= 2)
+        except (ValueError, RuntimeError, OSError, MemoryError) as exc:
+            row.update(status="error", reason=str(exc) or type(exc).__name__)
+        previous = row if row["status"] == "solved" else None
+        if previous is None:
+            streak = 0
+        row.update(elapsed_s=perf_counter()-started, successive_refinements=streak)
+        rows.append(row)
+    return ConvergenceReport(specification or parameter, (), names, limit, limits, rows, None, parameter)

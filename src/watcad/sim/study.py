@@ -7,10 +7,12 @@ from pathlib import Path
 
 from .. import materials
 from .mesh_api import MeshSpecification
-from . import specification
+from . import specification, traction
 from .part import Face
 
+RESTRAINTS = ("clamp", "displacement", "vertex_displacement")
 FIELDS = {
+    "vertex_displacement": "vector_mm", "traction": "vector_MPa",
     "clamp": None, "displacement": "vector_mm", "force": "vector_N",
     "pressure": "pressure_MPa", "gravity": "vector_m_s2",
 }
@@ -27,17 +29,55 @@ def _number(value):
     return float(value)
 
 
+def resolve_vertex(part, ref):
+    """Resolve only model vertices. Derived circle points need not be mesh nodes."""
+    index = specification.resolve(part, ref)
+    if ref["kind"] != "point" or part.snapshot["point_sources"][index][0] != "point":
+        raise ValueError("Select a real PartBody vertex.")
+    return part.snapshot["mesh"]["corner_points"][index]
+
+
+def vertex_target(part, vertex):
+    if isinstance(vertex, (tuple, list)):
+        import numpy as np
+        xyz = np.asarray(vertex, dtype=float)
+        if xyz.shape != (3,) or not np.isfinite(xyz).all():
+            raise ValueError("Specify XYZ coordinates in mm.")
+        matches = [i for i, p in enumerate(part.snapshot["mesh"]["corner_points"])
+                   if part.snapshot["point_body_ids"][i] == 0 and
+                   part.snapshot["point_sources"][i][0] == "point" and np.linalg.norm(p - xyz) <= 1e-7]
+        if len(matches) != 1:
+            raise ValueError("Coordinates must match one unique PartBody vertex.")
+        vertex = matches[0]
+    ref = (specification.target(part, "point", vertex) if type(vertex) is int
+           else specification.select(part, vertex, default="point"))
+    resolve_vertex(part, ref)
+    return ref
+
+
 def _condition(item, restraint):
     kind = item["type"]
-    if kind not in FIELDS or (kind in ("clamp", "displacement")) != restraint:
+    if kind not in FIELDS or (kind in RESTRAINTS) != restraint:
         raise ValueError(f"Invalid condition type or section: {kind}.")
     value = {"type": kind}
-    if kind != "gravity":
+    if kind == "vertex_displacement":
+        ref = item["vertex"]
+        if (not isinstance(ref, dict) or set(ref) != {"kind", "key"} or ref["kind"] != "point"
+                or not isinstance(ref["key"], list) or len(ref["key"]) != 4
+                or ref["key"][:3] != ["point", 0, "point"]
+                or not isinstance(ref["key"][3], list) or len(ref["key"][3]) < 3
+                or any(not isinstance(pair, list) or len(pair) != 2 or
+                       any(type(v) is not int or v < 1 for v in pair) for pair in ref["key"][3])):
+            raise ValueError("Expected a PartBody vertex reference.")
+        value["vertex"] = ref
+    elif kind != "gravity":
         if not isinstance(item["faces"], str) or not item["faces"].strip():
             raise ValueError(f"{kind} needs a face group name.")
         value["faces"] = item["faces"]
     field = FIELDS[kind]
-    if kind == "pressure":
+    if kind == "traction":
+        value[field] = traction.validate(item[field])
+    elif kind == "pressure":
         value[field] = _number(item[field])
     elif field:
         vector = item[field]
@@ -89,6 +129,18 @@ class StaticStudy:
         return convergence(self, specification, divisions, region, quantities, max_dofs, tolerance,
                            progress=progress)
 
+    def sweep(self, parameter, values, *, specification=None, evaluate=None, max_dofs=180_000,
+              tolerance=None, progress=print):
+        """Run independent mesh levels and compare optional evaluate(result) measurements.
+
+        Use global_size, absolute_sag, growth_rate or element_order globally.
+        For local_size, local_sag, edge_distribution and hole_distribution,
+        specify the name of an enabled local rule via specification=.
+        """
+        from .convergence import sweep
+        return sweep(self, parameter, values, specification=specification, evaluate=evaluate,
+                     max_dofs=max_dofs, tolerance=tolerance, progress=progress)
+
     def _name(self, faces):
         if isinstance(faces, str):
             if faces not in self.groups:
@@ -113,6 +165,17 @@ class StaticStudy:
     def displacement(self, faces, vector_mm):
         self.restraints.append(dict(type="displacement", faces=self._name(faces), vector_mm=list(vector_mm)))
 
+    def vertex_displacement(self, vertex, vector_mm):
+        """Prescribe components at a CAD point (zero-based index, P1 label or XYZ in mm)."""
+        self.restraints.append(_condition(dict(type="vertex_displacement",
+                                               vertex=vertex_target(self.part, vertex),
+                                               vector_mm=list(vector_mm)), True))
+
+    def traction(self, faces, vector_MPa):
+        """Global XYZ load density. Components may depend on x,y,z (mm) and nx,ny,nz."""
+        self.loads.append(dict(type="traction", faces=self._name(faces),
+                               vector_MPa=traction.validate(vector_MPa)))
+
     def force(self, faces, vector_N):
         self.loads.append(dict(type="force", faces=self._name(faces), vector_N=list(vector_N)))
 
@@ -125,7 +188,8 @@ class StaticStudy:
     def to_dict(self):
         part = self.part
         material = "from_part" if self.material is None else materials.to_record(self.material)
-        return dict(version=2, type="linear_static", source=part.source, name=self.name,
+        extended = any(c["type"] in ("traction", "vertex_displacement") for c in self.loads + self.restraints)
+        return dict(version=3 if extended else 2, type="linear_static", source=part.source, name=self.name,
                     material=material, mesh=self.mesh.settings,
                     faces={f.label: f.record() for f in part.faces},
                     groups={k: [f.label for f in faces] for k, faces in self.groups.items()},
@@ -142,8 +206,8 @@ class StaticStudy:
     @classmethod
     def from_dict(cls, part, record):
         try:
-            if type(record["version"]) is not int or record["version"] not in (1, 2) or record["type"] != "linear_static":
-                raise ValueError("Expected a version 1 or 2 linear_static study.")
+            if type(record["version"]) is not int or record["version"] not in (1, 2, 3) or record["type"] != "linear_static":
+                raise ValueError("Expected a version 1, 2 or 3 linear_static study.")
             if (not isinstance(record["groups"], dict) or not isinstance(record["faces"], dict)
                     or not all(isinstance(record[key], list) for key in ("restraints", "loads"))):
                 raise ValueError("Provide face and group dictionaries and lists of restraints and loads.")
@@ -162,6 +226,8 @@ class StaticStudy:
             study.restraints = [_condition(c, True) for c in record["restraints"]]
             study.loads = [_condition(c, False) for c in record["loads"]]
             for item in study.restraints + study.loads:
+                if "vertex" in item:
+                    resolve_vertex(part, item["vertex"])
                 if "faces" in item and item["faces"] not in record["groups"]:
                     raise ValueError(f"Missing face group '{item['faces']}'.")
             study.changes = part.resolve(record)
@@ -178,6 +244,8 @@ class StaticStudy:
         result = []
         for c in self.restraints + self.loads:
             data = dict(c)
+            if "vertex" in c:
+                data["point_mm"] = resolve_vertex(self.part, c["vertex"])
             if "faces" in c:
                 if c["faces"] not in self.groups:
                     raise ValueError(f"Missing face group '{c['faces']}'.")

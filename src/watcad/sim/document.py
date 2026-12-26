@@ -16,7 +16,7 @@ import numpy as np
 from .. import materials
 from . import specification as spec
 from .part import Part, changed, face_key
-from .study import StaticStudy, _condition
+from .study import StaticStudy, _condition, resolve_vertex
 
 _SECTIONS = ("restraints", "loads")
 _META = {"id", "name", "visible"}
@@ -125,6 +125,13 @@ def _validate(cases, groups, active_id, specs):
     for case in cases:
         register(case, case_names)
         _material(case)
+        if not isinstance(case["evaluations"], list):
+            raise ValueError("Expected a list of probes and paths.")
+        evaluation_names = set()
+        for item in case["evaluations"]:
+            from .evaluations import validate
+            register(item, evaluation_names)
+            validate(item)
         if case["mesh"] != _lookup(specs, case["mesh_id"])["settings"]:
             raise ValueError("The analysis does not match its mesh specification.")
         for section in _SECTIONS:
@@ -135,7 +142,7 @@ def _validate(cases, groups, active_id, specs):
                 if type(condition["visible"]) is not bool:
                     raise ValueError("Condition visibility must be true or false.")
                 item = {k: v for k, v in condition.items() if k not in _META}
-                if item["type"] != "gravity":
+                if "faces" in item:
                     if isinstance(item["faces"], str):
                         _lookup(groups, item["faces"])
                     else:
@@ -347,11 +354,11 @@ class SimulationDocument:
 
     def add_case(self, copy_id=None):
         if copy_id is None:
-            case = dict(material="from_part", restraints=[], loads=[])
+            case = dict(material="from_part", restraints=[], loads=[], evaluations=[])
             self._link(case, self.specs[0] if self.specs else self._new_mesh(spec.defaults(self.part)))
         else:
             case = deepcopy(_lookup(self.cases, copy_id))
-            for item in case["restraints"] + case["loads"]:
+            for item in case["restraints"] + case["loads"] + case["evaluations"]:
                 item["id"] = str(uuid4())
         case.update(id=str(uuid4()), name=_name(self.cases, "Static Analysis"))
         self.cases.append(case)
@@ -423,6 +430,13 @@ class SimulationDocument:
             except ValueError as exc:
                 notices.append(f"{mesh['name']}: {exc}")
         count = len(notices)
+        for case in self.cases:
+            for entry in case["restraints"]:
+                if "vertex" in entry:
+                    try:
+                        resolve_vertex(self.part, entry["vertex"])
+                    except ValueError as exc:
+                        notices.append(f"{case['name']} / {entry['name']}: {exc}")
         for name, records in _selections(self.cases, self.groups):
             for saved in records:
                 try:
@@ -491,6 +505,8 @@ class SimulationDocument:
             for entry in case["restraints"] + case["loads"]:
                 if "faces" in entry:
                     self.indices(entry["faces"])
+                if "vertex" in entry:
+                    resolve_vertex(self.part, entry["vertex"])
         except ValueError:
             return "Needs selection"
         if _material(case) is None and self.part.material is None:
@@ -505,10 +521,15 @@ class SimulationDocument:
 
     def to_dict(self):
         """Definitions only. Persist large arrays separately, once per mesh."""
-        data = deepcopy(dict(version=2, source=self.source, cases=self.cases, groups=self.groups, specs=self.specs,
-                             active_id=self.active_id, view=self.view))
+        special = any(case["evaluations"] or any(
+            item["type"] in ("vertex_displacement", "traction") for item in case["restraints"] + case["loads"])
+            for case in self.cases)
+        data = deepcopy(dict(version=3 if special else 2, source=self.source, cases=self.cases,
+                             groups=self.groups, specs=self.specs, active_id=self.active_id, view=self.view))
         for case in data["cases"]:
             case["mesh"] = {"id": case.pop("mesh_id")}
+            if not special:
+                case.pop("evaluations")
         data["last_mesh"] = {m["id"]: key for m in self.specs if (
             key := self.saved_mesh_key(self.mesh_case(m["id"])) or self.last_mesh.get(m["id"]))}
         data["mesh_errors"] = {m["id"]: self.mesh_errors[m["id"]] for m in self.specs if m["id"] in self.mesh_errors}
@@ -526,7 +547,7 @@ class SimulationDocument:
     def from_dict(cls, data):
         doc = cls()
         try:
-            if type(data["version"]) is not int or data["version"] not in (1, 2):
+            if type(data["version"]) is not int or data["version"] not in (1, 2, 3):
                 raise ValueError("Unsupported simulation format.")
             doc.source = deepcopy(data["source"])
             if not isinstance(doc.source["name"], str) or not doc.source["name"].strip():
@@ -542,6 +563,8 @@ class SimulationDocument:
                     raise ValueError("Invalid reference Part fingerprint.")
                 doc._reference = ref.copy()
             doc.cases, doc.groups = deepcopy((data["cases"], data["groups"]))
+            for case in doc.cases:
+                case.setdefault("evaluations", [])
             if data["version"] == 1:
                 for case in doc.cases:
                     mesh = case["mesh"]
@@ -621,12 +644,14 @@ class SimulationDocument:
         name = study.name
         if any(c["name"].strip().casefold() == name.strip().casefold() for c in self.cases):
             name = _name(self.cases, name)
-        case = dict(id=str(uuid4()), name=name,
+        case = dict(id=str(uuid4()), name=name, evaluations=[],
                     material=materials.to_record(study.material) if study.material else "from_part")
         for section in _SECTIONS:
             case[section] = []
             for i, entry in enumerate(getattr(study, section), 1):
-                item = dict(entry, id=str(uuid4()), name=f"{entry['type'].title()}.{i}", visible=True)
+                label = {"vertex_displacement": "Vertex Displacement", "traction": "Distributed Traction"}.get(
+                    entry["type"], entry["type"].title())
+                item = dict(entry, id=str(uuid4()), name=f"{label}.{i}", visible=True)
                 if "faces" in item:
                     item["faces"] = names[item["faces"]]
                 case[section].append(item)

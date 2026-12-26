@@ -73,6 +73,8 @@ uv sync --locked --extra gui --reinstall-package watcad
 
 **Help > Samples > Analysis > Cantilever Bending** で、片持ち梁の計算済みの変位分布が開きます。**Compare** から 100 N と 50 N の結果を比較できます。画面下の **Section View** で[内部の要素や応力分布](docs/manual/simulation-workbench.md#断面を見る)も確認できます。保存済みの結果を見るだけなら GUI の初回ビルドで試せます。
 
+**Help > Samples > Analysis > Kirsch Plate Quarter** では、穴を開けた板の引張応力を調べられます。**Results** の [Probe と Path](docs/manual/probe-path.md) で、穴の周りのどこに応力が集中するかをグラフで確認できます。
+
 荷重や形状を変えて再計算する場合は、WATCAD を閉じて解析用の依存パッケージを追加します。次回からは 2 行目で起動できます。
 
 ```sh
@@ -81,6 +83,15 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 ```
 
 **Help > Samples > Parts > Cantilever Beam** で梁を開き、**Start > Simulation** に切り替えて **Insert > Static Analysis** を選びます。[画面から片持ち梁と 4 穴プレートを解析する](docs/manual/simulation-workbench.md)
+
+**Tools > Verification** から、編集中の文書を変更せずに片持ち梁と円孔板を計算できます。コマンドで試す場合は次のいずれかを実行してください。
+
+```sh
+.venv/bin/watcad verify all --quick
+.venv/bin/watcad verify all --full
+```
+
+Quick は小規模な動作確認です。Full は TET4 と TET10 を比較し、既定の最細 TET10 で精度を判定します。計算後に表示される `report.html` をブラウザで開いてください。[実測結果・適用範囲・未達項目](docs/manual/verification.md) · [Python API](docs/manual/verification-api.md)
 
 梁の先端に 100 N を加えたときのたわみと、4 穴プレートの荷重配分を自動検証するには次を実行します。
 

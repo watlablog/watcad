@@ -8,9 +8,10 @@ import pyvista as pv
 from ..displaylayers import set_cell_colors
 from .section_geometry import clip
 from .facets import Facets, connectivity, subdivide
-from .study import _condition
+from .study import _condition, resolve_vertex
 
 CONDITION_COLORS = {
+    "vertex_displacement": (87, 241, 162), "traction": (255, 148, 62),
     "clamp": (87, 241, 162), "displacement": (87, 241, 162),
     "force": (255, 148, 62), "pressure": (255, 91, 98), "gravity": (222, 176, 255),
 }
@@ -23,6 +24,7 @@ class _Surface:
     triangles: np.ndarray
     face_ids: np.ndarray
     normals: np.ndarray
+    reference: np.ndarray | None = None
 
 
 def _normals(points, triangles):
@@ -47,6 +49,8 @@ def visible_conditions(doc, *, exclude=None):
         if not item["visible"] or item["id"] == exclude:
             continue
         try:
+            if "vertex" in item:
+                item = dict(item, point_mm=resolve_vertex(doc.part, item["vertex"]))
             yield item, doc.indices(item["faces"]) if "faces" in item else []
         except ValueError:
             # The tree flags missing/ambiguous references for reselection.
@@ -68,6 +72,7 @@ def _result_conditions(doc, result, focus=None):
         # is part of the result key, so tree visibility remains usable.
         metadata = current
     display = iter(metadata if isinstance(metadata, (list, tuple)) else ())
+    vertex_points = iter(result.metrics.get("vertex_points_mm", ()))
     for section in ("restraints", "loads"):
         entries = study.get(section, [])
         if not isinstance(entries, list):
@@ -77,6 +82,11 @@ def _result_conditions(doc, result, focus=None):
             try:
                 item = _condition(entry, section == "restraints")
                 faces = []
+                if "vertex" in item:
+                    point = np.asarray(next(vertex_points, None), dtype=float)
+                    if point.shape != (3,) or not np.isfinite(point).all():
+                        continue
+                    item["point_mm"] = point
                 if "faces" in item:
                     for label in study["groups"][item["faces"]]:
                         if label not in study["faces"] or not label.startswith("F") or int(label[1:]) < 1:
@@ -146,7 +156,14 @@ class ConditionDisplay:
             if conditions:
                 if self._skin is None or self._skin.result is not result:
                     self._skin = _ResultBoundary(result)
-                data = self._skin.surface(scene.controls.scale.value(), scene.plane)
+                scale = scene.controls.scale.value()
+                data = self._skin.surface(scale, scene.plane)
+                for item, _ in conditions:
+                    if "vertex" in item:
+                        arrays = result.arrays
+                        ids = np.flatnonzero(np.linalg.norm(arrays["nodes"] - item["point_mm"], axis=1) <= 1e-7)
+                        if len(ids) == 1:
+                            item["point_mm"] = arrays["nodes"][ids[0]] + scale * arrays["displacement_mm"][ids[0]]
                 scene.overlay.set_conditions(conditions, data)
 
     def _mesh(self):
@@ -185,8 +202,12 @@ class ConditionDisplay:
                 continue
             color = FOCUS_COLOR if selected else CONDITION_COLORS[kind]
             mask = np.isin(ids, faces)
-            if kind in ("clamp", "displacement") and mask.any():
-                if mesh["quality"].get("order", 2) == 1 or scene.mesh_section.facets:
+            if kind == "vertex_displacement" or (kind in ("clamp", "displacement") and mask.any()):
+                if kind == "vertex_displacement":
+                    points = surface.points[np.linalg.norm(surface.points - item["point_mm"], axis=1) <= 1e-7]
+                    if not len(points):
+                        continue
+                elif mesh["quality"].get("order", 2) == 1 or scene.mesh_section.facets:
                     points = surface.points[np.unique(triangles[mask])]
                 else:
                     points = _support_nodes(surface.points, triangles[mask])
@@ -196,7 +217,7 @@ class ConditionDisplay:
                 actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
                 actor.mapper.SetRelativeCoincidentTopologyPointOffsetParameter(-4 if selected else -3)
                 self.actors.append(actor)
-            elif kind in ("force", "pressure"):
+            elif kind in ("force", "pressure", "traction"):
                 colors[mask] = color
         if scene.region is None:
             set_cell_colors(scene.actor, colors)
@@ -217,6 +238,7 @@ class _ResultBoundary:
                 self.skin = None
                 return
         self.skin = pv.PolyData.from_regular_faces(arrays["nodes"], triangles)
+        self.skin.point_data["reference"] = arrays["nodes"]
         self.skin.cell_data["face_id"] = np.repeat(mesh["face_ids"], copies)
         # Pressure is a dead load. Its direction is defined on the original face.
         self.skin.cell_data["normal"] = _normals(arrays["nodes"], triangles)
@@ -231,4 +253,5 @@ class _ResultBoundary:
             return None
         if plane is not None:
             surface = surface.triangulate()
-        return _Surface(surface.points, surface.regular_faces, surface["face_id"], surface["normal"])
+        return _Surface(surface.points, surface.regular_faces, surface["face_id"], surface["normal"],
+                        surface["reference"])

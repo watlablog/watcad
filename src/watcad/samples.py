@@ -36,6 +36,10 @@ PRODUCTS = (
 SIMULATIONS = (
     Sample("Cantilever Bending", "SS400 · 100 N and 50 N · Solved",
            "basics/Cantilever Bending.watSim"),
+    Sample("Kirsch Plate", "Full plate · 10 MPa tension · Solved",
+           "basics/Kirsch Tension.watSim"),
+    Sample("Kirsch Plate Quarter", "Finite and Exact BC · Solved",
+           "basics/Kirsch Tension Quarter.watSim"),
 )
 PARTS = (
     Sample("Fan Bracket", "L-bracket with mounting slots", "fan/Fan Bracket.watPart"),
@@ -45,6 +49,8 @@ PARTS = (
     Sample("Four-Hole Plate", "Start with Pad and Pocket", "basics/Plate.watPart"),
     Sample("Simple Bolt", "The fastener in Bolted Plate", "basics/Bolt.watPart"),
     Sample("Cantilever Beam", "SS400 · 200 × 20 × 10 mm", "basics/Cantilever Beam.watPart"),
+    Sample("Kirsch Plate", "200 × 100 × 1 mm · Ø10 mm hole", "basics/KirschPlate.watPart"),
+    Sample("Kirsch Plate Quarter", "Two planes of symmetry · R5 mm", "basics/KirschPlateQuarter.watPart"),
 )
 
 

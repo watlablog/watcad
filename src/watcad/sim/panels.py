@@ -5,14 +5,15 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
+    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QVBoxLayout,
 )
 
 from .. import materials
 from ..materialui import MaterialDialog
 from ..panels import number, panel_button
 from .icons import LABELS, sim_icon
-from .study import FIELDS
+from .study import FIELDS, RESTRAINTS, resolve_vertex, vertex_target
+from . import specification
 
 CHECKED = Qt.CheckState.Checked
 ROLE = Qt.ItemDataRole.UserRole
@@ -62,15 +63,26 @@ class Definition(QDialog):
         names = {obj["name"] for obj in objects}
         default = next(n for i in range(1, len(names) + 2) if (n := f"{LABELS[kind]}.{i}") not in names)
         self.name = QLineEdit(item["name"] if item else default)
+        if kind == "vertex_displacement":
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.addRow("Name", self.name)
         self.group = QComboBox(self)
         self.group.addItem("Selected faces", None)
         self.faces = QListWidget(self)
         self.faces.setFixedHeight(88)
         self.faces.setVisible(kind != "gravity")
-        self.group.setVisible(kind not in ("gravity", "group"))
-        self.selection = [] if kind == "gravity" else list(tab.selected)
-        if kind != "gravity":
+        self.group.setVisible(kind not in ("gravity", "group", "vertex_displacement"))
+        self.selection = [] if kind in ("gravity", "vertex_displacement") else list(tab.selected)
+        if kind == "vertex_displacement":
+            self.pick_kind = "point"
+            self.faces.setFixedHeight(42)
+            layout.addWidget(self.faces)
+            if item:
+                try:
+                    self.selection = [specification.resolve(tab.doc.part, item["vertex"])]
+                except ValueError:
+                    pass  # Keep the component values available for reselection.
+        elif kind != "gravity":
             if kind != "group":
                 for group in tab.doc.groups:
                     self.group.addItem(group["name"], group["id"])
@@ -97,16 +109,16 @@ class Definition(QDialog):
             values.addRow("Pressure", spin)
             self.numbers.append(spin)
             layout.addWidget(QLabel("Positive pressure acts into the solid."))
-        if kind in ("gravity", "force", "displacement"):
-            unit = dict(gravity="m/s²", force="N", displacement="mm")[kind]
-            vector = item[FIELDS[kind]] if item else {
-                "gravity": [0, 0, -9.80665], "force": [0, 0, -100], "displacement": [0, 0, 0]}[kind]
+        if kind in ("gravity", "force", "displacement", "vertex_displacement"):
+            unit = {"gravity": "m/s²", "force": "N"}.get(kind, "mm")
+            defaults = {"gravity": [0, 0, -9.80665], "force": [0, 0, -100]}
+            vector = item[FIELDS[kind]] if item else defaults.get(kind, [0, 0, 0])
             for axis, value in zip("XYZ", vector):
                 spin = number(value or 0., maximum=1e12)
                 spin.setMinimum(-1e12)
                 spin.setSuffix(" " + unit)
                 self.numbers.append(spin)
-                if kind == "displacement":
+                if kind in ("displacement", "vertex_displacement"):
                     box = QCheckBox(axis)
                     box.setChecked(value is not None)
                     spin.setEnabled(box.isChecked())
@@ -118,7 +130,7 @@ class Definition(QDialog):
                     values.addRow(axis, spin)
             if kind == "force":
                 layout.addWidget(QLabel("Total force across all selected faces."))
-            if kind == "displacement":
+            if kind in ("displacement", "vertex_displacement"):
                 layout.addWidget(QLabel("Unchecked components are free."))
         for spin in self.numbers:
             spin.setKeyboardTracking(True)
@@ -132,6 +144,11 @@ class Definition(QDialog):
         self.ok = panel_button(buttons, "OK", self.accept, primary=True)
         panel_button(buttons, "Cancel", self.reject)
         self.name.textChanged.connect(self.preview)
+
+    def toggle_target(self, kind, index):
+        if kind == "point" and self.kind == "vertex_displacement":
+            self.selection = [] if self.selection == [index] else [index]
+            self.preview()
 
     def _remove(self):
         row = self.faces.currentRow()
@@ -154,7 +171,10 @@ class Definition(QDialog):
 
     def draft(self):
         draft = dict(id=self.uid, name=self.name.text().strip())
-        if self.kind != "gravity":
+        if self.kind == "vertex_displacement":
+            if self.selection:
+                draft["vertex"] = vertex_target(self.tab.doc.part, self.selection[0])
+        elif self.kind != "gravity":
             draft["faces"] = self.group.currentData() or [self.tab.faces[i].record() for i in self.selection]
         if self.kind != "group":
             draft.update(type=self.kind, visible=True if not self.item else self.item["visible"])
@@ -167,7 +187,18 @@ class Definition(QDialog):
     def preview(self):
         draft = self.draft()
         message = ""
-        if self.kind != "gravity":
+        if self.kind == "vertex_displacement":
+            self.faces.clear()
+            self.tab.scene.targets.show([("point", i) for i in self.selection])
+            if self.selection:
+                xyz = resolve_vertex(self.tab.doc.part, draft["vertex"])
+                draft["point_mm"] = xyz
+                point = ", ".join(f"{v:.6g}" for v in xyz)
+                self.faces.addItem(f"P{self.selection[0]+1} · ({point}) mm")
+            else:
+                message = "Select one PartBody vertex."
+            self.tab.w.selection_label.setText(f"{len(self.selection)} vertex selected")
+        elif self.kind != "gravity":
             self.faces.clear()
             for index in self.selection:
                 face = self.tab.faces[index]
@@ -199,7 +230,7 @@ class Definition(QDialog):
         elif self.kind == "group":
             self.tab.doc.groups.append(draft)
         else:
-            section = "restraints" if self.kind in ("clamp", "displacement") else "loads"
+            section = "restraints" if self.kind in RESTRAINTS else "loads"
             self.case[section].append(draft)
         try:
             self.tab.doc.commit()
@@ -256,3 +287,54 @@ class ComputeDialog(QDialog):
         self.all.setChecked(count == self.cases.count())
         self.run.setEnabled(bool(count))
         self.mesh.setEnabled(bool(count))
+
+
+def show_traction(tab, item):
+    """Inspect a saved spatial load without accepting executable input from a file."""
+    import numpy as np
+    from .traction import traction_values
+    doc = tab.doc
+    case = next(c for c in doc.cases if any(v["id"] == item["id"] for v in c["loads"]))
+    dialog = QDialog(tab.w)
+    dialog.setWindowTitle("Distributed Traction · " + item["name"])
+    dialog.resize(670, 540)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("Global XYZ components in MPa  ·  x, y, z in mm  ·  n is the outward unit normal"))
+    lines = [f"T{axis} = {value}" for axis, value in zip("xyz", item["vector_MPa"])]
+
+    def xyz(values):
+        return ", ".join(f"{v:.7g}" for v in values)
+
+    result = doc.results.get(case["id"])
+    if result and doc.status(case) == "Up to date":
+        idx = [c["id"] for c in case["loads"] if c["type"] == "traction"].index(item["id"])
+        stats = result.metrics.get("traction_resultants", ())
+        if idx < len(stats):
+            record = stats[idx]
+            lines += ["", "Solved distribution · quadrature samples",
+                      "Min XYZ [MPa]   " + xyz(record["min_MPa"]),
+                      "Max XYZ [MPa]   " + xyz(record["max_MPa"]),
+                      "Force [N]   " + xyz(record["force_N"]),
+                      "Moment at origin [N·mm]   " + xyz(record["moment_Nmm"])]
+    try:
+        selected = doc.indices(item["faces"])
+        data = tab.scene._shape().data
+        lines += ["", "CAD surface samples   (x, y, z) mm → (Tx, Ty, Tz) MPa"]
+        for index in selected:
+            ids = np.flatnonzero(data.face_ids == index)
+            ids = ids[np.linspace(0, len(ids)-1, min(6, len(ids)), dtype=int)]
+            samples = data.points[data.triangles[ids]].mean(axis=1)
+            field = traction_values(item["vector_MPa"], samples.T, data.normals[ids].T)
+            lines += [f"F{index+1}   ({xyz(p)}) → ({xyz(t)})" for p, t in zip(samples, field.T)]
+    except ValueError as exc:
+        lines.append(str(exc))
+    text = QPlainTextEdit()
+    text.setReadOnly(True)
+    text.setPlainText("\n".join(lines))
+    layout.addWidget(text)
+    layout.addWidget(QLabel("Edit the distribution in Python or Study JSON. Recalculate with Compute."))
+    buttons = QHBoxLayout()
+    layout.addLayout(buttons)
+    panel_button(buttons, "Close", dialog.accept, primary=True)
+    dialog.exec()
+    dialog.deleteLater()

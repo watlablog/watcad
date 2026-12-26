@@ -102,6 +102,9 @@ class MeshTargets:
             delta = view.qt_positions(pts) - (x, y)
             distance = np.linalg.norm(delta, axis=1)
             keep = (distance <= 9.) & (np.array(snapshot["point_body_ids"]) == 0)
+            if getattr(self.editor, "kind", "") == "vertex_displacement":
+                keep &= np.array([source[0] == "point" and key is not None for source, key in
+                                  zip(snapshot["point_sources"], snapshot["topology_keys"]["point"])])
             if scene.plane is not None:
                 keep &= (pts - scene.plane[0]) @ scene.plane[1] <= 0
             for i in np.argsort(np.where(keep, distance, np.inf))[:np.count_nonzero(keep)]:

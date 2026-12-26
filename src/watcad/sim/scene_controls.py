@@ -1,11 +1,13 @@
 """Pinned Simulation view selector and independently scrolling display options."""
 
-from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtCore import QSize, Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
     QScrollArea, QSlider, QStyle, QStyleOptionButton, QToolButton, QVBoxLayout, QWidget,
 )
+
+from .icons import sim_icon
 
 
 def _button(layout, title, callback, checkable=False):
@@ -89,6 +91,16 @@ class ViewControls(QFrame):
         self.ab = [_button(ab, letter, lambda _, i=i: scene.choose(i), True) for i, letter in enumerate("AB")]
         self.field = QComboBox()
         details.addWidget(self.field)
+        tools = QHBoxLayout()
+        details.addLayout(tools)
+        self.inspection = {}
+        for name in ("probe", "path"):
+            button = _button(tools, name.title(), lambda _, n=name: scene.evaluate_requested.emit(n))
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setIcon(sim_icon(name))
+            button.setIconSize(QSize(21, 21))
+            button.setToolTip(name.title())
+            self.inspection[name] = button
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         details.addWidget(self.summary)

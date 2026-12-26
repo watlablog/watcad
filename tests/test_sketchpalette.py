@@ -211,6 +211,9 @@ def test_view_icons_and_sketch_settings_in_bottom_toolbar(window):
     bar, view, editor = window.view_toolbar, window.viewport, window.panel
     assert window.toolBarArea(bar) == Qt.ToolBarArea.BottomToolBarArea
     actions = {a.text(): a for a in bar.actions() if a.text()}
+    # Simulation shares the toolbar but its section tool must stay hidden in Sketcher.
+    section = actions.pop("Section View")
+    assert section is window.simulation_tools.actions["section"] and not section.isVisible()
     views = ("Fit All", "Normal View")
     measures = ("Measure Between", "Measure Item", "Measure Inertia", "Apply Material")
     settings = {"Grid": "grid", "Auto Constraints": "auto", "Show Constraints": "show_constraints",

@@ -22,7 +22,7 @@ class SimulationTools:
         bar.setIconSize(QSize(26, 26))
         bar.setStyleSheet(w.part_toolbar.styleSheet())
         w.addToolBar(Qt.ToolBarArea.RightToolBarArea, bar)
-        for entry in ("material", "mesh", ("restraints", "clamp", "displacement"),
+        for entry in ("material", "mesh", ("restraints", "clamp", "displacement", "vertex_displacement"),
                       ("loads", "force", "pressure", "gravity"), "group", "compute", "results", "compare"):
             if isinstance(entry, tuple):
                 name, *tools = entry
@@ -59,6 +59,8 @@ class SimulationTools:
             self._connect(action)
             self.io.append(action)
             w.menus["Tools"].addAction(action)
+        from ..verification.gui import install
+        self.verification = install(w)
         self.set_visible(False)
 
     def _action(self, kind, label=None):
@@ -74,6 +76,8 @@ class SimulationTools:
 
     def set_visible(self, visible):
         self.toolbar.setVisible(visible)
+        self.verification.menuAction().setVisible(visible)
+        self.verification.setEnabled(visible and self.w.can_switch())
         self.actions["section"].setVisible(visible)
         for action in self.io:
             action.setVisible(visible)
@@ -98,6 +102,7 @@ class SimulationTools:
         tab = w.active_simulation
         if not tab:
             return
+        self.verification.setEnabled(w.can_switch())
         doc = tab.doc
         editable = w.can_switch() and doc.part is not None
         tool = tab.editor.kind if tab.editor else None
@@ -196,7 +201,12 @@ class Progress(QFrame):
         self.elapsed.setText(f"{minutes:02d}:{seconds:02d}")
 
     def progress(self, index, total, stage):
-        message = f"{index}/{total}   {self.cases[index - 1]}   ·   {stage}"
+        if self.cases is None:
+            self.bar.setRange(0, total)
+            self.bar.setValue(index - 1)
+            message = f"{index-1}/{total} done  ·  Case {index}  ·  {stage}"
+        else:
+            message = f"{index}/{total}   {self.cases[index - 1]}   ·   {stage}"
         self.title.setToolTip(message)
         self.title.setText(self.title.fontMetrics().elidedText(message, Qt.TextElideMode.ElideRight,
                                                                max(100, self.title.width())))

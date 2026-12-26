@@ -10,10 +10,10 @@ from time import perf_counter
 from .. import materials
 from .part import load_part
 from .result import Result, read_mesh, write_mesh
-from .study import StaticStudy
+from .study import StaticStudy, write_json
 
 
-def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False):
+def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False, max_dofs=None):
     try:
         if not reuse:
             import gmsh
@@ -65,7 +65,7 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False):
             raise ValueError("The cached mesh no longer matches the selected Part. Generate a new mesh.")
     else:
         from .elements import prepare_elements
-        mesh = generate_mesh(part, study.size_mm, spec=resolved(part, settings))
+        mesh = generate_mesh(part, study.size_mm, spec=resolved(part, settings), _projecting=True)
         print("Checking element geometry and CAD surface deviation")
         prepare_elements(part, mesh, settings)
         mesh["quality"]["identity"] = identity
@@ -76,6 +76,10 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False):
         write_mesh(folder, mesh)
     if mesh_only:
         print(f"Mesh ready: {len(mesh['points']):,} vertices, {len(mesh['tets']):,} tetrahedra")
+        return
+    if max_dofs is not None and mesh["quality"]["dofs"] > max_dofs:
+        write_json(folder / "skipped.json", dict(quality=mesh["quality"], mesh_s=mesh_s,
+                   reason=f"Mesh exceeds the {max_dofs:,} DOF limit."))
         return
     if not study.restraints:
         raise ValueError("PartBody is under-constrained. Add restraints before solving.")
