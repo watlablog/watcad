@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1010" height="436" viewBox="0 0 1010 436" role="img" aria-labelledby="label">
+<title id="label">板厚中央の測定位置　｜　Z = 0 mm</title>
+<rect width="100%" height="100%" rx="12" fill="#f5f8fb"/>
+<g font-family="Helvetica, Arial, Hiragino Sans, Meiryo, sans-serif">
+<text x="32" y="43" font-size="25" fill="#16324b" text-anchor="start" font-weight="700">板厚中央の測定位置　｜　Z = 0 mm</text>
+<path d="M105 90H642V363H197A92 92 0 0 0 105 271Z" fill="#e3edf7" stroke="#566b80" stroke-width="2" stroke-linejoin="round" />
+<path d="M197 363A92 92 0 0 0 105 271" fill="none" stroke="#bf5317" stroke-width="6" stroke-linejoin="round" />
+<path d="M105 271V90m-6 13l6 -13l6 13" fill="none" stroke="#2859b4" stroke-width="4" stroke-linejoin="round" />
+<path d="M197 363H642l-13 -6m13 6l-13 6" fill="none" stroke="#007b78" stroke-width="4" stroke-linejoin="round" />
+<path d="M105 271V363H197M105 363L170 298" fill="none" stroke="#566b80" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<circle cx="105" cy="179" r="7" fill="#16324b" stroke="white" stroke-width="2"/>
+<text x="128" y="185" font-size="19" fill="#16324b" text-anchor="start" font-weight="700">Probe.1   (0, 10, 0)</text>
+<text x="122" y="119" font-size="23" fill="#2859b4" text-anchor="start" font-weight="700">B</text>
+<text x="561" y="344" font-size="23" fill="#007b78" text-anchor="start" font-weight="700">C</text>
+<text x="39" y="276" font-size="20" fill="#bf5317" text-anchor="start" font-weight="500">90°</text>
+<text x="180" y="290" font-size="18" fill="#bf5317" text-anchor="start" font-weight="500">45°</text>
+<text x="203" y="393" font-size="20" fill="#bf5317" text-anchor="start" font-weight="500">0°</text>
+<text x="152" y="344" font-size="22" fill="#bf5317" text-anchor="start" font-weight="700">A</text>
+<text x="75" y="390" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">O</text>
+<text x="105" y="418" font-size="16" fill="#566b80" text-anchor="start" font-weight="500">穴の付近を拡大した模式図</text>
+<text x="698" y="108" font-size="21" fill="#bf5317" text-anchor="start" font-weight="700">A  ·  円弧</text>
+<text x="698" y="144" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">半径 5 mm、0° → 90°</text>
+<text x="698" y="219" font-size="21" fill="#2859b4" text-anchor="start" font-weight="700">B  ·  Y 方向の直線</text>
+<text x="698" y="255" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">(0, 5) → (0, 50)</text>
+<text x="698" y="330" font-size="21" fill="#007b78" text-anchor="start" font-weight="700">C  ·  X 方向の直線</text>
+<text x="698" y="366" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">(5, 0) → (100, 0)</text>
+</g></svg>

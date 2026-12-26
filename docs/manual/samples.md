@@ -2,11 +2,15 @@
 
 # サンプルを開く
 
+同じ作例を白紙から作るには [チュートリアルの画像一覧](../tutorials/README.md#サンプルから選ぶ) を開きます。各画像から、部品の作り方、組立の順序、解析の条件設定に進めます。
+
 白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。上から **Parts**（部品）、**Products**（組立）、**Analysis**（計算済みの解析）の順です。一覧の下にある解析は、スクロールして選びます。毎回、未保存の独立したコピーが開きます。
 
 ![Samples の一覧。Parts、Products、Analysis の順に並ぶ](../assets/screenshots/samples.png)
 
 ## 片持ち梁のたわみを調べる
+
+[梁を作図する](../tutorials/part-cantilever-beam.md) → [固定端・荷重を指定して計算する](../tutorials/analysis-cantilever.md#解析を始める)
 
 長さ 200 mm、幅 20 mm、高さ 10 mm の SS400 の梁で、荷重を半分にしたときの変形を比べます。
 
@@ -21,6 +25,8 @@
 
 ## 円孔板の応力集中を調べる
 
+[全板を作図する](../tutorials/part-kirsch-plate.md) → [全板を引っ張る](../tutorials/analysis-kirsch.md) · [1/4 板を作図する](../tutorials/part-kirsch-quarter.md) → [対称条件を設定して板幅を比べる](../tutorials/analysis-kirsch-quarter.md)
+
 | 全板 | 1/4 対称モデル |
 |---|---|
 | ![全板の引張](../../src/watcad/assets/samples/basics/Kirsch%20Tension.png) | ![1/4 板の引張](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.png) |
@@ -31,6 +37,8 @@
 形状を編集するには **Parts** で同名の部品を選びます。手動でダウンロードするときは、[全板の Part](../../src/watcad/assets/samples/basics/KirschPlate.watPart) と [解析](../../src/watcad/assets/samples/basics/Kirsch%20Tension.watSim)、または [1/4 版の Part](../../src/watcad/assets/samples/basics/KirschPlateQuarter.watPart) と [解析](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.watSim) を同じフォルダに置いてください。
 
 ## 冷却ファンを調べる
+
+[ブラケット](../tutorials/part-fan-bracket.md) · [フレーム](../tutorials/part-fan-frame.md) · [羽根車](../tutorials/part-impeller.md) · [ねじ](../tutorials/part-socket-screw.md) → [冷却ファンを組み立てる](../tutorials/product-cooling-fan.md)
 
 **Products > Cooling Fan Unit** を開きます。組立のツリーには 4 種類の部品が計 7 個並びます。部品の行をダブルクリックすると、その組立が参照している部品を別タブで編集できます。**Parts** から同じ名前の部品を開いた場合は独立したコピーです。
 
@@ -56,6 +64,8 @@
 このファンは作図と組立の学習用です。風量や強度、製造用の公差は検証していません。
 
 ## 4 穴プレートとボルトを試す
+
+[4穴プレート](tutorial.md) · [簡易ボルト](../tutorials/part-simple-bolt.md) → [4本のボルトを取り付ける](../tutorials/product-bolted-plate.md)
 
 **Products > Bolted Plate** を開くと、プレートの穴とボルトの軸を合わせた結果を確認できます。自分で組み立てるときは、**Parts** から **Four-Hole Plate** と **Simple Bolt** を開き、[組立の手順](assembly.md)に進んでください。プレートは [入門作例](tutorial.md) と同じ 100 × 60 × 10 mm、貫通穴は直径 6 mm です。
 

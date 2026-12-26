@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 401" role="img" aria-labelledby="title">
+  <title id="title">底面から見た試験片の3頂点の拘束と左右の端面に加える引張力。AはXYZ、BはYZ、CはZの変位を固定。</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#b44c18"/>
+    </marker>
+    <style>
+      text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;fill:#203d54;font-size:17px}
+      .head{font-size:21px;font-weight:bold}
+      .plate{fill:#daefed;stroke:#126965;stroke-width:2.5}
+      .dim,.line,.end{stroke:#b44c18;stroke-width:1.8;fill:none}
+      .dim{marker-start:url(#arrow);marker-end:url(#arrow)}
+      .end{marker-end:url(#arrow)}
+      .ext{stroke:#8d9dad;stroke-width:1.2;fill:none}
+      .axis{stroke:#476378;stroke-width:1.25;fill:none;stroke-dasharray:12 4 2 4}
+      .value{font-size:19px;fill:#ad4414;font-weight:bold;text-anchor:middle}
+      .tip{font-size:15px;fill:#456078}
+      .mark{fill:#063969;stroke:white;stroke-width:2}
+    </style>
+  </defs>
+  <rect width="920" height="401" fill="#fff"/>
+  <text class="head" x="32" y="38">底面（Z = −0.5 mm）から見た配置</text>
+  <text class="tip" x="555" y="37">+Y が上、+X が左。図の座標は mm</text>
+  <rect class="plate" x="210" y="94" width="500" height="250"/>
+  <circle class="plate" style="fill:white" cx="460" cy="219" r="12.5"/>
+  <path class="axis" d="M310 219H610M460 124V314"/>
+  <g stroke-width="2.5">
+    <path class="end" d="M210 155H129"/>
+    <path class="end" d="M210 219H129"/>
+    <path class="end" d="M210 283H129"/>
+    <path class="end" d="M710 155H791"/>
+    <path class="end" d="M710 219H791"/>
+    <path class="end" d="M710 283H791"/>
+  </g>
+  <text class="value" x="89" y="203">+1,000 N</text>
+  <text class="tip" x="90" y="249" text-anchor="middle">X = +100</text>
+  <text class="value" x="832" y="203">−1,000 N</text>
+  <text class="tip" x="833" y="249" text-anchor="middle">X = −100</text>
+  <circle class="mark" cx="710" cy="344" r="7"/>
+  <circle class="mark" cx="210" cy="344" r="7"/>
+  <circle class="mark" cx="710" cy="94" r="7"/>
+  <text x="696" y="328" text-anchor="end" class="head">A   X Y Z</text>
+  <text x="224" y="328" class="head">B   Y Z</text>
+  <text x="696" y="124" text-anchor="end" class="head">C   Z</text>
+  <text x="710" y="376" text-anchor="middle">(−100, −50, −0.5)</text>
+  <text x="210" y="376" text-anchor="middle">(100, −50, −0.5)</text>
+  <text x="710" y="79" text-anchor="middle">(−100, 50, −0.5)</text>
+</svg>

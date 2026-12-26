@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 337" role="img" aria-labelledby="title">
+  <title id="title">片持ち梁の平面図と右端面。X 200 mm、Y 20 mm、Z 10 mm。原点は底面の左下。</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#b44c18"/>
+    </marker>
+    <style>
+      text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;fill:#203d54;font-size:17px}
+      .head{font-size:21px;font-weight:bold}
+      .plate{fill:#daefed;stroke:#126965;stroke-width:2.5}
+      .dim,.line,.end{stroke:#b44c18;stroke-width:1.8;fill:none}
+      .dim{marker-start:url(#arrow);marker-end:url(#arrow)}
+      .end{marker-end:url(#arrow)}
+      .ext{stroke:#8d9dad;stroke-width:1.2;fill:none}
+      .axis{stroke:#476378;stroke-width:1.25;fill:none;stroke-dasharray:12 4 2 4}
+      .value{font-size:19px;fill:#ad4414;font-weight:bold;text-anchor:middle}
+      .tip{font-size:15px;fill:#456078}
+      .mark{fill:#063969;stroke:white;stroke-width:2}
+    </style>
+  </defs>
+  <rect width="920" height="337" fill="#fff"/>
+  <text x="35" y="40" class="head">XY 平面に描く矩形</text>
+  <text x="667" y="40" class="head">右端面（YZ）</text>
+  <text x="865" y="40" class="tip">mm</text>
+  <path class="plate" d="M80 143H610V196H80Z"/>
+  <path class="ext" d="M80 136V87M610 136V87M74 143H25M74 196H25"/>
+  <path class="dim" d="M80 96H610M36 143V196"/>
+  <text class="value" x="345" y="85">200</text>
+  <text class="value" x="0" y="0" transform="translate(25 170) rotate(-90)">20</text>
+  <circle class="mark" cx="80" cy="196" r="5"/>
+  <path class="ext" d="M80 203V238H98"/>
+  <text x="108" y="244">原点 (0, 0, 0)</text>
+  <text x="351" y="174" text-anchor="middle">X 方向に長い梁</text>
+  <path class="plate" d="M680 136H840V216H680Z"/>
+  <path class="ext" d="M680 130V87M840 130V87M846 136H883M846 216H883"/>
+  <path class="dim" d="M680 96H840M874 136V216"/>
+  <text class="value" x="760" y="85">20</text>
+  <text class="value" x="0" y="0" transform="translate(899 176) rotate(-90)">10</text>
+  <text x="760" y="179" text-anchor="middle">20 × 10</text>
+  <text class="tip" x="760" y="244" text-anchor="middle">Pad の長さは Z 方向</text>
+  <path d="M32 278H888" stroke="#cadae0"/>
+  <text class="tip" x="33" y="309">左端の面は X = 0 mm、右端の面は X = 200 mm。曲げ解析では左を固定し、右を下向きに引きます。</text>
+</svg>

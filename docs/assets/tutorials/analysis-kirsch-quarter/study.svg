@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="514" viewBox="0 0 1120 514" role="img" aria-labelledby="label">
+<title id="label">板幅による違い　｜　穴の縁の応力と応力集中係数</title>
+<rect width="100%" height="100%" rx="12" fill="#f5f8fb"/>
+<g font-family="Helvetica, Arial, Hiragino Sans, Meiryo, sans-serif">
+<text x="32" y="43" font-size="25" fill="#16324b" text-anchor="start" font-weight="700">板幅による違い　｜　穴の縁の応力と応力集中係数</text>
+<text x="85" y="107" font-size="19" fill="#16324b" text-anchor="start" font-weight="700">円周方向応力  σθ  (MPa)</text>
+<path d="M85 403.56H580" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="73" y="409.56" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">-10</text>
+<path d="M85 341.33H580" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="73" y="347.33" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">0</text>
+<path d="M85 279.11H580" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="73" y="285.11" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">10</text>
+<path d="M85 216.89H580" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="73" y="222.89" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">20</text>
+<path d="M85 154.67H580" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="73" y="160.67" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">30</text>
+<text x="85" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">0</text>
+<text x="167.5" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">15</text>
+<text x="250" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">30</text>
+<text x="332.5" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">45</text>
+<text x="415" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">60</text>
+<text x="497.5" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">75</text>
+<text x="580" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">90</text>
+<text x="328" y="487" font-size="18" fill="#16324b" text-anchor="middle" font-weight="500">+X からの角度 θ (°)</text>
+<text x="730" y="107" font-size="19" fill="#16324b" text-anchor="start" font-weight="700">Kt ＝ 経路上の最大値 / 10 MPa</text>
+<path d="M730 386H1060" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="718" y="392" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">3</text>
+<path d="M730 326H1060" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="718" y="332" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">3.03</text>
+<path d="M730 266H1060" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="718" y="272" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">3.06</text>
+<path d="M730 206H1060" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="718" y="212" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">3.09</text>
+<path d="M730 146H1060" fill="none" stroke="#cbd7e4" stroke-width="1" stroke-linejoin="round" />
+<text x="718" y="152" font-size="17" fill="#566b80" text-anchor="end" font-weight="500">3.12</text>
+<text x="764" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">6</text>
+<text x="887" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">10</text>
+<text x="1040" y="449" font-size="17" fill="#566b80" text-anchor="middle" font-weight="500">15</text>
+<text x="885" y="487" font-size="18" fill="#16324b" text-anchor="middle" font-weight="500">板幅 / 穴径  W/D</text>
+<path d="M85 408.13L90.5 409.14L96 409.04L101.5 408.71L107 408.11L112.5 407.53L118 406.71L123.5 405.66L129 404.38L134.5 402.85L140 401.51L145.5 399.97L151 398.21L156.5 396.24L162 394.15L167.5 391.87L173 389.63L178.5 387.19L184 384.55L189.5 381.72L195 378.58L200.5 375.77L206 372.79L211.5 369.63L217 366.31L222.5 362.84L228 359.12L233.5 355.61L239 351.96L244.5 348.18L250 344.27L255.5 340.09L261 336.28L266.5 332.18L272 327.97L277.5 323.67L283 319.28L288.5 314.95L294 310.62L299.5 306.24L305 301.84L310.5 297.41L316 292.96L321.5 288.13L327 283.53L332.5 278.96L338 274.41L343.5 269.91L349 265.63L354.5 260.96L360 256.36L365.5 251.83L371 247.38L376.5 243.01L382 238.31L387.5 234.02L393 229.86L398.5 225.81L404 221.88L409.5 218.08L415 213L420.5 209.09L426 205.36L431.5 201.89L437 198.4L442.5 194.9L448 191.19L453.5 187.7L459 184.42L464.5 181.37L470 178.53L475.5 175.71L481 172.68L486.5 169.9L492 167.37L497.5 165.09L503 163.36L508.5 161.06L514 159.02L519.5 157.24L525 155.73L530.5 154.48L536 152.72L541.5 151.28L547 150.13L552.5 149.28L558 148.73L563.5 148.39L569 148L574.5 147.89L580 148.83" fill="none" stroke="#bf5317" stroke-width="2.7" stroke-linejoin="round" />
+<circle cx="764" cy="168.16" r="7" fill="#bf5317" stroke="white" stroke-width="2"/>
+<text x="813" y="174.16" font-size="18" fill="#bf5317" text-anchor="middle" font-weight="700">3.1089</text>
+<path d="M85 404.94L90.5 405.91L96 405.82L101.5 405.52L107 404.88L112.5 404.33L118 403.54L123.5 402.54L129 401.32L134.5 399.89L140 398.54L145.5 396.98L151 395.22L156.5 393.27L162 391.26L167.5 389.2L173 386.93L178.5 384.47L184 381.84L189.5 379.03L195 375.86L200.5 373.21L206 370.38L211.5 367.37L217 364.2L222.5 360.87L228 357.14L233.5 353.59L239 349.92L244.5 346.14L250 342.25L255.5 338.56L261 334.7L266.5 330.76L272 326.73L277.5 322.63L283 318.46L288.5 314.04L294 309.74L299.5 305.41L305 301.05L310.5 296.67L316 292.28L321.5 287.83L327 283.5L332.5 279.2L338 274.92L343.5 270.68L349 265.6L354.5 261.17L360 256.83L365.5 252.59L371 248.44L376.5 244.39L382 239.63L387.5 235.34L393 231.16L398.5 227.13L404 223.16L409.5 219.28L415 215.63L420.5 211.66L426 207.87L431.5 204.26L437 200.82L442.5 197.54L448 193.96L453.5 190.6L459 187.46L464.5 184.54L470 181.83L475.5 178.84L481 176.07L486.5 173.56L492 171.33L497.5 169.4L503 167.3L508.5 164.92L514 162.81L519.5 160.96L525 159.39L530.5 158.09L536 156.87L541.5 155.46L547 154.33L552.5 153.48L558 152.91L563.5 152.4L569 152.04L574.5 151.94L580 153.09" fill="none" stroke="#2859b4" stroke-width="2.7" stroke-linejoin="round" />
+<circle cx="887" cy="298.45" r="7" fill="#2859b4" stroke="white" stroke-width="2"/>
+<text x="887" y="280.45" font-size="18" fill="#2859b4" text-anchor="middle" font-weight="700">3.0438</text>
+<path d="M85 404.6L90.5 405.17L96 405.12L101.5 404.85L107 403.75L112.5 403.23L118 402.48L123.5 401.52L129 400.34L134.5 399.16L140 397.88L145.5 396.39L151 394.69L156.5 392.79L162 390.69L167.5 388.61L173 386.46L178.5 384.13L184 381.62L189.5 378.96L195 375.29L200.5 372.67L206 369.89L211.5 366.88L217 363.71L222.5 360.39L228 356.85L233.5 353.33L239 349.69L244.5 345.93L250 342.06L255.5 337.92L261 334.13L266.5 330.26L272 326.31L277.5 322.3L283 318.29L288.5 313.84L294 309.73L299.5 305.42L305 301.08L310.5 296.72L316 292.34L321.5 287.59L327 283.2L332.5 278.87L338 274.57L343.5 270.33L349 265.6L354.5 261.21L360 256.88L365.5 252.59L371 248.38L376.5 244.28L382 239.89L387.5 235.68L393 231.6L398.5 227.66L404 223.87L409.5 220.17L415 215.81L420.5 211.98L426 208.32L431.5 204.85L437 201.57L442.5 197.87L448 194.43L453.5 191.21L459 188.2L464.5 185.42L470 182.61L475.5 179.82L481 176.97L486.5 174.37L492 172.01L497.5 169.89L503 167.58L508.5 165.37L514 163.4L519.5 161.68L525 160.21L530.5 159.01L536 157.48L541.5 156.23L547 155.24L552.5 154.52L558 154.08L563.5 153.23L569 152.91L574.5 152.86L580 153.67" fill="none" stroke="#007b78" stroke-width="2.7" stroke-linejoin="round" />
+<circle cx="1040" cy="327.87" r="7" fill="#007b78" stroke="white" stroke-width="2"/>
+<text x="1040" y="309.87" font-size="18" fill="#007b78" text-anchor="middle" font-weight="700">3.0291</text>
+<path d="M85 403.56L90.5 403.48L96 403.25L101.5 402.87L107 402.34L112.5 401.66L118 400.84L123.5 399.86L129 398.73L134.5 397.46L140 396.05L145.5 394.49L151 392.8L156.5 390.96L162 388.99L167.5 386.88L173 384.65L178.5 382.28L184 379.79L189.5 377.17L195 374.44L200.5 371.59L206 368.63L211.5 365.56L217 362.38L222.5 359.1L228 355.73L233.5 352.26L239 348.7L244.5 345.06L250 341.33L255.5 337.53L261 333.66L266.5 329.73L272 325.73L277.5 321.67L283 317.57L288.5 313.41L294 309.22L299.5 304.98L305 300.72L310.5 296.43L316 292.12L321.5 287.79L327 283.45L332.5 279.11L338 274.77L343.5 270.43L349 266.1L354.5 261.79L360 257.5L365.5 253.24L371 249.01L376.5 244.81L382 240.66L387.5 236.55L393 232.49L398.5 228.49L404 224.56L409.5 220.69L415 216.89L420.5 213.17L426 209.52L431.5 205.96L437 202.5L442.5 199.12L448 195.84L453.5 192.66L459 189.59L464.5 186.63L470 183.78L475.5 181.05L481 178.43L486.5 175.94L492 173.58L497.5 171.34L503 169.23L508.5 167.26L514 165.43L519.5 163.73L525 162.17L530.5 160.76L536 159.49L541.5 158.36L547 157.39L552.5 156.56L558 155.88L563.5 155.35L569 154.97L574.5 154.74L580 154.67" fill="none" stroke="#16324b" stroke-width="2.7" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M730 386H1060" fill="none" stroke="#16324b" stroke-width="2" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M85 69h35" fill="none" stroke="#bf5317" stroke-width="3" stroke-linejoin="round" />
+<text x="129" y="75" font-size="17" fill="#16324b" text-anchor="start" font-weight="500">W = 60 mm</text>
+<path d="M289 69h35" fill="none" stroke="#2859b4" stroke-width="3" stroke-linejoin="round" />
+<text x="333" y="75" font-size="17" fill="#16324b" text-anchor="start" font-weight="500">W = 100 mm</text>
+<path d="M493 69h35" fill="none" stroke="#007b78" stroke-width="3" stroke-linejoin="round" />
+<text x="537" y="75" font-size="17" fill="#16324b" text-anchor="start" font-weight="500">W = 150 mm</text>
+<path d="M697 69h35" fill="none" stroke="#16324b" stroke-width="3" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<text x="741" y="75" font-size="17" fill="#16324b" text-anchor="start" font-weight="500">無限板</text>
+</g></svg>

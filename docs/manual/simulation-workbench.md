@@ -2,6 +2,8 @@
 
 # Simulation で部品を解析する
 
+白紙から始める方は [梁の作図と曲げ解析](../tutorials/analysis-cantilever.md)、[円孔板の引張](../tutorials/analysis-kirsch.md)、[1/4 対称モデルで板幅を変える実習](../tutorials/analysis-kirsch-quarter.md) の順に進めます。
+
 片持ち梁に 100 N を加え、変形と反力を確認します。同じ梁を使って、荷重を半分にすると変位がどう変わるかも調べます。次の作例では、4 穴プレートの 2 つの穴に荷重を分けて加えます。
 
 **解析対象は開いている部品の PartBody です。** ブーリアン演算後の最終形状を使います。非表示の PartBody も対象です。独立した追加 Body は含めず、演算に使った工具 Body は重ねて数えません。PartBody の中で離れている立体はそれぞれに支持が必要です。

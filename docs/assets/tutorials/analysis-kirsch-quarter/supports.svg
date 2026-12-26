@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="492" viewBox="0 0 1040 492" role="img" aria-labelledby="label">
+<title id="label">1/4 板の選択位置　｜　+Z 側から見る</title>
+<rect width="100%" height="100%" rx="12" fill="#f5f8fb"/>
+<g font-family="Helvetica, Arial, Hiragino Sans, Meiryo, sans-serif">
+<text x="32" y="43" font-size="25" fill="#16324b" text-anchor="start" font-weight="700">1/4 板の選択位置　｜　+Z 側から見る</text>
+<path d="M185 113H725V383H212A27 27 0 0 0 185 356Z" fill="#e2ecf4" stroke="#16324b" stroke-width="2" stroke-linejoin="round" />
+<path d="M185 113V356" fill="none" stroke="#2859b4" stroke-width="8" stroke-linejoin="round" />
+<path d="M212 383H725" fill="none" stroke="#007b78" stroke-width="8" stroke-linejoin="round" />
+<path d="M725 113V383" fill="none" stroke="#bf5317" stroke-width="8" stroke-linejoin="round" />
+<path d="M730 150h83l-11 -7m11 7l-11 7" fill="none" stroke="#bf5317" stroke-width="3" stroke-linejoin="round" />
+<path d="M730 200h83l-11 -7m11 7l-11 7" fill="none" stroke="#bf5317" stroke-width="3" stroke-linejoin="round" />
+<path d="M730 250h83l-11 -7m11 7l-11 7" fill="none" stroke="#bf5317" stroke-width="3" stroke-linejoin="round" />
+<path d="M730 300h83l-11 -7m11 7l-11 7" fill="none" stroke="#bf5317" stroke-width="3" stroke-linejoin="round" />
+<path d="M730 350h83l-11 -7m11 7l-11 7" fill="none" stroke="#bf5317" stroke-width="3" stroke-linejoin="round" />
+<text x="451" y="94" font-size="19" fill="#566b80" text-anchor="middle" font-weight="500">100 mm</text>
+<text x="453" y="195" font-size="22" fill="#2859b4" text-anchor="middle" font-weight="700">X = 0</text>
+<path d="M401 189H190" fill="none" stroke="#2859b4" stroke-width="1.8" stroke-linejoin="round" />
+<text x="453" y="225" font-size="18" fill="#2859b4" text-anchor="middle" font-weight="500">Faces.1  /  Ux = 0</text>
+<text x="460" y="312" font-size="18" fill="#007b78" text-anchor="middle" font-weight="500">Faces.2  /  Uy = 0</text>
+<path d="M460 345V380" fill="none" stroke="#007b78" stroke-width="1.8" stroke-linejoin="round" />
+<text x="460" y="338" font-size="22" fill="#007b78" text-anchor="middle" font-weight="700">Y = 0</text>
+<text x="825" y="227" font-size="22" fill="#bf5317" text-anchor="start" font-weight="700">Faces.3</text>
+<text x="825" y="257" font-size="21" fill="#bf5317" text-anchor="start" font-weight="500">+500 N</text>
+<text x="825" y="286" font-size="18" fill="#566b80" text-anchor="start" font-weight="500">50 × 1 mm</text>
+<text x="163" y="250" font-size="18" fill="#566b80" text-anchor="end" font-weight="500">50 mm</text>
+<circle cx="725" cy="113" r="8" fill="#793cc5" stroke="white" stroke-width="2"/>
+<path d="M725 113l34 -38h214" fill="none" stroke="#793cc5" stroke-width="2" stroke-linejoin="round" />
+<text x="755" y="63" font-size="19" fill="#793cc5" text-anchor="start" font-weight="700">裏側の頂点  Uz = 0</text>
+<text x="751" y="108" font-size="18" fill="#793cc5" text-anchor="start" font-weight="500">(100, 50, −0.5)</text>
+<path d="M185 383V356M185 383H212" fill="none" stroke="#566b80" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<circle cx="185" cy="383" r="4" fill="#16324b" stroke="white" stroke-width="2"/>
+<text x="176" y="408" font-size="20" fill="#16324b" text-anchor="start" font-weight="500">O</text>
+<path d="M205 364L257 437h120" fill="none" stroke="#566b80" stroke-width="2" stroke-linejoin="round" />
+<text x="390" y="445" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">R5 の内壁は自由。荷重も拘束も付けない</text>
+<path d="M63 431v-65l-5 10m5 -10l5 10M63 431h65l-10 -5m10 5l-10 5" fill="none" stroke="#16324b" stroke-width="2.5" stroke-linejoin="round" />
+<text x="58" y="356" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">Y</text>
+<text x="138" y="437" font-size="19" fill="#16324b" text-anchor="start" font-weight="500">X</text>
+</g></svg>

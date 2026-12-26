@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 426" role="img" aria-labelledby="title">
+  <title id="title">上から見た穴周辺の経路と値を読む位置。Aは穴の円周、Bは上、Cは右に向かう。</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#b44c18"/>
+    </marker>
+    <style>
+      text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;fill:#203d54;font-size:17px}
+      .head{font-size:21px;font-weight:bold}
+      .plate{fill:#daefed;stroke:#126965;stroke-width:2.5}
+      .dim,.line,.end{stroke:#b44c18;stroke-width:1.8;fill:none}
+      .dim{marker-start:url(#arrow);marker-end:url(#arrow)}
+      .end{marker-end:url(#arrow)}
+      .ext{stroke:#8d9dad;stroke-width:1.2;fill:none}
+      .axis{stroke:#476378;stroke-width:1.25;fill:none;stroke-dasharray:12 4 2 4}
+      .value{font-size:19px;fill:#ad4414;font-weight:bold;text-anchor:middle}
+      .tip{font-size:15px;fill:#456078}
+      .mark{fill:#063969;stroke:white;stroke-width:2}
+    </style>
+  </defs>
+  <rect width="920" height="426" fill="#fff"/>
+  <text class="head" x="34" y="39">評価位置（Z = 0 mm）</text>
+  <text class="tip" x="496" y="38">上面から見た穴の周辺。+X が右、+Y が上</text>
+  <rect class="plate" x="67" y="70" width="418" height="326"/>
+  <path class="axis" d="M79 267H471M211 80V389"/>
+  <circle cx="211" cy="267" r="65" fill="white" stroke="#126965" stroke-width="5"/>
+  <path class="end" d="M211 202V82M276 267H469"/>
+  <path class="end" d="M309 267A98 98 0 0 0 211 169"/>
+  <circle class="mark" cx="211" cy="137" r="6"/>
+  <text x="225" y="142">Probe  (0, 10, 0)</text>
+  <text x="196" y="102" text-anchor="end" class="value">B</text>
+  <text x="433" y="250" class="value">C</text>
+  <text x="310" y="194" class="value">A</text>
+  <text x="131" y="191">90°</text>
+  <text x="283" y="295">0°</text>
+  <text x="211" y="272" text-anchor="middle">R5</text>
+  <text x="525" y="104" class="head">Path A  円周</text>
+  <text x="525" y="137">右端から反時計回りに 0° → 360°</text>
+  <text x="525" y="191" class="head">Path B  +Y 方向</text>
+  <text x="525" y="223">穴の上端 Y = 5 から板の端 Y = 50 まで</text>
+  <text x="525" y="277" class="head">Path C  +X 方向</text>
+  <text x="525" y="308">穴の右端 X = 5 から板の端 X = 100 まで</text>
+  <text x="525" y="378" class="tip">入力するのは変形前の座標です。単位は mm。</text>
+</svg>

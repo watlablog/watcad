@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="432" viewBox="0 0 960 432" role="img" aria-labelledby="title description">
+  <title id="title">簡易ボルトの作図寸法と取付断面</title>
+  <desc id="description">直径5.7、全長20の円柱の根元4を直径10にする。上下を返し厚さ10のプレートに挿すと裏面に6出る。単位はミリメートル。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#b44c18"/>
+    </marker>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path d="M0 8L8 0" stroke="#abc0d2" stroke-width="1"/>
+    </pattern>
+    <style>
+      text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;fill:#203d54;font-size:17px}
+      .heading{font-size:21px;font-weight:bold}
+      .bolt{fill:#daefed;stroke:#126965;stroke-width:2}
+      .axis{stroke:#476378;stroke-width:1.2;fill:none;stroke-dasharray:12 4 2 4}
+      .ext{stroke:#859eaf;stroke-width:1.15;fill:none}
+      .dim{stroke:#b44c18;stroke-width:1.7;fill:none;marker-start:url(#arrow);marker-end:url(#arrow)}
+      .value{font-size:19px;fill:#ad4414;font-weight:bold;text-anchor:middle}
+    </style>
+  </defs>
+  <rect width="960" height="432" fill="white"/>
+  <path d="M455 22V408" stroke="#c2d3de"/>
+  <text class="heading" x="29" y="36">P02　作図する向き</text>
+  <text class="heading" x="483" y="36">A01　取り付けたときの断面</text>
+  <text x="900" y="36">mm</text>
+  <path class="bolt" d="M165.5 364V310H194.525V94H271.475V310H300.5V364Z"/>
+  <path class="axis" d="M233 82V379"/>
+  <path class="ext" d="M189 94H61M277 94H350M160 364H61M306 364H350M306 310H350M194.525 88V62M271.475 88V62M165.5 370V397M300.5 370V397"/>
+  <path class="dim" d="M69 94V364M340 94V310M340 310V364M194.525 71H271.475M165.5 390H300.5"/>
+  <text class="value" x="46" y="235">20</text>
+  <text class="value" x="364" y="209">16</text>
+  <text class="value" x="364" y="344">4</text>
+  <text class="value" x="233" y="59">Ø5.7</text>
+  <text class="value" x="233" y="415">Ø10</text>
+  <text x="139" y="218">軸</text>
+  <text x="123" y="343">頭</text>
+  <circle cx="233" cy="364" r="4" fill="#203d54"/>
+  <path class="ext" d="M236 366L265 378H319"/>
+  <text x="325" y="385">XY 平面</text>
+  <path class="bolt" d="M587.5 94H722.5V148H693.475V364H616.525V148H587.5Z"/>
+  <path class="axis" d="M655 70V386"/>
+  <path d="M506 148H614.5V283H506ZM695.5 148H804V283H695.5Z" fill="url(#hatch)" stroke="#476378" stroke-width="1.5"/>
+  <path d="M587.5 148H614.5M695.5 148H722.5" stroke="#d35818" stroke-width="4"/>
+  <path class="ext" d="M728 94H852M809 148H852M809 283H852M699 364H852M599 143L569 113H545"/>
+  <text x="503" y="119">座面</text>
+  <path class="dim" d="M844 94V148M844 148V283M844 283V364"/>
+  <text class="value" x="870" y="127">4</text>
+  <text class="value" x="870" y="222">10</text>
+  <text class="value" x="870" y="330">6</text>
+  <text x="655" y="410" text-anchor="middle">軸の先が板の裏に 6 mm 出る</text>
+</svg>

@@ -14,7 +14,9 @@ AI による部品の変更は 3D プレビューで確認し、Apply で確定�
 
 [![WATCADのAssembly Designで開いた冷却ファン。7枚の羽根を持つ羽根車とフレームを、4本のねじでL字ブラケットに取り付けた組立](docs/assets/screenshots/cooling-fan.jpg)](docs/manual/samples.md)
 
-**[操作マニュアル](docs/README.md)** · [サンプルを開く](docs/manual/samples.md) · [4穴プレートを作る](docs/manual/tutorial.md) · [ボルトを組み付ける](docs/manual/assembly.md) · [開発者向けガイド](docs/development/README.md)
+**[チュートリアル](docs/tutorials/README.md)** · [操作マニュアル](docs/README.md) · [サンプルを開く](docs/manual/samples.md) · [開発者向けガイド](docs/development/README.md)
+
+初めての方は、白紙から [4穴プレートを作る](docs/manual/tutorial.md)、[ボルトを組み付ける](docs/tutorials/product-bolted-plate.md)、[片持ち梁を作ってたわみを測る](docs/tutorials/analysis-cantilever.md) のいずれかから始められます。
 
 ## 初回ビルド
 
@@ -61,6 +63,7 @@ uv sync --locked --extra gui --reinstall-package watcad
 ## サンプルを開く
 
 **Help > Samples** から画像をクリックすると、未保存の独立したコピーが開きます。**Parts**（部品）、**Products**（組立）、**Analysis**（計算済みの解析）の順に並びます。
+自分で作るときは、[全14作例の画像一覧](docs/tutorials/README.md#サンプルから選ぶ)から同じ名前のページを開いてください。
 
 | [Cooling Fan Unit](src/watcad/assets/samples/fan) | [Bolted Plate](src/watcad/assets/samples/basics) |
 |---|---|
@@ -82,7 +85,7 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 .venv/bin/watcad view
 ```
 
-**Help > Samples > Parts > Cantilever Beam** で梁を開き、**Start > Simulation** に切り替えて **Insert > Static Analysis** を選びます。[画面から片持ち梁と 4 穴プレートを解析する](docs/manual/simulation-workbench.md)
+梁の作図から始める場合は [片持ち梁のチュートリアル](docs/tutorials/analysis-cantilever.md) へ。**Help > Samples > Parts > Cantilever Beam** を開いている場合は [解析条件の設定](docs/tutorials/analysis-cantilever.md#解析を始める) から進められます。[Simulation の操作マニュアル](docs/manual/simulation-workbench.md)
 
 **Tools > Verification** から、編集中の文書を変更せずに片持ち梁と円孔板を計算できます。コマンドで試す場合は次のいずれかを実行してください。
 

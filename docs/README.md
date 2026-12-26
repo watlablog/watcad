@@ -2,9 +2,9 @@
 
 [ビルドと起動](../README.md#初回ビルド) · [サンプル一覧](manual/samples.md) · [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
 
-**[4穴プレートを一から作る →](manual/tutorial.md)**
+**[チュートリアルへ →](tutorials/README.md)**　部品 9 件・組立 2 件・解析 3 件。完成図から作例を選び、白紙から順番に作れます。
 
-白紙から板を押し出し、4個の貫通穴を開け、保存してから板厚を変更します。画面と入力値を順に確認できる14手順です。
+[4穴プレートを一から作る](manual/tutorial.md) と、板の押し出し、貫通穴、保存、板厚の変更を順に体験できます。続きは [ボルトの組み付け](tutorials/product-bolted-plate.md) です。解析が目的なら [片持ち梁の作図から計算まで](tutorials/analysis-cantilever.md) へ進んでください。
 
 [![完成した4穴プレートと仕様ツリー。クリックすると作例を開きます](assets/tutorials/11-plate.jpg)](manual/tutorial.md)
 

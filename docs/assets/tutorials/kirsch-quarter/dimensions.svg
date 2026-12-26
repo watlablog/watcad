@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 415" role="img" aria-labelledby="title">
+  <title id="title">原点から右上100 × 50 mmの板をZの中央に配置。原点中心の半径5 mmの切り欠き。</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#b44c18"/>
+    </marker>
+    <style>
+      text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;fill:#203d54;font-size:17px}
+      .head{font-size:21px;font-weight:bold}
+      .plate{fill:#daefed;stroke:#126965;stroke-width:2.5}
+      .dim,.line,.end{stroke:#b44c18;stroke-width:1.8;fill:none}
+      .dim{marker-start:url(#arrow);marker-end:url(#arrow)}
+      .end{marker-end:url(#arrow)}
+      .ext{stroke:#8d9dad;stroke-width:1.2;fill:none}
+      .axis{stroke:#476378;stroke-width:1.25;fill:none;stroke-dasharray:12 4 2 4}
+      .value{font-size:19px;fill:#ad4414;font-weight:bold;text-anchor:middle}
+      .tip{font-size:15px;fill:#456078}
+      .mark{fill:#063969;stroke:white;stroke-width:2}
+    </style>
+  </defs>
+  <rect width="920" height="415" fill="#fff"/>
+  <text x="36" y="37" class="head">全板の右上 1/4</text>
+  <text x="636" y="37" class="head">板厚方向（拡大）</text>
+  <text x="855" y="37" class="tip">mm</text>
+  <path class="ext" d="M83 110V73M553 110V73M77 116H34M77 351H34"/>
+  <path class="dim" d="M83 82H553M44 116V351"/>
+  <text class="value" x="318" y="71">100</text>
+  <text class="value" x="0" y="0" transform="translate(32 233) rotate(-90)">50</text>
+  <path class="plate" d="M83 116H553V351H106.5A23.5 23.5 0 0 0 83 327.5Z"/>
+  <path class="axis" d="M66 351H576M83 371V108"/>
+  <circle class="mark" cx="83" cy="351" r="4"/>
+  <path class="end" d="M260 258H182L100 334"/>
+  <text class="value" x="287" y="265">R5</text>
+  <text x="290" y="342">Y = 0</text>
+  <text x="96" y="196">X = 0</text>
+  <text x="70" y="387">原点 (0, 0)</text>
+  <text x="475" y="140">(100, 50)</text>
+  <path d="M601 67V378" class="ext"/>
+  <path class="plate" d="M644 185H806V281H644Z"/>
+  <path class="axis" d="M623 233H837"/>
+  <path class="ext" d="M813 185H875M813 281H875"/>
+  <path class="dim" d="M862 185V281"/>
+  <text x="883" y="239" class="value">1</text>
+  <text x="644" y="162">上面 Z = +0.5</text>
+  <text x="656" y="222">XY 面  Z = 0</text>
+  <text x="644" y="309">底面 Z = −0.5</text>
+  <text class="tip" x="644" y="335">Plane.1 から +Z へ Pad</text>
+</svg>
