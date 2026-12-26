@@ -1,8 +1,14 @@
-[WATCADの導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) · [操作マニュアル](../README.md) · [同梱サンプルの開き方](../manual/samples.md)
+← [使い方](../README.md)　｜　[WATCAD トップ](../../README.md)
 
 # WATCAD チュートリアル
 
-**初めての方は [4穴プレート](../manual/tutorial.md) から。** 白紙の画面で最初の部品を作り、寸法を決め、保存した部品を開いて厚さを変えます。解析から始めたい方は [片持ち梁の曲げ](analysis-cantilever.md) へ進んでください。梁の作図もそこから始められます。
+**Help > Samples** にある部品 9 件、組立 2 件、解析 3 件を、白紙の画面から作ります。各手順の画像で選択位置や入力値を確認できます。
+
+- [WATCAD の導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意)
+- [最初の部品を作る](../manual/tutorial.md)　4穴プレートを作図し、保存した部品を開いて厚さを変えます。
+- [片持ち梁を解析する](analysis-cantilever.md)　梁の作図から荷重の設定、たわみと理論値の比較まで進めます。
+- [冷却ファンを組み立てる](product-cooling-fan.md)　4 種類の部品を使い、羽根車だけが回るようにします。
+- [全 14 作例を画像から選ぶ](#サンプルから選ぶ)
 
 [![冷却ファンの完成形。クリックで必要な4部品の作成と組立へ](../assets/screenshots/cooling-fan.jpg)](product-cooling-fan.md)
 
@@ -47,20 +53,36 @@
 | [![片持ち梁の変形](../../src/watcad/assets/samples/basics/Cantilever%20Bending.png)](analysis-cantilever.md) | [![全板を引っ張ったときの分布](../../src/watcad/assets/samples/basics/Kirsch%20Tension.png)](analysis-kirsch.md) | [![対称条件を使った1/4板の分布](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.png)](analysis-kirsch-quarter.md) |
 | 荷重・長さ・高さとたわみ | 一様引張と円周方向応力 | 板幅と応力集中係数 |
 
-計算済みの例からもう一歩進むには、[梁の長さと高さを変える](analysis-cantilever.md#長さと高さを変える) または [円孔板の幅を変える](analysis-kirsch-quarter.md#板幅を変える実習) へ進みます。比較用の部品は各自の作業フォルダに作ります。結果だけを読みたい場合は [板幅ごとのグラフと数値表](analysis-kirsch-quarter.md#無限板の理論値と比べる) を開いてください。
+### 寸法を変えて結果を比べる
+
+比較用の部品は自分の作業フォルダに保存します。
+
+- [梁の長さと高さを変える](analysis-cantilever.md#長さと高さを変える)
+- [円孔板の幅を変える](analysis-kirsch-quarter.md#板幅を変える実習)
+- [板幅ごとのグラフと数値表を見る](analysis-kirsch-quarter.md#無限板の理論値と比べる)
 
 ## 進め方
 
-1. [導入と起動](../../README.md#初回ビルド) を済ませます。自分で解析を実行する場合は [静解析の導入](../../README.md#静解析を試す任意) も済ませます。
+1. [導入と起動](../../README.md#初回ビルド) を済ませます。
+   - [静解析の導入](../../README.md#静解析を試す任意)　自分で解析を実行する場合に追加します。計算済みの結果は GUI だけで開けます。
 2. 作例ごとに作業用フォルダを決めます。組立に使う部品は同じフォルダに保存しておくと選びやすくなります。
 3. 上の画像からページを開きます。白紙からなら部品の作成から、部品を保存済みなら「組立を始める」または「解析を始める」から進めます。
 4. 完成形を先に触ってみたいときだけ、アプリの **Help** → **Samples** を選び、同じ区分・名前の画像をクリックします。開いた文書は独立したコピーです。自作した同名の部品とは別に管理されます。
 5. 途中で終えるときは **File** → **Save** で保存します。再開時は部品なら `.watPart`、組立なら `.watProduct`、解析なら `.watSim` を **File** → **Open** から開きます。関連部品も手元に残してください。
 
-**操作の読み方**　太字は画面の名前、`等幅の文字` は入力例です。座標は X, Y, Z、スケッチはその平面の H, V の順です。長さは特記がなければ mm です。数値の置き換えは欄をクリックし、⌘A で選んでから入力します。右側のアイコンが違うときは小さな三角を押して展開します。
+### 手順の読み方
 
-[画面の見方](../manual/interface.md) · [マウスとトラックパッド](../manual/navigation.md) · [面や辺の選択](../manual/selection.md) · [保存](../manual/files.md) · [困ったとき](../manual/troubleshooting.md)
+- **太字** は画面上の名前、`等幅の文字` は入力例です。
+- 座標は X, Y, Z、スケッチはその平面の H, V の順です。長さは特記がなければ mm です。
+- 数値を置き換えるには、欄をクリックして ⌘A で選んでから入力します。
+- 右側のアイコンが手順と違うときは、小さな三角を押して展開します。
+
+### 操作に迷ったら
+
+- [同梱サンプルの開き方](../manual/samples.md)
+- [画面の見方](../manual/interface.md) · [マウスとトラックパッド](../manual/navigation.md) · [面や辺の選択](../manual/selection.md)
+- [保存](../manual/files.md) · [困ったとき](../manual/troubleshooting.md)
 
 ---
 
-[WATCADの導入](../../README.md#初回ビルド) · [操作マニュアル](../README.md) · [最初の作例を開く →](../manual/tutorial.md)
+← [使い方](../README.md)　｜　[WATCAD トップ](../../README.md)

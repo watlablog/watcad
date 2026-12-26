@@ -1,4 +1,4 @@
-[WATCAD](../README.md) · [操作マニュアル](README.md) · [開発者向けガイド](development/README.md)
+[WATCAD](../README.md) · [構想](vision.md) · [操作マニュアル](README.md) · [開発者向けガイド](development/README.md)
 
 # WATCAD の全体構想と解析計画
 
@@ -10,33 +10,10 @@ WATCAD では、部品を設計した人が、その形状を使って組立や�
 
 ## 文書の役割と参照関係
 
-部品を 1 個設計するには `.watPart` が 1 つあれば足ります。静解析を保存するときは対応する `.watSim` を併せて使います。将来は、複数人で設計変更や計算の経緯を管理したいときに、任意で `.watProject` を作れる構成を目指します。
+組立（`.watProduct`）と解析（`.watSim`）が部品（`.watPart`）を参照します。部品は単独で開くことができ、どの組立や解析で使われているかを記録する必要はありません。
 
-| 文書 | 担当するデータ | 段階 |
-|---|---|---|
-| `.watPart` | スケッチ、加工履歴、ShapeSet、材料、外観、保存した計測 | [Part Design](manual/introduction.md) で利用可能 |
-| `.watProduct` | 部品や子組立への参照、配置ごとの位置・姿勢、組立拘束 | [Assembly Design](manual/assembly.md) で利用可能 |
-| `.watSim` | 部品への参照、面グループ、共用のメッシュ設定、生成済みメッシュ、品質、解析ケース、結果、計算記録 | [Simulation](manual/simulation-workbench.md) で利用可能 |
-| `.watDrawing` | 部品・組立の投影図、寸法、注記、参照した解析結果の版 | 将来の Drafting |
-| `.watMaterial` | 再利用する材料、出典、物性値の版 | 将来の共通材料ライブラリ |
-| `.watProject` | 文書とその版、変更の経緯、計算の入出力、比較・レビューの記録 | 将来の Project Management |
-
-矢印は文書から参照先に向かいます。実線は現在の関係、破線は計画中の関係です。
-
-```mermaid
-flowchart TD
-    Project[".watProject"] -.-> Drawing[".watDrawing"]
-    Project -.-> Sim[".watSim"]
-    Project -.-> Product[".watProduct"]
-    Project -.-> Part[".watPart"]
-    Product --> Part
-    Drawing -.-> Product
-    Drawing -.-> Part
-    Drawing -.-> Sim
-    Sim --> Part
-    Sim -.-> Product
-    Part -.-> Library[".watMaterial"]
-```
+- [ファイル構成と参照関係図](file-structure.md)
+- [組立の更新と参照先の管理](manual/assembly.md)
 
 ### どのモデルから結果が得られたか
 

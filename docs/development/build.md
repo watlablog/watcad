@@ -2,6 +2,11 @@
 
 [開発者向けガイド](README.md) · [テストと計測](testing.md) · [操作マニュアル](../README.md)
 
+- [初回ビルド](../../README.md#初回ビルド)　WATCAD と USD BRep を取得して起動する
+- [静解析の導入](../../README.md#静解析を試す任意)　解析条件を変えて再計算する
+- [ネイティブ拡張の再ビルド](#ネイティブ拡張を再ビルドする)　以前のバージョンから更新する
+- [エラーへの対処](#つまずいたとき)
+
 ## Mac の環境を確かめる
 
 ```sh
@@ -24,9 +29,8 @@ macOS 14.5、Apple Clang 16、CMake 3.30.5、Python 3.12 系で動作を確認�
 
 ## USD BRep の配置
 
-初回は [README の取得手順](../../README.md#初回ビルド) を実行します。
 以降のコマンドは WATCAD のリポジトリ直下で実行してください。
-`usd-brep` は Git の管理対象外です。WATCAD のクローンだけでは取得されません。
+`usd-brep` は別の Git リポジトリです。初回ビルドでは WATCAD と USD BRep をそれぞれ取得します。取得済みのコピーを使う場合は、配置とコミットを確認してください。
 
 ```sh
 git -C usd-brep rev-parse --show-toplevel
@@ -49,8 +53,9 @@ uv sync --locked --extra gui
 uv run --locked --extra gui watcad view
 ```
 
-GUI には PySide6、PyVista、PyVistaQt、VTK を使います。
-白紙で起動したら `File > New Part`、または `Help > Samples > Four-Hole Plate` を選びます。
+初回の `sync` で依存パッケージを取得し、SMLib、SM_API、Python 拡張をコンパイルします。WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準備は不要です。
+
+GUI には PySide6、PyVista、PyVistaQt、VTK を使います。白紙で起動したら **File > New Part** を選ぶか、**Help > Samples > Parts** で **Four-Hole Plate** をクリックします。
 最初からサンプルを開く場合のコマンドは次のとおりです。
 
 ```sh
@@ -62,12 +67,21 @@ uv run --locked --extra gui watcad view --holes 4
 
 ## ネイティブ拡張を再ビルドする
 
-C++ 接続や CMake 設定を変えた後は、起動中の WATCAD を閉じてから実行します。
-すでにブーリアン演算が使える環境でも、[Union Trim 後の境界整理](../manual/boolean.md#演算後の境界と面の選択)を初めて取り込むときは再ビルドしてください。
+C++ 接続や CMake 設定に変更があるときは、WATCAD を閉じてソースを更新し、利用する機能に合わせて次のどちらかを実行します。以前のバージョンでビルドした環境では、円形パターンの不等ピッチや Body 全体の反復、3D スプライン、サーフェス、計測、ブーリアン演算、複数ソリッドへの対応を初めて取り込むときも再ビルドしてください。
+
+**CAD と計算済みの解析結果の閲覧**
 
 ```sh
 uv sync --locked --extra gui --reinstall-package watcad
 ```
+
+**CAD と静解析の実行**
+
+```sh
+uv sync --locked --extra gui --extra sim --reinstall-package watcad
+```
+
+どちらも `.venv/bin/watcad view` で起動できます。
 
 scikit-build-core が [WATCAD の CMake 定義](../../tools/smlib-native/CMakeLists.txt) を読み、
 Release / arm64 で pybind11 の `_watcad_native` と共有ライブラリをビルドします。

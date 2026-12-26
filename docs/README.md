@@ -1,16 +1,21 @@
+← [導入](../README.md#初回ビルド)　｜　[WATCAD トップ](../README.md)　｜　[チュートリアル](tutorials/README.md) →
+
 # WATCAD 操作マニュアル
 
-[ビルドと起動](../README.md#初回ビルド) · [サンプル一覧](manual/samples.md) · [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
+初めての方は、白紙の画面から **Help > Samples** を開いてみましょう。画像をクリックすると、手元で自由に編集できるコピーが開きます。
 
-**[チュートリアルへ →](tutorials/README.md)**　部品 9 件・組立 2 件・解析 3 件。完成図から作例を選び、白紙から順番に作れます。
+| 使いたい機能 | 開くサンプル | 最初に試す操作 |
+|---|---|---|
+| [Part Design](#初めて使う) | Parts → Four-Hole Plate | 左ドラッグで回転。ツリーの `Pad.1` をダブルクリックし、`Length` を 12 mm に変更して **Preview** |
+| [Assembly Design](#部品を組み立てる) | Products → Cooling Fan Unit | `Impeller.1` を選び、**Manipulation** で羽根車を回転 |
+| [Simulation](#部品の変形と応力を調べる) | Analysis → Cantilever Bending | **Compare** で 100 N と 50 N のたわみを比較 |
 
-[4穴プレートを一から作る](manual/tutorial.md) と、板の押し出し、貫通穴、保存、板厚の変更を順に体験できます。続きは [ボルトの組み付け](tutorials/product-bolted-plate.md) です。解析が目的なら [片持ち梁の作図から計算まで](tutorials/analysis-cantilever.md) へ進んでください。
+自分で部品を作るときは **File > New Part** を選びます。ボタンやメニューは画面と同じ英語名で記載しています。
 
-[![完成した4穴プレートと仕様ツリー。クリックすると作例を開きます](assets/tutorials/11-plate.jpg)](manual/tutorial.md)
-
-起動したら `File > New Part` を選びます。まず完成形を触りたい場合は `Help > Samples > Four-Hole Plate` を開いてください。
-冷却ファンの組立を動かしたり、片持ち梁の計算済みの変位や応力を確認したりするには、[Help > Samples](manual/samples.md) を開きます。
-このマニュアルでは画面上の名前を英語で、操作の説明を日本語で記載しています。
+- [4穴プレートを白紙から作る](manual/tutorial.md)
+- [サンプルの開き方と保存方法](manual/samples.md)
+- [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
+- [Python と AI で作図する](#python-と-ai-で作図する)
 
 ## 初めて使う
 
@@ -57,8 +62,17 @@
 | 22　[困ったとき](manual/troubleshooting.md) | 操作できない原因を探す、Warning と Error を見分ける |
 | 23　[ショートカット](manual/shortcuts.md) | キー操作を調べる |
 | 24　[アイコン一覧](manual/icons.md) | 画面上の絵から機能を探す |
+
+## Python と AI で作図する
+
+**Tools > Python Console** では、ログインや通信なしで作図できます。**View > WATCAD AI** からは文章で作図を依頼し、プレビューを見て **Apply** で確定できます。
+
+| 章 | 目的 |
+|---|---|
 | 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、選択した穴に合う簡易ボルトを別 Body に作る。プレビューでの修正と手動操作への引き継ぎ |
 | 26　[Python Console とコード履歴](manual/python.md) | 作図関数を試し、Properties でコードを確認して手動変更を残したまま再編集する |
+
+> WATCAD AI は個人の ChatGPT Pro を想定した試験機能です。初回送信前にクレジット利用と週間上限を確認してください。初期設定の **Model** は開いている全タブの部品名と要約を送ります。送信内容は **Review** で確認できます。文章だけで質問する場合は **Chat** を選びます。
 
 ## 3D 空間に点・線・面を作る
 
@@ -78,7 +92,7 @@
 
 | 章 | 目的 |
 |---|---|
-| 31　[Simulation で部品を解析する](manual/simulation-workbench.md) | 梁と 4 穴プレートを解析する、拘束節点や[断面の応力](manual/simulation-workbench.md#断面を見る)を確認する、ケースを比較する、`.watSim` を保存して開き直す |
+| 31　[Simulation で部品を解析する](manual/simulation-workbench.md) | 梁と 4 穴プレートを解析する、拘束節点や断面の応力を確認する、ケースを比較する、`.watSim` を保存して開き直す |
 | 32　[線形静解析の自動検証と Python API](manual/simulation.md) | 梁理論と計算結果を比較する、面グループと条件を JSON で再利用する、コマンドや Python から計算する、穴の分割数を変えて収束を調べる |
 | 33　[メッシュを設定して品質を確認する](manual/sim-mesh.md) | 穴の円周を 32 分割する、要素の次数や細かさを選ぶ、メッシュを共有・複製する、品質を 3D で確認する |
 | 34　[点と経路の結果を調べる](manual/probe-path.md) | Probe、Path、断面からの選択、円孔の応力グラフ、CSV 出力 |
@@ -86,7 +100,14 @@
 | 36　[構造解析の精度を検証する](manual/verification.md) | 片持ち梁と円孔板の理論解、実測値、誤差とメッシュ収束、検証レポート |
 | 37　[結果評価と収束比較の Python API](manual/verification-api.md) | 任意の位置や経路で結果を取得し、メッシュ条件を変えて比較する |
 
-GitHub からも、クローンしたフォルダの Markdown プレビューからも読めます。
-手元では `docs/README.md` を開いてください。画像や作例を参照できるよう、フォルダ構成を保ってください。
+## 関連資料
 
-[WATCAD の全体構想と解析計画](architecture.md) · [開発者向けガイド](development/README.md) · [M0〜M29 の検証記録](development/verification.md) · [最初の章へ →](manual/introduction.md)
+- [WATCAD の構想](vision.md)
+- [ファイル構成と参照関係](file-structure.md)
+- [開発者向けガイド](development/README.md)
+
+手元で読む場合は、クローンしたフォルダの `docs/README.md` を Markdown プレビューで開いてください。画像と作例は相対パスで参照しています。
+
+---
+
+← [導入](../README.md#初回ビルド)　｜　[WATCAD トップ](../README.md)　｜　[チュートリアル](tutorials/README.md) →

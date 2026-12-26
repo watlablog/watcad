@@ -12,7 +12,7 @@
 |---|---|
 | シンボル | [SVG](../../src/watcad/assets/app-icon.svg) · [PNG 1024 px](icons/watcad-1024.png) |
 | 文字ロゴ | [SVG](../../src/watcad/assets/wordmark.svg) |
-| シンボルと文字ロゴ | [横長 SVG](watcad.svg) · [白背景 PNG](watcad.png) |
+| シンボルと文字ロゴ | [横長 SVG](watcad.svg) · [ダークモード用 SVG](watcad-dark.svg) · [白背景 PNG](watcad.png) |
 | 白紙画面のロゴ | [白とグレーの横長 SVG](../../src/watcad/assets/workspace.svg) |
 | アプリの配布用 | [macOS ICNS](icons/watcad.icns) · [Windows ICO](icons/watcad.ico) · [各サイズのPNG](icons/) |
 

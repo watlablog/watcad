@@ -1,0 +1,76 @@
+← [構想](vision.md)　｜　[WATCAD トップ](../README.md)　｜　[導入](../README.md#初回ビルド) →
+
+# ファイル構成
+
+**部品を 1 つ作るなら、保存するのは `.watPart` だけです。** 組立や解析を始めたら、その部品を参照するファイルを追加します。プロジェクトの作成は不要です。
+
+## 作業を再開するときに開くファイル
+
+| やりたいこと | 開くファイル | 保存される内容 |
+|---|---|---|
+| 部品の寸法や形を変える | `.watPart` | スケッチ、加工履歴、ShapeSet、材料、外観、計測結果 |
+| 部品を配置して動きを確かめる | `.watProduct` | 部品や子組立への参照、位置、向き、組立拘束 |
+| 荷重を変える、解析結果を見直す | `.watSim` | 部品への参照、面グループ、メッシュ、ケースごとの条件と結果 |
+
+部品と解析は同じタブに表示されますが、**別々のファイルに保存されます**。`.watPart` を開くと部品設計から始まります。解析を再開するには `.watSim` を開きます。
+
+## 冷却ファンの例
+
+**Help > Samples > Products > Cooling Fan Unit** では、4 種類の部品を 7 か所に配置しています。ねじは 1 つのファイルを 4 回使います。
+
+```text
+Cooling Fan Unit.watProduct
+├── Fan Bracket.watPart    ブラケット × 1
+├── Fan Frame.watPart      フレーム   × 1
+├── Impeller.watPart       羽根車     × 1
+└── Socket Screw.watPart   ねじ       × 4
+```
+
+この組立を保存した後、保存先の `Impeller.watPart` を開いて羽根車を静解析し、結果を `Impeller.watSim` として保存したとします。組立と解析の両方が同じ部品を参照するので、羽根の厚さを直すのは 1 か所です。
+
+| 羽根の厚さを変えて保存した後の操作 | 反映される内容 |
+|---|---|
+| 組立で **Update** | 新しい形状を読み込み、部品の配置を更新します。 |
+| 解析で **Compute > Mesh and Run** | 支持面と荷重面を確認してから、新しい形状でメッシュと結果を作り直します。**Out of date** は変更前の結果を示します。 |
+
+### コピーや受け渡しの注意点
+
+- **別案を作る**　部品だけを **Save As…** で別名保存すると、コピーに新しい文書 ID が付きます。既存の組立と解析は元の部品を参照し続けます。
+- **まとめて渡す**　組立や解析と、参照先の部品や子組立をフォルダごと渡します。**Save Management** で参照先を確認できます。
+- **移動後に参照を直す**　参照が切れたら **Relink** で元のファイルを指定します。解析結果が保存されていれば、部品が見つからない間も前回の結果を閲覧できます。
+
+## 今後追加を予定しているファイル
+
+| 将来の形式 | 役割 |
+|---|---|
+| `.watDrawing` | 部品や組立の投影図、寸法、注記、参照した解析結果の版を保存する |
+| `.watMaterial` | 材料名、物性値、出典を複数の部品で共有する。現在は部品ごとに材料を保存できる |
+| `.watProject` | 設計変更、解析条件、比較やレビューの記録を必要に応じてまとめる |
+
+矢印の先が参照先です。**実線は現在の機能、破線は将来の構想**を示します。今は部品単体を解析でき、組立全体の解析は計画中です。
+
+```mermaid
+flowchart TD
+    Project[".watProject"] -.-> Drawing[".watDrawing"]
+    Project -.-> Sim[".watSim"]
+    Project -.-> Product[".watProduct"]
+    Project -.-> Part[".watPart"]
+    Drawing -.-> Product
+    Drawing -.-> Part
+    Drawing -.-> Sim
+    Sim --> Part
+    Sim -.-> Product
+    Product --> Part
+    Product --> Child["子組立 .watProduct"]
+    Part -.-> Library[".watMaterial"]
+```
+
+## 関連する操作
+
+- [部品・組立・解析の保存とコピー](manual/files.md)
+- [冷却ファンを組み立てる](tutorials/product-cooling-fan.md)
+- [部品に解析条件を設定する](manual/simulation-workbench.md)
+
+---
+
+← [構想](vision.md)　｜　[WATCAD トップ](../README.md)　｜　[導入](../README.md#初回ビルド) →

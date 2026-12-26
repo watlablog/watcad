@@ -1,17 +1,24 @@
 # 開発者向けガイド
 
-[WATCAD](../../README.md) · [操作マニュアル](../README.md)
-
-新しい Mac での最短手順は [README の初回ビルド](../../README.md#初回ビルド) にあります。
-すでに手元にソースがある場合は、次の目的から選んでください。
+[WATCAD トップ](../../README.md)　｜　[使い方](../README.md)　｜　[チュートリアル](../tutorials/README.md)
 
 | 目的 | 読むページ |
 |---|---|
+| Mac に WATCAD を導入する | [初回ビルド](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) |
 | 指定版のソースを確認する、ネイティブ拡張を更新する、起動できない原因を調べる | [ビルドと更新](build.md) |
 | GUI を起動する前に実形状と計測値を確かめる、テストやマニュアル用の撮影を再現する | [検証の実行方法](testing.md) |
+| 解析をコマンドで再現する | [梁と 4 穴プレートの計算と 3D 表示](../manual/simulation.md#1-サンプルを計算する) · [Quick と Full の使い分け](../manual/verification.md#コマンドで再現する) |
 | 線形静解析の精度、収束、未達の内訳を確認する | [構造解析の検証記録](structural-verification.md) · [全 72 条件の実測値](structural-verification.csv) |
 | Python Console と AI が共有する作図関数、引数、寸法や制約の指定方法を調べる | [WATCAD Python API](python-api/README.md) |
+| WATCAD AI の認証、送信内容、利用上限を確認する | [AI 連携の設計と検証手順](../../AI_INTEGRATION.md) · [利用設定](../manual/ai.md) |
 | 仕様の経緯、手動確認の手順、画像や当時の制約を調べる | [M0〜M29 の検証索引](verification.md) |
+
+## 設計資料
+
+- [WATCAD の構想](../vision.md)
+- [ファイル構成と参照関係](../file-structure.md)
+- [ワークベンチと解析処理の設計](../architecture.md)
+- [ロゴの設計とアプリアイコン](../brand/README.md)
 
 ## 変更箇所を探す
 
@@ -29,7 +36,11 @@
 
 ## ドキュメントを更新する
 
-現行の操作は [docs/manual](../manual/) に日本語で記載し、ボタンやメニューにはアプリの英語表記を使います。
-画面を変更したときは [アイコン一覧](../manual/icons.md) と [入門作例](../manual/tutorial.md) の動線も確認してください。
-図は [assets](../assets/) の `icons`、`screenshots`、`tutorials`、`diagrams` に置き、相対パスで参照します。
+ボタンやメニューにはアプリの英語表記を使い、操作を日本語で説明します。
+
+- [操作マニュアル](../manual/)　機能ごとの使い方を説明します。
+- [チュートリアル](../tutorials/README.md)　同梱サンプルを白紙から作る手順を示します。
+- [アイコン一覧](../manual/icons.md) · [入門作例](../manual/tutorial.md)　画面を変更したときに操作手順を確認します。
+- [画像と図](../assets/)　`icons`、`screenshots`、`tutorials`、`diagrams` に置き、相対パスで参照します。
+
 検証記録は各時点の結果として残します。既存の画像を参照するときは、当時の画面と現在の画面に差がある場合に注記します。
