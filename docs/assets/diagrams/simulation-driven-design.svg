@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"
+     role="img" aria-labelledby="title description" xml:lang="ja">
+  <title id="title">WATCAD — Simulation-Driven Design</title>
+  <desc id="description">V 字の左側でシステムの要求を組立・部品の仕様に展開し、右側で同じ階層の要求と評価結果を照合する。
+    部品設計、組立設計、PartBody の線形静解析は実装済み。組立解析と、設計者が 3D の評価結果を反映して
+    製品全体を見直す 1D 解析は計画中。必要な階層から設計と評価を始められる環境を目指す。</desc>
+  <defs>
+    <style>
+      text { font-family:"Helvetica Neue",Arial,"Hiragino Sans","Noto Sans CJK JP","Yu Gothic",sans-serif; fill:#f2f7fc }
+      .heading { font-size:44px; font-weight:700 }
+      .name { font-size:36px; font-weight:700 }
+      .tech { font-size:31px; font-weight:600 }
+      .copy { font-size:28px; fill:#d7e5f0 }
+      .small { font-size:26px; fill:#bfd3e2 }
+      .tag { font-size:25px; font-weight:600 }
+      .teal { fill:#50e2d3 }
+      .sky { fill:#90d3ff }
+      .gold { fill:#ffca78 }
+      .rule { fill:none; stroke:#39566c; stroke-width:2 }
+      .icon { fill:none; stroke-width:3.5; stroke-linejoin:round; stroke-linecap:round }
+      .current { fill:none; stroke:#50e2d3; stroke-width:4 }
+      .future { fill:none; stroke:#ffca78; stroke-width:3; stroke-dasharray:10 8 }
+      .stage { font-size:26px; font-weight:600; letter-spacing:2px; fill:#90d3ff }
+      .arm { fill:none; stroke:#23475f; stroke-width:24; stroke-linejoin:round }
+      .direction { fill:none; stroke:#90d3ff; stroke-width:5; stroke-linejoin:round }
+      .node { fill:#0b1d2e; stroke:#90d3ff; stroke-width:4 }
+      .panel { fill:#112e40; stroke:#2f6374; stroke-width:2 }
+      .pending { fill:#ffca78; font-weight:600; font-size:25px }
+      .ready { fill:#50e2d3; font-weight:600; font-size:25px }
+    </style>
+    <marker id="now" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto-start-reverse">
+      <path d="M0 0L16 8L0 16Z" fill="#50e2d3"/>
+    </marker>
+    <marker id="later" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="14" refY="8" orient="auto-start-reverse">
+      <path d="M0 0L16 8L0 16Z" fill="#ffca78"/>
+    </marker>
+
+  </defs>
+  <rect width="1920" height="1080" fill="#0b1d2e"/>
+
+  <!-- Embedded outlines from docs/brand/watcad-dark.svg keep the slide self-contained. -->
+  <g id="watcad-logo" transform="translate(68 31) scale(.26)">
+    <g transform="translate(107.39711432 107.39711432)">
+    <path id="paper" fill="#182C3C" fill-rule="evenodd" d="M0,-97.89711432 86.60254038,-53.89711432 75.51408311,-37.10288568 86.94561844,-25.70288568 86.94561844,38.29711432 75.51408311,58.09711432 4.5,103.89711432 -4.5,103.89711432 -86.94561844,51.49711432 -91.10254038,-46.10288568 -86.60254038,-53.89711432Z"/>
+    <path id="A" fill="#16BFB5" fill-rule="evenodd" d="M0,-103.89711432 86.60254038,-53.89711432 0,-3.89711432 -86.60254038,-53.89711432Z M-62.60254038,-53.89711432 0,-90.04070786 62.60254038,-53.89711432 42.4729979,-42.27531755 30.31088913,-49.29711432 -30.31088913,-49.29711432 -42.4729979,-42.27531755Z"/>
+    <path id="counter" fill="#EFF6FA" fill-rule="evenodd" d="M-22,-59.29711432 0,-71.99882024 22,-59.29711432Z"/>
+    <path id="C" fill="#EFF6FA" fill-rule="evenodd" d="M-91.10254038,-46.10288568 -4.5,3.89711432 -4.5,26.17821591 -13.86,20.77421739 -13.86,15.12080355 -76.70254038,-21.16135405 -76.70254038,45.58327044 -13.86,81.86542804 -13.86,76.21201421 -4.5,81.61601273 -4.5,103.89711432 -91.10254038,53.89711432Z"/>
+    <path id="W" fill="#16BFB5" fill-rule="evenodd" d="M-69.30254038,-8.34417808 -58.46654038,-2.08801056 -53.71408311,27.96610301 -47.43945826,4.27847827 -39.20409826,9.03316558 -32.92947342,39.96610301 -28.17701615,15.39965441 -17.34101615,21.65582192 -29.81178197,64.11087845 -35.00793439,61.11087845 -43.32177826,28.00749623 -51.63562214,51.51087845 -56.83177456,48.51087845Z"/>
+    <path id="D" fill="#EFF6FA" fill-rule="evenodd" d="M4.5,3.89711432 75.51408311,-37.10288568 91.10254038,-28.10288568 91.10254038,35.89711432 75.51408311,62.89711432 4.5,103.89711432Z M18.9,12.21095819 75.51408311,-20.47519793 76.70254038,-19.78904181 76.70254038,32.03864595 64.97255148,52.35558269 18.9,78.95558269Z"/>
+    <path id="T" fill="#16BFB5" fill-rule="evenodd" d="M26.3,16.48335019 69.30254038,-8.34417808 69.30254038,6.20504871 54.55127019,14.72169852 54.55127019,49.82752826 41.05127019,57.6217569 41.05127019,22.51592715 26.3,31.03257697Z"/>
+    </g>
+    <g fill-rule="evenodd" transform="translate(249.16130522 36.00629569) scale(1.35659513)">
+    <g fill="#16BFB5" transform="translate(7 5.25)">
+      <path transform="translate(0 0)" d="M0 0H27L42 63 59 0H79L96 63 111 0H138L109 100H84L69 46 54 100H29Z"/>
+      <path transform="translate(129 0)" d="M0 100 40 0H69L109 100H81L74 81H35L28 100ZM43 60H66L54.5 29Z"/>
+      <path transform="translate(226 0)" d="M0 0H91V23H59V100H32V23H0Z"/>
+      <path transform="translate(325 0)" d="M96 22 76 37Q67 22 52 22C18 22 18 78 52 78Q67 78 76 63L96 78Q80 102 51 102C-17 102 -17 -2 51 -2Q80 -2 96 22Z"/>
+      <path transform="translate(424 0)" d="M0 100 40 0H69L109 100H81L74 81H35L28 100ZM43 60H66L54.5 29Z"/>
+      <path transform="translate(542 0)" d="M0 0H41C111 0 111 100 41 100H0ZM26 23V77H40C74 77 74 23 40 23Z"/>
+    </g>
+    <g fill="#EFF6FA">
+      <path transform="translate(0 0)" d="M0 0H27L42 63 59 0H79L96 63 111 0H138L109 100H84L69 46 54 100H29Z"/>
+      <path transform="translate(129 0)" d="M0 100 40 0H69L109 100H81L74 81H35L28 100ZM43 60H66L54.5 29Z"/>
+      <path transform="translate(226 0)" d="M0 0H91V23H59V100H32V23H0Z"/>
+      <path transform="translate(325 0)" d="M96 22 76 37Q67 22 52 22C18 22 18 78 52 78Q67 78 76 63L96 78Q80 102 51 102C-17 102 -17 -2 51 -2Q80 -2 96 22Z"/>
+      <path transform="translate(424 0)" d="M0 100 40 0H69L109 100H81L74 81H35L28 100ZM43 60H66L54.5 29Z"/>
+      <path transform="translate(542 0)" d="M0 0H41C111 0 111 100 41 100H0ZM26 23V77H40C74 77 74 23 40 23Z"/>
+    </g>
+    </g>
+  </g>
+  <path d="M392 35V83M68 114H1852" class="rule"/>
+  <text class="heading" x="428" y="74" lang="en">Simulation-Driven Design</text>
+  <g id="legend">
+    <path d="M1404 61h80" class="current"/>
+    <text x="1500" y="71" class="copy">実装済み</text>
+    <path d="M1640 61h80" class="future"/>
+    <text x="1736" y="71" class="copy">計画中</text>
+  </g>
+
+  <!-- The V is the design process. Horizontal links show the status of each analysis. -->
+  <g id="feedback">
+    <text class="tech sky" x="68" y="181">設計・仕様の具体化</text>
+    <text class="tech sky" x="1852" y="181" text-anchor="end">評価・検証</text>
+    <path class="future" d="M1550 277V170H1280"/>
+    <path class="future" d="M640 170H370V277" marker-end="url(#later)"/>
+    <text class="copy gold" x="960" y="180" text-anchor="middle">設計者が 3D の評価結果を 1D モデルに反映</text>
+  </g>
+  <g id="process">
+    <path class="arm" d="M370 302L960 1010 1550 302"/>
+    <path class="direction" d="M425 390l22 4-1-23M575 570l22 4-1-23M800 840l22 4-1-23"/>
+    <path class="direction" d="M1495 390l-1-23-22 4M1345 570l-1-23-22 4M1120 840l-1-23-22 4"/>
+    <g class="node">
+      <circle cx="370" cy="302" r="16"/><circle cx="1550" cy="302" r="16"/>
+      <circle cx="520" cy="482" r="16"/><circle cx="1400" cy="482" r="16"/>
+      <circle cx="670" cy="662" r="16"/><circle cx="1250" cy="662" r="16"/>
+    </g>
+    <g class="future" marker-start="url(#later)" marker-end="url(#later)">
+      <path d="M398 302H740"/><path d="M1180 302H1522"/>
+      <path d="M548 482H740"/><path d="M1180 482H1372"/>
+    </g>
+    <g class="current" marker-start="url(#now)" marker-end="url(#now)">
+      <path d="M698 662H740"/><path d="M1180 662H1222"/>
+    </g>
+  </g>
+
+  <g id="design" text-anchor="end">
+    <text x="322" y="265" class="stage">SYSTEM</text>
+    <text x="322" y="314" class="name">構想設計</text>
+    <text x="322" y="358" class="copy">製品の要求性能</text>
+    <text x="424" y="445" class="stage">PRODUCT</text>
+    <text x="424" y="494" class="name">Assembly Design</text>
+    <text x="424" y="538" class="copy">部品の配置・取付方法</text>
+    <text x="574" y="625" class="stage">PART</text>
+    <text x="574" y="674" class="name">Part Design</text>
+    <text x="574" y="718" class="copy">形状・寸法・材料</text>
+  </g>
+  <g text-anchor="middle">
+    <text x="144" y="265" class="pending">計画中</text>
+    <text x="208" y="445" class="ready">実装済み</text>
+    <text x="426" y="625" class="ready">実装済み</text>
+  </g>
+
+  <!-- Each row connects one design decision to its evaluation. -->
+  <g id="simulation" text-anchor="middle">
+    <rect x="752" y="218" width="416" height="528" rx="20" class="panel"/>
+    <rect x="752" y="578" width="416" height="168" rx="20" fill="#104345" stroke="#38c9bd" stroke-width="3"/>
+    <path d="M784 392H1136" stroke="#487282" stroke-width="2"/>
+    <text x="960" y="264" class="pending">計画中</text>
+    <text x="960" y="313" class="tech">1D Simulation</text>
+    <text x="960" y="357" class="copy">3D 形状が決まる前に予測</text>
+    <text x="960" y="444" class="pending">計画中</text>
+    <text x="960" y="493" class="tech">Assembly Simulation</text>
+    <text x="960" y="537" class="copy">部品間の結合・接触</text>
+    <text x="960" y="624" class="ready">実装済み</text>
+    <text x="960" y="673" class="tech">Part Simulation</text>
+    <text x="960" y="717" class="copy">PartBody の線形静解析</text>
+  </g>
+
+  <g id="evaluation">
+    <g class="icon" stroke="#90d3ff">
+      <path d="M1598 225v40h90M1605 255q13-2 20-21t20 0 19 8 18-4"/>
+      <path d="M1496 405v35h82M1496 440l71-35M1496 440l71-14"/>
+      <path d="M1346 585v39m0-33h80v14h-80M1346 605q48 0 80 20"/>
+      <path d="M1416 611l10 14-17 2"/>
+    </g>
+    <text x="1598" y="314" class="name">システム性能</text>
+    <text x="1598" y="358" class="copy">要求を満たすか</text>
+    <text x="1496" y="494" class="name">組立仕様</text>
+    <text x="1496" y="538" class="copy">荷重がどう伝わるか</text>
+    <text x="1346" y="674" class="name">部品単体の性能</text>
+    <text x="1346" y="718" class="copy">応力や変形がどこで大きいか</text>
+  </g>
+
+  <g id="model" text-anchor="middle">
+    <text class="tech" x="960" y="819">詳細設計</text>
+    <text class="copy" x="960" y="861">モデル化</text>
+    <circle cx="960" cy="984" r="61" fill="#102936" stroke="#395e72" stroke-width="3"/>
+    <g class="icon" stroke="#50e2d3" transform="translate(923 942)">
+      <path d="M0 21L37 0l37 21v42L37 84 0 63Z" fill="#134750"/>
+      <path d="M0 21l37 21 37-21M37 42v42"/>
+      <path d="M0 21H74L37 84 0 21ZM37 0v42L0 63M37 42l37 21" stroke-width="2.6"/>
+      <g fill="#50e2d3" stroke="none">
+        <circle cx="37" cy="42" r="5"/><circle cx="37" cy="21" r="4"/>
+        <circle cx="18.5" cy="52.5" r="4"/><circle cx="55.5" cy="52.5" r="4"/>
+      </g>
+    </g>
+  </g>
+  <g id="scope">
+    <path class="rule" d="M68 838H680M1240 838H1852"/>
+    <text class="tech sky" x="68" y="899">設計の入口</text>
+    <text class="copy" x="68" y="954">構想・組立・部品のどこからでも</text>
+    <text class="copy" x="68" y="997">検討を始められる環境を目指します。</text>
+    <text class="tech gold" x="1240" y="899">解析の拡張計画</text>
+    <text class="copy" x="1240" y="954">熱伝導・熱応力・振動・熱流体解析も</text>
+    <text class="copy" x="1240" y="997">設計案の比較に使えるようにします。</text>
+  </g>
+</svg>
