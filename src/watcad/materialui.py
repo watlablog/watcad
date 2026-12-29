@@ -169,7 +169,9 @@ def edit_material(window):
         dialog.deleteLater()
 
     dialog.finished.connect(finished)
-    dialog.open()
+    # The Material state keeps other edits and document switching locked.
+    # Keep the toolbar accessible so its active icon can dismiss this draft.
+    dialog.show()
 
 
 def apply_material(window, material):

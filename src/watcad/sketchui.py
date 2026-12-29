@@ -182,6 +182,7 @@ class SketchEditor(QObject):
     def open_input(self, fields, callback, title="Numeric Input"):
         self.close_input()
         self.input = NumericInput(self, fields, callback, title)
+        self.window.sketch_tools.sync(self)
         self.annotations.update()
         self.feedback()
 
@@ -190,6 +191,8 @@ class SketchEditor(QObject):
             widget, self.input = self.input, None
             widget.hide()
             widget.deleteLater()
+            if not self.closed:
+                self.window.sketch_tools.sync(self)
             self.annotations.update()
             self.feedback()
         self.view.setFocus()
@@ -280,7 +283,7 @@ class SketchEditor(QObject):
                     radius = self.annotations.curves[ref[1]]["radius"]
                     text = f"Drag the rim to resize about the center.  ·  R {radius:.6g} mm  ·  Ø {2*radius:.6g} mm"
         if self.repeat:
-            text += "  Repeat · Esc to stop."
+            text += "  Repeat · Click the active tool again or press Esc to stop."
         dof = self.session.result.dof
         return text + f"  |  {'Fully constrained' if dof == 0 else f'Under-constrained: {dof} DOF'}"
 

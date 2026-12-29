@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QByteArray, QEvent, QMimeData, QPoint, QRect, QTimer, Qt, Signal
+from PySide6.QtCore import QByteArray, QEvent, QMimeData, QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -268,6 +268,23 @@ def highlight_tool(button, active, repeat=False):
     button.update()
 
 
+def _second_press(event):
+    return (event.type() == QEvent.Type.MouseButtonDblClick
+            and event.button() == Qt.MouseButton.LeftButton)
+
+
+class _SingleActivation(QObject):
+    def eventFilter(self, button, event):
+        # Qt already delivered the first click. A later, separate click
+        # toggles the command off, but a double click should leave it open.
+        return _second_press(event)
+
+
+def single_activation(button):
+    """Treat a double click as one activation for a non-repeating tool."""
+    button.installEventFilter(_SingleActivation(button))
+
+
 class PaletteButton(QToolButton):
     """The icon runs the current tool. Only the arrow opens the list."""
 
@@ -401,8 +418,11 @@ class ToolPalette(QFrame):
         self.opener.setAccessibleName(action.text())
 
     def _choose(self, action):
-        self.last_action = action
-        self._display(action)
+        # Closing a command opened from the tree must restore the previously
+        # chosen icon. Only a new tool choice changes the session preference.
+        if not (self.current_button.defaultAction() is action and self.opener.property("activeTool")):
+            self.last_action = action
+            self._display(action)
         self.hide()
 
     def sync(self, tool=None, repeat=False):
@@ -418,6 +438,9 @@ class ToolPalette(QFrame):
             highlight_tool(button, button is active, button is active and repeat)
 
     def eventFilter(self, obj, event):
+        if _second_press(event) and (obj is self.opener or obj is self.current_button
+                                     or obj in self.buttons.values()):
+            return True
         if (obj is self.opener and event.type() in (QEvent.Type.Hide, QEvent.Type.EnabledChange)
                 and self.isVisible()):
             self.hide()

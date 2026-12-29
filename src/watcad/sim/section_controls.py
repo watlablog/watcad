@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget,
 )
 
+from ..chrome import single_activation
 from .scene_controls import _button
 
 
@@ -37,6 +38,7 @@ class _Panel(QFrame):
         self.presets = {key: _button(row, key, lambda _, p=key: section.reset(p), True)
                         for key in _NORMALS}
         self.face = _button(row, "Face", section.pick_face, True)
+        single_activation(self.face)
         self.face.setToolTip("Select a planar face")
         layout.addLayout(row)
         self.prompt = QLabel("Select a planar face in Setup.")

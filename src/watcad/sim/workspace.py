@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
     QPlainTextEdit, QVBoxLayout,
@@ -18,6 +19,13 @@ from .panels import ComputeDialog, Definition, edit_material
 from .scene import SimulationScene
 from .tree import CONDITIONS, ROLE, SimulationTree
 from .study import RESTRAINTS
+
+
+SETTINGS = {
+    "material": "Choose a material for this case.",
+    "compute": "Choose cases and select Mesh Only or Mesh and Run.",
+    "compare": "Choose two cases and select Compare.",
+}
 
 
 class SimulationTab:
@@ -68,7 +76,7 @@ class SimulationTab:
         w._selection_mode("face")
         self.scene = SimulationScene(ws.viewport, doc, self.pick, self.edit_symbol)
         self.scene.mode_changed.connect(self._mode)
-        self.scene.evaluate_requested.connect(self.evaluate)
+        self.scene.evaluate_requested.connect(self.trigger_tool)
         self.scene.section.changed.connect(w._prompt)
         mode = doc.view.get("mode")
         self.tree.setVisible(w.settings.tree_visible)
@@ -157,6 +165,8 @@ class SimulationTab:
             self.w._prompt()
 
     def prompt(self):
+        if self.editor and self.editor.kind in SETTINGS:
+            return SETTINGS[self.editor.kind] + " Click the active tool or press Esc to cancel."
         if self.scene and self.scene.section.active and not self.editor:
             if self.scene.section.restore is not None:
                 return "Select a planar face to orient the section. Esc closes Section View."
@@ -195,7 +205,7 @@ class SimulationTab:
         return None
 
     def pick(self, indices):
-        if self.editor and self.editor.kind in ("mesh", "vertex_displacement", "probe", "path"):
+        if self.editor and self.editor.kind in (*SETTINGS, "mesh", "vertex_displacement", "probe", "path"):
             return
         valid = [i for i in indices if i in self.faces and self.faces[i].key]
         if self.editor:
@@ -211,7 +221,7 @@ class SimulationTab:
             self.warning("Choose a uniquely identifiable PartBody face.", error=True)
 
     def symbols(self, draft=None):
-        symbols = list(visible_conditions(self.doc, exclude=self.editor.uid if self.editor else None))
+        symbols = list(visible_conditions(self.doc, exclude=getattr(self.editor, "uid", None)))
         if draft and "type" in draft:
             symbols.append((draft, self.editor.selection))
         self.scene.symbols(symbols)
@@ -226,6 +236,18 @@ class SimulationTab:
             self.scene.condition_display.highlight(None)
         elif not self.queue:
             self.pick([])
+
+    def trigger_tool(self, kind):
+        """A second activation dismisses just the matching modeless editor."""
+        if self.w.active_simulation is not self or self.w.busy or self.queue:
+            return
+        if self.editor:
+            if self.editor.kind == kind:
+                self.escape()
+        elif kind in ("probe", "path"):
+            self.evaluate(kind)
+        else:
+            self.command(kind)
 
     def commit(self, *, setup=True):
         try:
@@ -308,9 +330,7 @@ class SimulationTab:
                 self.open_mesh(mesh_id)
             elif kind == "compute":
                 dlg = ComputeDialog(self)
-                if dlg.exec():
-                    self.compute(dlg.checked(), dlg.mesh_only)
-                dlg.deleteLater()
+                self.open_settings(kind, dlg, lambda: self.compute(dlg.checked(), dlg.mesh_only))
             elif kind == "results":
                 self.show_results()
             elif kind == "compare":
@@ -319,6 +339,38 @@ class SimulationTab:
                 self.transfer(kind)
         except (OSError, ValueError, RuntimeError) as exc:
             self.warning(exc, error=True)
+
+    def open_settings(self, kind, dlg, apply):
+        """Keep the toolbar reachable, with the original case and selection locked."""
+        if self.w.active_simulation is not self or not self.w.can_switch():
+            dlg.deleteLater()
+            return
+
+        def finished(accepted):
+            if self.editor is not dlg:
+                return
+            # Compute needs an idle tab before acquiring its own run lock.
+            self.editor = None
+            self.scene.set_busy(False)
+            self.tree.setEnabled(True)
+            self.w._set_busy(False)
+            self.w._prompt()
+            try:
+                if accepted:
+                    apply()
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.warning(exc, error=True)
+            finally:
+                dlg.deleteLater()
+
+        self.editor = dlg
+        dlg.kind = kind
+        dlg.finished.connect(finished)
+        self.scene.set_busy(True)
+        self.tree.setEnabled(False)
+        self.w._set_busy(False)
+        self.w._place_panel(dlg)
+        self.w._prompt()
 
     def open_mesh(self, mesh_id, page="global", rule_id=None):
         if not self.w.can_switch() or not self.doc.part:
@@ -371,16 +423,21 @@ class SimulationTab:
         dlg = EvaluationPanel(self, kind, item)
         self.editor = self.scene.evaluations.editor = dlg
         dlg.finished.connect(self._finish_evaluation)
-        self.scene.controls.setEnabled(False)
+        self.scene.controls.set_inspection(kind)
         self.w._set_busy(False)
         self.w._place_panel(dlg)
+        # Keep the active Probe/Path button reachable on short viewports.
+        button = self.scene.controls.inspection[kind]
+        if dlg.frameGeometry().intersects(button.rect().translated(button.mapToGlobal(QPoint()))):
+            left = self.scene.controls.x() - dlg.width() - 12
+            dlg.move(self.ws.viewport.mapToGlobal(QPoint(max(0, left), 0)).x(), dlg.y())
         self.w._prompt()
 
     def _finish_evaluation(self, accepted):
         editor = self.editor
         editor.timer.stop()
         self.editor = self.scene.evaluations.editor = None
-        self.scene.controls.setEnabled(True)
+        self.scene.controls.set_inspection(None)
         if accepted:
             self.scene.evaluations.refresh()
             self.refresh(setup=False)
@@ -598,17 +655,20 @@ class SimulationTab:
         for label, combo in (("A", a), ("B", b)):
             form.addRow(label, combo)
         row = QHBoxLayout()
-        compare = panel_button(row, "Compare", dlg.accept, primary=True)
+        dlg.ok = panel_button(row, "Compare", dlg.accept, primary=True)
         def available():
-            compare.setEnabled(a.currentIndex() != b.currentIndex())
+            dlg.ok.setEnabled(a.currentIndex() != b.currentIndex())
         a.currentIndexChanged.connect(available)
         b.currentIndexChanged.connect(available)
         available()
         panel_button(row, "Cancel", dlg.reject)
         form.addRow(row)
-        if dlg.exec() and a.currentIndex() != b.currentIndex():
-            self.compare_pair(a.currentData(), b.currentData())
-        dlg.deleteLater()
+
+        def apply():
+            if a.currentIndex() != b.currentIndex():
+                self.compare_pair(a.currentData(), b.currentData())
+
+        self.open_settings("compare", dlg, apply)
 
     def compare_pair(self, first, second):
         doc = self.doc

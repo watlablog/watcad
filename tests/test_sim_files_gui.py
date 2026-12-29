@@ -4,7 +4,6 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("pyvistaqt")
 from PySide6.QtWidgets import QFileDialog, QMessageBox
-from PySide6.QtCore import QTimer
 
 from test_documents_gui import window
 from test_file_gui import ready
@@ -165,7 +164,6 @@ def test_named_faces_and_conditions_survive_tab_switch(window, monkeypatch):
 def test_case_material_compute_selection_and_geometry_rebind(window):
     pytest.importorskip("gmsh")
     pytest.importorskip("skfem")
-    from PySide6.QtWidgets import QApplication
     from watcad.document import evaluate
     w = window
     tab = _beam(w)
@@ -173,23 +171,18 @@ def test_case_material_compute_selection_and_geometry_rebind(window):
     first = doc.active
     tab.add_case(first["id"])
 
-    def aluminum():
-        material = QApplication.activeModalWidget()
-        material.use_part.setChecked(False)
-        material.metals.setCurrentRow(2)
-        material.ok.click()
-    QTimer.singleShot(0, aluminum)
     tab.command("material")
+    material = tab.editor
+    material.use_part.setChecked(False)
+    material.metals.setCurrentRow(2)
+    material.ok.click()
     assert doc.active["material"]["name"] == "A5052"
     assert first["material"] == "from_part" and w.history.document.material.name == "SS400"
 
-    def run_all():
-        compute = QApplication.activeModalWidget()
-        compute.all.setChecked(True)
-        compute.check_all(True)
-        compute.run.click()
-    QTimer.singleShot(0, run_all)
     tab.command("compute")
+    compute = tab.editor
+    compute.all.click()
+    compute.run.click()
     _wait(tab)
     assert not doc.errors
     assert len(doc.meshes) == 1 and len(doc.results) == 2

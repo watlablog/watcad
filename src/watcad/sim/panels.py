@@ -39,10 +39,12 @@ def edit_material(tab):
         column.setDisabled(use.isChecked())
         use.toggled.connect(column.setDisabled)
     use.toggled.connect(lambda on: dlg.ok.setEnabled(on or dlg.material is not None))
-    if dlg.exec():
+
+    def apply():
         case["material"] = "from_part" if use.isChecked() else materials.to_record(dlg.material)
         tab.commit()
-    dlg.deleteLater()
+
+    tab.open_settings("material", dlg, apply)
 
 
 class Definition(QDialog):
@@ -262,7 +264,7 @@ class ComputeDialog(QDialog):
         buttons = QHBoxLayout()
         layout.addLayout(buttons)
         self.mesh = panel_button(buttons, "Mesh Only", self._mesh)
-        self.run = panel_button(buttons, "Mesh and Run", self.accept, primary=True)
+        self.ok = self.run = panel_button(buttons, "Mesh and Run", self.accept, primary=True)
         panel_button(buttons, "Cancel", self.reject)
         self.all.clicked.connect(self.check_all)
         self.cases.itemChanged.connect(self.sync)

@@ -33,7 +33,7 @@ def add_palettes(w, insert_menu):
             action = QAction(geometry_icon(kind), kind, w)
             action.setData(kind)
             palette.add_command(action)
-            action.triggered.connect(lambda checked=False, k=kind: w.start_geometry(k))
+            action.triggered.connect(lambda checked=False, k=kind: w._part_tool_clicked(k))
             w.geometry_actions[kind] = action
 
 

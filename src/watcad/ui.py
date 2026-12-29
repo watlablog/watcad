@@ -20,7 +20,7 @@ from .appearance import AppearanceController
 from .booleanui import BooleanPanel, LABELS as BOOLEAN_LABELS
 from .branding import application_icon
 from .cadview import PLANES, to_world
-from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, highlight_tool, tool_icon
+from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, highlight_tool, single_activation, tool_icon
 from .geometryui import GeometryCommand, add_palettes
 from .geometrypanel import GeometryPanel
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
@@ -309,13 +309,15 @@ class ViewerWindow(QMainWindow):
         self.body_action = self._action("Body", self.insert_body, icon="Body")
         self.body_action.setToolTip("Insert Body")
         menus["Insert"].addAction(self.body_action)
-        self.sketch_action = self._action("Sketch", self.start_sketch, icon="Sketch")
+        self.sketch_action = self._action("Sketch", lambda: self._part_tool_clicked("Sketch"), icon="Sketch")
         self.part_toolbar.addAction(self.sketch_action)
+        single_activation(self.part_toolbar.widgetForAction(self.sketch_action))
         self.feature_palette = ToolPalette(self.part_toolbar, "FeaturePalette", "Sketch-Based Features")
         self.dressup_palette = ToolPalette(self.part_toolbar, "DressUpPalette", "Dress-Up Features")
-        self.pattern_action = self._action("Circular Pattern", lambda: self.start_feature("CircularPattern"),
+        self.pattern_action = self._action("Circular Pattern", lambda: self._part_tool_clicked("CircularPattern"),
                                            icon="CircularPattern")
         self.part_toolbar.addAction(self.pattern_action)
+        single_activation(self.part_toolbar.widgetForAction(self.pattern_action))
         self.boolean_palette = ToolPalette(self.part_toolbar, "BooleanPalette", "Boolean Operations")
         self.feature_actions, self.dressup_actions, self.boolean_actions = [], [], []
         for palette, actions, kinds in ((self.feature_palette, self.feature_actions, KINDS),
@@ -326,7 +328,7 @@ class ViewerWindow(QMainWindow):
                 action = QAction(tool_icon(kind), label, self)
                 action.setData(kind)
                 palette.add_command(action)
-                action.triggered.connect(lambda checked=False, k=kind: self.start_feature(k))
+                action.triggered.connect(lambda checked=False, k=kind: self._part_tool_clicked(k))
                 actions.append(action)
         add_palettes(self, menus["Insert"])
         self.part_toolbar.setStyleSheet('QToolButton[activeTool="true"] {background: #ffb553; border: 1px solid #965014;}')
@@ -371,11 +373,13 @@ class ViewerWindow(QMainWindow):
             action.setToolTip(title)
             action.triggered.connect(lambda checked=False, k=kind: self.start_measure(k))
             view.addAction(action)
+            single_activation(view.widgetForAction(action))
             menus["Tools"].addAction(action)
             self.measure_actions[kind] = action
-        self.material_action = self._action("Apply Material", lambda: edit_material(self))
+        self.material_action = self._action("Apply Material", lambda: self._part_tool_clicked("Material"))
         self.material_action.setIcon(material_icon())
         view.addAction(self.material_action)
+        single_activation(view.widgetForAction(self.material_action))
         menus["Tools"].addAction(self.material_action)
         menus["Tools"].addSeparator()
         self.sketch_tools.add_settings(view)
@@ -408,6 +412,7 @@ class ViewerWindow(QMainWindow):
             "hold middle, click/release right or left, then drag vertically.\n"
             "Center rotation: middle click.\nF3: show/hide the tree.\n"
             "Click the upper-left arrow on Standard Views and View Mode for more choices.\n"
+            "Click the active tool again to cancel the current command.\n"
             "Sketcher: rotate with Option + left drag or middle + left/right.\n"
             "In Select / Edit, drag from empty space to select fully enclosed items.\n"
             "Normal View faces the sketch.\n"
@@ -510,6 +515,58 @@ class ViewerWindow(QMainWindow):
         else:
             event.ignore()
 
+    def _active_part_tool(self):
+        if self.state == "AwaitSupport":
+            return "Sketch"
+        if self.material_dialog is not None:
+            return "Material"
+        if isinstance(self.panel, (GeometryPanel, BooleanPanel)):
+            return self.panel.kind
+        if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel)):
+            return self.panel.feature["kind"]
+        return None
+
+    def _part_tool_clicked(self, kind):
+        """Only explicit toolbar actions toggle. Tree edits and scripts still start commands."""
+        if kind == self._active_part_tool():
+            if self.material_dialog is not None:
+                self.material_dialog.reject()
+            elif self.geometry_command:
+                # A nested creation returns to the parent definition.
+                self.geometry_command.cancel()
+            else:
+                # Cancel the whole definition even if a reference field is armed.
+                self.cancel_command()
+        elif self.can_switch():
+            if kind == "Sketch":
+                self.start_sketch()
+            elif kind == "Material":
+                edit_material(self)
+            elif kind in self.geometry_actions:
+                self.start_geometry(kind)
+            else:
+                self.start_feature(kind)
+
+    def _sync_part_tools(self, available, idle):
+        current = self._active_part_tool()
+        for kind, action in self.measure_actions.items():
+            active = self.measure_command is not None and self.measure_command.kind == kind
+            action.setEnabled(available and (idle or active))
+            highlight_tool(self.view_toolbar.widgetForAction(action), active)
+        for kind, toolbar, action in (("Sketch", self.part_toolbar, self.sketch_action),
+                                      ("CircularPattern", self.part_toolbar, self.pattern_action),
+                                      ("Material", self.view_toolbar, self.material_action)):
+            active = current == kind
+            action.setEnabled(available and (idle or active))
+            highlight_tool(toolbar.widgetForAction(action), active)
+        for palette in (self.feature_palette, self.dressup_palette, self.boolean_palette, *self.geometry_palettes):
+            palette.sync(current)
+            palette.opener.setEnabled(available and (idle or current in palette.buttons))
+            if not (available and idle):
+                palette.hide()
+            for kind, button in palette.buttons.items():
+                button.defaultAction().setEnabled(available and (idle or kind == current))
+
     def _set_busy(self, busy):
         self.busy = busy
         product = self.active_product
@@ -534,22 +591,11 @@ class ViewerWindow(QMainWindow):
                 self.feature_view.clear_hover()
         available = has_document and not busy
         idle = self.panel is None and self.state == "Idle" and not product and not sim
-        self.material_action.setEnabled(has_document and not product and not sim and self.can_switch())
-        for kind, action in self.measure_actions.items():
-            active = self.measure_command is not None and self.measure_command.kind == kind
-            action.setEnabled(available and (idle or active))
-            highlight_tool(self.view_toolbar.widgetForAction(action), active)
+        self._sync_part_tools(available and not product and not sim, idle and self.can_switch())
         if has_document and not product and not sim:
             self.manager.active.measure_layer.refresh()
         self.body_action.setEnabled(available and idle)
         self.group_action.setEnabled(available and idle)
-        for palette in self.geometry_palettes:
-            palette.sync(self.panel.kind if isinstance(self.panel, GeometryPanel) else None)
-            palette.opener.setEnabled(available and idle)
-            if not (available and idle):
-                palette.hide()
-        for action in self.geometry_actions.values():
-            action.setEnabled(available and idle)
         self.delete_action.setEnabled(available and (product.deletable() if product else idle and self.part_tree.deletable()))
         self.body_commands.refresh()
         for action in (self.new_action, self.new_product_action, self.open_action, self.samples_action):
@@ -567,18 +613,6 @@ class ViewerWindow(QMainWindow):
             palette.opener.setEnabled(enabled)
             for button in palette.buttons.values():
                 button.defaultAction().setEnabled(enabled)
-        self.sketch_action.setEnabled(available and idle)
-        self.pattern_action.setEnabled(available and idle)
-        highlight_tool(self.part_toolbar.widgetForAction(self.pattern_action), self.pattern_command is not None)
-        defining = isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel))
-        selected = self.panel.feature["kind"] if defining else getattr(self.boolean_command, "kind", None)
-        for palette in (self.feature_palette, self.dressup_palette, self.boolean_palette):
-            palette.sync(selected)
-            palette.opener.setEnabled(available and idle)
-            if not (available and idle):
-                palette.hide()
-        for action in self.feature_actions + self.dressup_actions + self.boolean_actions:
-            action.setEnabled(available and idle)
         self.mode_combo.setEnabled(available and (bool(product) or idle or isinstance(
             self.panel, (SketchEditor, DressUpPanel, GeometryPanel, PatternPanel))))
         self._update_point_markers()
@@ -592,7 +626,7 @@ class ViewerWindow(QMainWindow):
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
         self.simulation_tools.refresh()
-        if defining or isinstance(self.panel, GeometryPanel):
+        if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel, GeometryPanel)):
             self.panel.set_busy(busy)
 
     def _evaluate(self, document, callback, message="Updating model…", *, on_error=None):

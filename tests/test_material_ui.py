@@ -56,7 +56,8 @@ def test_apply_change_remove_and_undo(window, monkeypatch):
     choose(context(w, ("part", None)), "Apply Material")
     dialog = w.material_dialog
     assert dialog.material == preset("SS400") and dialog.ok.isDefault()
-    assert not w.can_switch() and not w.material_action.isEnabled()
+    assert not w.can_switch() and w.material_action.isEnabled()
+    assert not dialog.isModal() and not w.sketch_action.isEnabled()
     dialog.ok.click()
     assert w.history.document.material == preset("SS400")
     assert w.items[KEY].text(0) == "Material: SS400"
@@ -108,6 +109,11 @@ def test_toolbar_preserves_selection_and_only_edits_the_active_part(window):
     w.part_selection.pick(("face", 0))
     picks = w.part_selection.items
     generation = w.viewport.generation
+    button.click()
+    w.material_dialog.metals.setCurrentRow(2)
+    button.click()
+    assert w.material_dialog is None and w.can_switch()
+    assert w.history.document.material is None and w.part_selection.items == picks
     button.click()
     w.material_dialog.ok.click()
     assert w.part_selection.items == picks and w.viewport.generation == generation

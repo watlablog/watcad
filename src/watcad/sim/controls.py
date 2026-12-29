@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QToolBar,
 )
 
-from ..chrome import ToolPalette, highlight_tool
+from ..chrome import ToolPalette, highlight_tool, single_activation
 from .icons import LABELS, sim_icon
 
 
@@ -36,8 +36,10 @@ class SimulationTools:
                 action = self._action(entry)
                 bar.addAction(action)
                 self._connect(action)
-            if entry in ("mesh", "group"):
-                bar.addSeparator()
+                if entry != "results":
+                    single_activation(bar.widgetForAction(action))
+                if entry in ("mesh", "group"):
+                    bar.addSeparator()
         new_mesh = self._action("new_mesh", "Mesh…")
         new_mesh.setIcon(sim_icon("mesh"))
         self._connect(new_mesh)
@@ -50,6 +52,7 @@ class SimulationTools:
         w.view_toolbar.insertAction(w.material_action, section)
         w.menus["View"].addAction(section)
         button = w.view_toolbar.widgetForAction(section)
+        single_activation(button)
         button.setAccessibleName(section.text())
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.io = []
@@ -72,7 +75,7 @@ class SimulationTools:
         return action
 
     def _connect(self, action):
-        action.triggered.connect(lambda: self.w.active_simulation.command(action.data()))
+        action.triggered.connect(lambda: self.w.active_simulation.trigger_tool(action.data()))
 
     def set_visible(self, visible):
         self.toolbar.setVisible(visible)
@@ -106,6 +109,7 @@ class SimulationTools:
         doc = tab.doc
         editable = w.can_switch() and doc.part is not None
         tool = tab.editor.kind if tab.editor else None
+        cancellable = tool if not w.busy and not tab.queue else None
         self._sync_section()
         for kind, action in self.actions.items():
             if kind == "section":
@@ -115,13 +119,13 @@ class SimulationTools:
                 enabled = w.can_switch() and doc.active_id in doc.results
             if kind == "compare":
                 enabled = w.can_switch() and sum(doc.status(c) == "Up to date" for c in doc.cases) >= 2
-            action.setEnabled(enabled)
+            action.setEnabled(enabled or kind == cancellable)
             button = self.toolbar.widgetForAction(action)
             if button:
                 highlight_tool(button, tool == kind or (kind == "compute" and bool(tab.queue)))
         for palette in self.palettes:
             palette.sync(tool)
-            palette.opener.setEnabled(editable and bool(doc.active))
+            palette.opener.setEnabled((editable and bool(doc.active)) or cancellable in palette.buttons)
         if tab.missing:
             w.save_action.setEnabled(False)
             w.save_as_action.setEnabled(False)

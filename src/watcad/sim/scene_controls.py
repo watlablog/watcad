@@ -3,10 +3,11 @@
 from PySide6.QtCore import QSize, Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
+    QAbstractButton, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
     QScrollArea, QSlider, QStyle, QStyleOptionButton, QToolButton, QVBoxLayout, QWidget,
 )
 
+from ..chrome import single_activation
 from .icons import sim_icon
 
 
@@ -94,8 +95,10 @@ class ViewControls(QFrame):
         tools = QHBoxLayout()
         details.addLayout(tools)
         self.inspection = {}
+        self._paused = []
         for name in ("probe", "path"):
             button = _button(tools, name.title(), lambda _, n=name: scene.evaluate_requested.emit(n))
+            single_activation(button)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             button.setIcon(sim_icon(name))
             button.setIconSize(QSize(21, 21))
@@ -154,6 +157,24 @@ class ViewControls(QFrame):
             box.toggled.connect(self._display_changed)
         self.results.hide()
         self.hide()
+
+    def set_inspection(self, kind):
+        """Keep the inspector's own toggle usable without changing its result or view."""
+        active = self.inspection.get(kind)
+        for button in self.inspection.values():
+            button.setCheckable(button is active)
+            button.setChecked(button is active)
+        if active is None:
+            for widget in self._paused:
+                widget.setEnabled(True)
+            self._paused.clear()
+            return
+        # Do not enable previously unavailable modes or labels on dismissal.
+        for widget in self.findChildren(QWidget):
+            if (isinstance(widget, (QAbstractButton, QComboBox, QDoubleSpinBox, QSlider))
+                    and widget not in (active, self.fold) and widget.isEnabled()):
+                self._paused.append(widget)
+                widget.setEnabled(False)
 
     def set_mode(self, mode, note):
         self.results.setVisible(mode == "results")

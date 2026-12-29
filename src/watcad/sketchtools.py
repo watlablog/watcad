@@ -4,7 +4,7 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QSettings, Qt
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QApplication, QCheckBox, QToolButton
 
-from .chrome import ToolPalette, highlight_tool, tool_icon
+from .chrome import ToolPalette, highlight_tool, single_activation, tool_icon
 from .sketchui import DIMENSIONS, SketchEditor
 
 
@@ -14,6 +14,29 @@ GEOMETRY = {
 }
 SETTINGS = (("Grid", "grid"), ("Auto Constraints", "auto"),
             ("Show Constraints", "show_constraints"), ("Show Dimensions", "show_dimensions"))
+
+
+def _active_tool(editor):
+    # Numeric input can also start a dimension from a preselection in Select.
+    return "dimension" if editor.tool in DIMENSIONS or editor.dimensions.active else editor.tool
+
+
+def _activate(window, tool, *, repeat=False):
+    """Toggle only toolbar requests. Scripts still set a tool explicitly."""
+    editor = window.panel
+    if not isinstance(editor, SketchEditor):
+        return
+    if tool == _active_tool(editor):
+        if not repeat:
+            # Discard the whole pending command, including nested numeric input.
+            window.set_sketch_tool("Select")
+            return
+        if not editor.solving:
+            # The first click already started the tool. Keep its preview intact.
+            editor.repeat = True
+            editor.draw()
+            return
+    window.set_sketch_tool(tool, repeat=repeat)
 
 
 class SketchButton(QToolButton):
@@ -50,17 +73,12 @@ class SketchPalette(ToolPalette):
             action.setData(key)
             action.setToolTip(label)
             self.add_command(action)
-            action.triggered.connect(lambda checked=False, k=key: window.set_sketch_tool(k))
+            action.triggered.connect(lambda checked=False, k=key: _activate(window, k))
 
     def _repeat(self, action):
         self.click_time.invalidate()
         self._choose(action)
-        editor = self.window_owner.panel
-        if isinstance(editor, SketchEditor) and editor.tool == action.data() and not editor.solving:
-            editor.repeat = True
-            editor.draw()
-        else:
-            self.window_owner.set_sketch_tool(action.data(), repeat=True)
+        _activate(self.window_owner, action.data(), repeat=True)
 
     def eventFilter(self, obj, event):
         kind = event.type()
@@ -76,6 +94,7 @@ class SketchPalette(ToolPalette):
                 return True
             if obj is not view and obj is not self.opener and self.isVisible() and obj.isDown():
                 self.click_pos = event.globalPosition().toPoint()
+                self.click_action = obj.defaultAction()
                 self.click_time.start()
             return False
 
@@ -90,14 +109,16 @@ class SketchPalette(ToolPalette):
                 editor = self.window_owner.panel
                 if (elapsed <= QApplication.doubleClickInterval()
                         and delta.manhattanLength() <= QApplication.styleHints().mouseDoubleClickDistance()
-                        and isinstance(editor, SketchEditor) and editor.tool == self.last_action.data()):
+                        and isinstance(editor, SketchEditor) and editor.tool in ("Select", self.click_action.data())):
+                    # A first click on the already active tool returned to Select.
+                    # A double click still requests repeat, never a canvas pick.
                     self.consume_release = obj is view
-                    self._repeat(self.last_action)
+                    self._repeat(self.click_action)
                     return True
             if obj is view or self.opener.corner().contains(event.position().toPoint()):
                 return False
         if kind == double:
-            self._repeat(self.last_action if obj is self.opener else obj.defaultAction())
+            self._repeat((self.current_button if obj is self.opener else obj).defaultAction())
             return True
         return False
 
@@ -118,12 +139,13 @@ class SketchTools:
         self.select.clicked.connect(lambda: window.set_sketch_tool("Select"))
         self.palettes = {"Geometry": SketchPalette(window, "Geometry", GEOMETRY)}
         self.dimension = SketchButton(bar, "Dimension", "Dimension",
-                                      lambda: window.set_sketch_tool("dimension", repeat=True))
-        self.dimension.clicked.connect(lambda: window.set_sketch_tool("dimension"))
+                                      lambda: _activate(window, "dimension", repeat=True))
+        self.dimension.clicked.connect(lambda: _activate(window, "dimension"))
         self.constraints = SketchButton(bar, "Constraints", "Constraints")
-        self.constraints.clicked.connect(lambda: window.set_sketch_tool("constraints"))
-        self.trim = SketchButton(bar, "Trim", "Quick Trim", lambda: window.set_sketch_tool("trim", repeat=True))
-        self.trim.clicked.connect(lambda: window.set_sketch_tool("trim"))
+        single_activation(self.constraints)
+        self.constraints.clicked.connect(lambda: _activate(window, "constraints"))
+        self.trim = SketchButton(bar, "Trim", "Quick Trim", lambda: _activate(window, "trim", repeat=True))
+        self.trim.clicked.connect(lambda: _activate(window, "trim"))
         bar.addSeparator()
         self.construction = bar.addAction(tool_icon("Construction"), "Standard / Construction")
         self.construction.setCheckable(True)
@@ -131,7 +153,9 @@ class SketchTools:
         self.construction.triggered.connect(lambda: window.panel.toggle_construction()
                                             if isinstance(window.panel, SketchEditor) else None)
         numeric = bar.addAction(tool_icon("Numeric"), "Numeric Input")
-        numeric.triggered.connect(lambda: window.panel.numeric() if isinstance(window.panel, SketchEditor) else None)
+        self.numeric = bar.widgetForAction(numeric)
+        single_activation(self.numeric)
+        numeric.triggered.connect(self.toggle_numeric)
         bar.addSeparator()
         bar.addAction(window._action("Exit Sketcher", window.finish_sketch, icon="Exit"))
         bar.addAction(window._action("Cancel Sketch", window.cancel_command, icon="Cancel"))
@@ -164,6 +188,14 @@ class SketchTools:
         if isinstance(editor, SketchEditor):
             editor.dimensions.set_radius(checked)
 
+    def toggle_numeric(self):
+        editor = self.window.panel
+        if isinstance(editor, SketchEditor):
+            if editor.input is not None:
+                editor.close_input()
+            else:
+                editor.numeric()
+
     def toggle(self, attribute, checked):
         editor = self.window.panel
         if isinstance(editor, SketchEditor):
@@ -177,12 +209,14 @@ class SketchTools:
                 setattr(editor, action.data(), action.isChecked())
 
     def sync(self, editor):
+        active = _active_tool(editor)
         self.construction.setEnabled(editor.tool != "constraints")
-        highlight_tool(self.select, editor.tool == "Select", False)
-        highlight_tool(self.dimension, editor.tool in DIMENSIONS, editor.tool in DIMENSIONS and editor.repeat)
+        highlight_tool(self.select, active == "Select", False)
+        highlight_tool(self.dimension, active == "dimension", active == "dimension" and editor.repeat)
+        highlight_tool(self.numeric, editor.input is not None)
         highlight_tool(self.constraints, editor.tool == "constraints", False)
         self.radius_action.setVisible(editor.dimensions.circle_mode)
         highlight_tool(self.trim, editor.tool == "trim", editor.tool == "trim" and editor.repeat)
         for palette in self.palettes.values():
-            palette.sync(editor.tool, editor.repeat)
+            palette.sync(active, editor.repeat)
         self.construction.setChecked(editor.construction)

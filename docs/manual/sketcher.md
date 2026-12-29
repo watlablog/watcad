@@ -28,7 +28,9 @@
 | <img src="../assets/icons/point.png" alt="Point" width="28"> **Point** | 位置 | 寸法や拘束の基準になる単独点を置きます。 |
 | <img src="../assets/icons/axis.png" alt="Construction Axis" width="28"> **Construction Axis** | 軸上の2点 | 一点鎖線の補助軸を描きます。[Shaft / Groove](shaft-groove.md) の回転軸にも使えます。 |
 
-1回クリックで単発、ダブルクリックで連続作図です。連続作図中は下部に `Repeat` と表示されます。Esc で終了すると、確定した図形が残ります。選んだアイコンはアプリを終了するまで別のスケッチにも引き継がれます。
+1回クリックで単発、ダブルクリックで連続作図です。連続作図中は下部に `Repeat` と表示されます。選んだアイコンはアプリを終了するまで別のスケッチにも引き継がれます。
+
+**同じアイコンをもう一度押すと、単発・連続ともに Select / Edit に戻ります。** 例えば **Rectangle** で矩形を2個描き、3個目の始点を置いたところで **Rectangle** を押すと、最初の2個が残ります。**Dimension**、**Constraints**、**Quick Trim** も同じ操作で終了します。`Esc` も引き続き使えます。
 
 現在はスプラインと、数式による寸法指定には対応していません。
 
@@ -46,7 +48,7 @@
 
 ## <img src="../assets/icons/numeric.png" alt="Numeric Input" width="28"> 座標と大きさを指定する
 
-クリックで位置を決める前に **N**、数字、または **Numeric Input** を使います。Tab で項目を移動し、Enter または **Apply** で確定、Esc で入力欄を閉じます。
+クリックで位置を決める前に **N**、数字、または **Numeric Input** を使います。Tab で項目を移動し、Enter または **Apply** で確定します。**Numeric Input** をもう一度押すか Esc で入力欄だけを閉じ、そのままマウスで作図を続けられます。
 
 | 例 | 手順 |
 |---|---|

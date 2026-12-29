@@ -35,19 +35,27 @@
 
 右端では、本体を押すと現在の機能がすぐ始まります。別の機能を選ぶときは**左下の三角**を押して、左側に一覧を開きます。下部の `Standard Views` と `View Mode` は**左上の三角**で上に開きます。
 
+**実行中のツールを解除するには、同じアイコンの本体をもう一度クリックします。** パレットを開いた場合は、一覧にある同じアイコンでも解除できます。途中の入力やプレビューは取り消され、確定済みの作図や加工は残ります。
+
+- **Part Design** で支持面を選ぶ前なら **Sketch** を、加工の編集中なら **Pad** などの実行中のアイコンを押します。ShapeSet で別の要素を作成中なら、ひとつ前の設定に戻ります。
+- **Sketcher** で同じ作図ツールを押すと **Select / Edit** に戻ります。スケッチ全体の終了は **Exit Sketcher** です。
+- **Assembly Design** では拘束や仮移動、**Simulation** では条件の設定や Probe / Path の編集を取り消せます。計算開始後の停止には **Stop** を使います。
+
 | モードとグループ | 一覧の固定順 |
 |---|---|
 | Part Design · Sketch-Based Features | <img src="../assets/icons/pad.png" alt="Pad" width="26"> [Pad](pad-pocket.md)　<img src="../assets/icons/pocket.png" alt="Pocket" width="26"> [Pocket](pad-pocket.md)　<img src="../assets/icons/shaft.png" alt="Shaft" width="26"> [Shaft](shaft-groove.md)　<img src="../assets/icons/groove.png" alt="Groove" width="26"> [Groove](shaft-groove.md) |
 | Part Design · Dress-Up Features | <img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="26"> [Edge Fillet](fillet-chamfer.md)　<img src="../assets/icons/chamfer.png" alt="Chamfer" width="26"> [Chamfer](fillet-chamfer.md) |
 | Part Design · Reference Geometry | <img src="../assets/icons/plane.png" alt="Plane" width="26"> [Plane、Point、Line](geometry.md) |
 | Part Design · 3D Curves | <img src="../assets/icons/spline.png" alt="Spline" width="26"> [Circle、Arc、Spline](geometry.md) |
-| Part Design · Surfaces | <img src="../assets/icons/extrude.png" alt="Extrude" width="26"> [Extrude、Revolve、Fill、Extract](geometry.md) |
+| Part Design · Derived Geometry | <img src="../assets/icons/projection.png" alt="Projection" width="26"> [Projection、Intersection、Boundary、Extract](shape-operations.md) |
+| Part Design · Surfaces | <img src="../assets/icons/extrude.png" alt="Extrude" width="26"> [Extrude、Revolve、Fill](geometry.md) |
+| Part Design · Shape Operations | <img src="../assets/icons/join.png" alt="Join" width="26"> [Join、Split、Trim](shape-operations.md) |
 | Assembly Design · Fix | <img src="../assets/icons/assembly-fix.png" alt="Fix" width="26"> [Fix、Fix Together](assembly.md#拘束を選ぶ) |
 | Sketcher · Geometry | <img src="../assets/icons/line.png" alt="Line" width="26"> [Line、Profile、Rectangle、Circle、Arc、Point、Construction Axis](sketcher.md) |
 
 右側の <img src="../assets/icons/circularpattern.png" alt="Circular Pattern" width="24"> [Circular Pattern](circular-pattern.md) は、アイコンを押すと直接起動します。
 
-たとえば起動後、加工の一覧で `Pocket` を選び、`Cancel` で作業を取り消してからもう一度一覧を開いてみましょう。
+たとえば加工の一覧で `Pocket` を選び、オレンジ色になった `Pocket` をもう一度押します。設定画面が閉じたら、左下の三角を押して一覧を開いてみましょう。
 
 | 初めて開いたとき | Pocketの実行中 | 再び開いたとき |
 |---|---|---|
@@ -59,7 +67,7 @@
 ## スケッチから3Dに戻る
 
 1. ツリーの `XY plane` または平らな面を選び、右端の <img src="../assets/icons/sketch.png" alt="Sketch" width="24"> **Sketch** を押します。先に `Sketch` を押すと、下部に `Select a plane or a planar face for the sketch.` と表示されます。そこで面を選んでも始められます。
-2. 右端の `Geometry` から図形を選びます。1回クリックで単発、ダブルクリックで連続作図です。`Esc` で連続作図を終了します。寸法や拘束は専用ボタンから直接使えます。
+2. 右端の `Geometry` から図形を選びます。1回クリックで単発、ダブルクリックで連続作図です。同じアイコンの再クリックまたは `Esc` で連続作図を終了します。寸法や拘束は専用ボタンから直接使えます。
 3. 図形を残すときは <img src="../assets/icons/exit.png" alt="Exit Sketcher" width="24"> **Exit Sketcher**、今回のスケッチ編集を破棄するときは <img src="../assets/icons/cancel.png" alt="Cancel Sketch" width="24"> **Cancel Sketch** を押します。
 4. 閉じた輪郭を選び `Pad` などを開始します。`Preview` は仮表示、`OK` は確定、`Cancel` は取消です。
 

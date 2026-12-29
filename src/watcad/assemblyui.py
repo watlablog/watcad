@@ -12,7 +12,7 @@ from . import assembly
 from .assemblyicons import icon
 from .assemblyrefs import resolve_target, target_index
 from .assemblyview import ConstraintLayer
-from .chrome import ToolPalette, highlight_tool
+from .chrome import ToolPalette, highlight_tool, single_activation
 from .panels import number, panel_button
 from .product import CONSTRAINTS, ROOT
 
@@ -276,14 +276,10 @@ class _Definition(QDialog):
 
 
 class _FixPalette(ToolPalette):
-    """Fix is always directly available, including after a Fix Together operation."""
+    """Show the active lock for cancellation, then return to Fix when idle."""
 
     def _choose(self, action):
         self.hide()
-
-    def sync(self, tool=None, repeat=False):
-        super().sync(tool, repeat)
-        self._display(self.last_action)
 
 
 class AssemblyControls:
@@ -308,7 +304,9 @@ class AssemblyControls:
                 if kind == "Manipulation":
                     bar.addSeparator()
                 bar.addAction(action)
-                bar.widgetForAction(action).setAccessibleName(kind)
+                button = bar.widgetForAction(action)
+                button.setAccessibleName(kind)
+                single_activation(button)
             action.triggered.connect(lambda _, k=kind: self.start(k))
         self.update_button = QToolButton(window)
         self.update_button.setIconSize(QSize(24, 24))
@@ -344,7 +342,7 @@ class AssemblyControls:
         ws = self.ws
         enabled = bool(ws and not self.window.busy)
         self.palette.sync(self.kind)
-        self.palette.opener.setEnabled(enabled and (not self.busy or self.kind == "Fix"))
+        self.palette.opener.setEnabled(enabled and (not self.busy or self.kind in _LOCKS))
         for key, action in self.actions.items():
             action.setEnabled(enabled and (not self.busy or key == self.kind))
             if key not in _LOCKS:

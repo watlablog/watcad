@@ -378,13 +378,15 @@ def test_palette_starts_each_feature_once_and_remembers_last_pick(window):
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         assert [spy.count() for spy in signals] == counts
         assert not palette.isVisible()
-        assert not opener.isChecked() and not opener.isEnabled()
+        assert not opener.isChecked() and opener.isEnabled()
+        assert all(action.isEnabled() == (i == index) for i, action in enumerate(window.feature_actions))
         assert opener.property("activeTool")
         assert opener.toolTip() == opener.accessibleName() == kind
         assert opener.icon().cacheKey() == window.feature_actions[index].icon().cacheKey()
         assert isinstance(window.panel, FeaturePanel) and window.panel.feature["kind"] == kind
         assert window.panel.sketch.currentData() is None
-        window.cancel_command()
+        QTest.mouseClick(opener, Qt.MouseButton.LeftButton)
+        assert window.state == "Idle" and window.panel is None
         assert opener.isEnabled() and not opener.property("activeTool")
         assert opener.toolTip() == kind
 
@@ -420,7 +422,8 @@ def test_last_feature_survives_document_and_workbench_changes(window):
     wait_ready(window)
     window.start_feature("Pad", window.history.document.features[0]["id"])
     assert window.feature_palette.opener.toolTip() == "Pad"
-    window.cancel_command()
+    window.feature_palette.opener.click()
+    assert window.state == "Idle" and window.panel is None
     assert window.feature_palette.opener.toolTip() == "Pocket"
 
 

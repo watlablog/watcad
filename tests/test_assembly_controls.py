@@ -6,13 +6,15 @@ import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 
 from watcad.assembly import IDENTITY, solve_product
 from watcad.assemblyrefs import make_target
 from watcad.assemblyui import AssemblyControls
 from watcad.document import PartDocument
-from watcad.product import ProductDocument, ProductHistory
+from watcad.product import CONSTRAINTS, ProductDocument, ProductHistory
 
 
 def target(node, plane=None):
@@ -99,6 +101,40 @@ def test_fix_first_stage_offset_edit_cancel_and_update(controls):
     assert ws.history.document.pending
 
 
+@pytest.mark.parametrize("kind", [*CONSTRAINTS, "Manipulation"])
+def test_click_active_tool_cancels_and_restores_preview(controls, kind):
+    ws = controls.ws
+    node = ws.history.document.nodes[0]["id"]
+    if kind in controls.palette.buttons:
+        controls.palette.buttons[kind].click()
+        button = controls.palette.opener
+    else:
+        button = controls.toolbar.widgetForAction(controls.actions[kind])
+        button.click()
+    assert controls.kind == kind
+    assert button.toolTip() == kind and button.isEnabled() and button.property("activeTool")
+    assert not any(action.isEnabled() for key, action in controls.actions.items() if key != kind)
+    # Qt delivers a normal click first, then the second press and release.
+    pos = QPointF(button.rect().center())
+    left = Qt.MouseButton.LeftButton
+    for event, buttons in ((QEvent.Type.MouseButtonDblClick, left),
+                           (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+        QApplication.sendEvent(button, QMouseEvent(event, pos, pos, left, buttons, Qt.KeyboardModifier.NoModifier))
+    assert controls.kind == kind
+    if kind == "Manipulation":
+        controls.pick(target(node))
+        controls.panel.values[0].setValue(7)
+        assert ws.scene_doc.node(node)["pose"][0] == 7
+    elif kind != "Fix":
+        controls.pick(target(node, "XY"))
+    button.click()
+    assert not controls.busy and controls.panel is None
+    assert not button.property("activeTool") and controls.update_button.isEnabled()
+    assert not ws.selection and not ws.history.document.constraints
+    assert ws.scene_doc.node(node)["pose"] == IDENTITY
+    assert controls.palette.opener.toolTip() == "Fix"
+
+
 def test_reselect_constraint_elements_and_reject_contact_on_datums(controls):
     ws = controls.ws
     a, b, c = [n["id"] for n in ws.history.document.nodes]
@@ -126,6 +162,13 @@ def test_reselect_constraint_elements_and_reject_contact_on_datums(controls):
     assert len(lock["locks"]) == 2
     assert controls.palette.opener.toolTip() == "Fix"
     assert controls.palette.current_button.defaultAction() is controls.actions["Fix"]
+    ws.set_selection([target(a)])
+    controls.edit(lock["id"])
+    controls.pick(target(b))
+    assert len(controls.panel.targets) == 3
+    controls.palette.opener.click()
+    assert not controls.busy and ws.selection == [target(a)]
+    assert ws.history.document.constraints[-1]["targets"] == [target(a), target(c)]
 
 
 def test_manipulation_respects_applied_locks_and_cancel(controls):
