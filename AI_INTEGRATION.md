@@ -1,5 +1,8 @@
 # WATCAD AI Integration — Phase 0 / Phase 1 / Phase 2
 
+> [!IMPORTANT]
+> この資料の `tests/test_ai_*.py` を含む一括実行では、通信を模擬していても Qt ウィンドウが開きます。ユーザーのデスクトップでの実行には明示的な許可が必要です。[テストの選択基準](docs/development/testing-policy.md#画面を使うテスト) · [オフスクリーンの実行例](docs/development/testing.md#オフスクリーンで確認する)
+
 Apple Silicon 搭載 Mac でローカル実行する OSS と個人の ChatGPT Pro を最初の対象とする。Phase 0 の **Chat** で日本語のテキスト会話、Phase 1 の **Model** で自然言語による作図と編集を扱う。Phase 2 では計測、複数 Body、部品間のコピー、操作パネルへの引き継ぎとファイル操作を組み合わせる。操作手順は [WATCAD AI](docs/manual/ai.md) と [WATCAD Python](docs/manual/python.md) を参照。実アカウントでの認証・推論・使用量は未検証。
 
 ## 1. 現在の WATCAD

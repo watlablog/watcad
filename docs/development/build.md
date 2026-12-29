@@ -1,6 +1,6 @@
 # ビルドと更新
 
-[開発者向けガイド](README.md) · [テストと計測](testing.md) · [操作マニュアル](../README.md)
+[開発者向けガイド](README.md) · [テスト方針](testing-policy.md) · [テストと計測](testing.md) · [操作マニュアル](../README.md)
 
 - [初回ビルド](../../README.md#初回ビルド)　WATCAD と USD BRep を取得して起動する
 - [静解析の導入](../../README.md#静解析を試す任意)　解析条件を変えて再計算する
@@ -47,6 +47,8 @@ git -C usd-brep diff --stat HEAD
 CMake の単体構成では `-DWATCAD_USD_BREP_SOURCE_DIR=/absolute/path/to/usd-brep` で場所を指定できます。
 
 ## CADワークベンチを開く
+
+この手順はアプリを実際に起動する場合に使います。起動せずに検証する場合は [テスト環境の準備](testing.md#環境を準備する) に進みます。
 
 ```sh
 uv sync --locked --extra gui
@@ -101,4 +103,4 @@ Release / arm64 で pybind11 の `_watcad_native` と共有ライブラリをビ
 | `_watcad_native` が読み込めない | 上記の再ビルド後に [計測レポート](testing.md) を試し、GUI とカーネルの問題を切り分ける |
 | 起動後に画面が白い | 初期状態。`File` メニューで部品を開くと 3D 表示が有効になる |
 
-[開発者向けガイド](README.md) · [テストと計測 →](testing.md)
+[開発者向けガイド](README.md) · [テスト方針 →](testing-policy.md)

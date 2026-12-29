@@ -1,18 +1,96 @@
-[← ビルドと更新](build.md) · [開発者向けガイド](README.md) · [検証記録 →](verification.md)
+[← テスト方針](testing-policy.md) · [開発者向けガイド](README.md) · [検証記録 →](verification.md)
 
 # テストと計測
 
-[ビルド](build.md)の後、WATCAD のリポジトリ直下から実行します。出力は Git 管理外の `.local/` に置けます。
+[テスト方針](testing-policy.md)の[変更影響分析（TIA）](testing-policy.md#変更影響分析)で対象を選びます。以下はリポジトリ直下で使うコマンドの例です。必要な行だけ実行します。
+
+- [環境を準備する](#環境を準備する)
+- [日常の変更を画面なしで確認する](#日常の変更を画面なしで確認する)
+- [CAD の画像と計測レポートを作る](#画像と計測レポートを作る)
+- [静解析の対象を絞る](#静解析の回帰テスト)
+- [オフスクリーンで確認する](#オフスクリーンで確認する)
+- [数値検証とカーネルの検証](#数値検証とカーネルの検証)
+- [実画面を使うテスト](#実画面を使うテスト)
+- [サンプルと画像の再生成](#サンプルと画像の再生成)
+- [つまずいたとき](#つまずいたとき)
+
+> [!IMPORTANT]
+> ユーザーの Mac で実画面を使うテスト、ベンチマーク、撮影を行うには、ユーザーの明示的な許可が必要です。画面が開く可能性があり、オフスクリーン動作を確認できていない場合も同じ扱いです。実行中の WATCAD や作業中のファイルには触れません。
+
+## 環境を準備する
+
+[ビルドと更新](build.md)に従い、Apple Silicon Mac、Python 3.12、uv、CMake、指定版の USD BRep を準備します。初回または環境を更新するときに、必要な機能をすべて含む **1 行** を選びます。`uv sync` はプロジェクトの `.venv` を変更します。使用中の環境を切り替える場合は別の作業コピーを使います。
+
+```sh
+# CAD と pytest
+uv sync --locked
+# CAD と静解析
+uv sync --locked --extra sim
+# CAD と GUI
+uv sync --locked --extra gui
+# GUI と静解析を含む開発環境
+uv sync --locked --extra gui --extra sim
+```
+
+[pyproject.toml](../../pyproject.toml) の開発用依存に pytest が含まれます。準備済みの環境では `.venv/bin/python -m pytest` と `.venv/bin/watcad` を直接使います。C++ や CMake を変更した場合は[ネイティブ拡張を再ビルド](build.md#ネイティブ拡張を再ビルドする)します。
+
+## 日常の変更を画面なしで確認する
+
+まず `git status --short`、`git diff`、`git diff --cached` で変更を確認し、未追跡のファイルは中身も読みます。文書だけなら、次の項目を静的に確認します。
+
+- 変更したページからの相対リンク、見出し、画像が存在し、新しい読者も Git で取得できるか。
+- コマンドの引数、実装ファイル、テスト名が現行のソースと一致するか。将来の機能にその旨が明記されているか。
+- `git diff --check` と `git diff --cached --check` が空白の問題を報告していないか。未追跡のファイルは別途確認する。
+
+コード変更時は、対象モジュールと参照先からテストファイルまたは `ファイル名::テスト名` を選びます。例えば、起動引数を変えたときの軽量なスモークテストには下記の `test_cli.py` を使えます。実際のウィンドウ表示はこの検査の範囲外です。
+
+### 画面操作のロジックと理論式
+
+```sh
+# CLI の引数と起動先。画面起動はテスト用の関数に差し替える
+.venv/bin/python -m pytest -q tests/test_cli.py
+# マウス操作の状態遷移
+.venv/bin/python -m pytest -q tests/test_navigation.py
+# AI の会話履歴・利用状況の集計。実アカウントへの接続は不要
+.venv/bin/python -m pytest -q tests/test_ai_session.py tests/test_ai_usage.py
+# 梁と円孔板の理論解だけを確認する。FEM の求解は行わない
+.venv/bin/python -m pytest -q tests/test_structural_verification.py::test_cantilever_reference tests/test_structural_verification.py::test_kirsch_free_hole_edge_and_far_field
+```
+
+### 実カーネル・文書の結合テスト
+
+```sh
+# SMLib による形状生成と別プロセスでの再読込
+.venv/bin/python -m pytest -q tests/test_geometry.py
+# スケッチの拘束、画面投影、吸着とモデルへの反映
+.venv/bin/python -m pytest -q tests/test_sketch.py tests/test_sketchprojection.py tests/test_smartpick.py
+# 複数文書の保存計画と SQLite の読み書き
+.venv/bin/python -m pytest -q tests/test_saveplan.py tests/test_storage_io.py
+# Part の保存と履歴の復元
+.venv/bin/python -m pytest -q tests/test_partfile.py
+# 組立ツリー、ファイル、参照先の解決、拘束計算
+.venv/bin/python -m pytest -q tests/test_product_model.py tests/test_productfile.py tests/test_product_links.py tests/test_assembly.py
+# 同梱部品と組立の独立コピー、羽根車、円形パターン
+.venv/bin/python -m pytest -q tests/test_samples.py tests/test_fan_samples.py tests/test_circular_pattern.py
+# ShapeSet の再計算範囲
+.venv/bin/python -m pytest -q tests/test_shapeset_fast_paths.py tests/test_geometry_incremental.py
+# Python 作図コマンドとコード履歴
+.venv/bin/python -m pytest -q tests/test_cadscript.py tests/test_codehistory.py
+```
+
+ShapeSet の 16 コマンドでは既存ソリッドを再利用し、全履歴を再計算した場合と結果が一致するかを調べます。形状の編集時は、その要素と依存先を更新します。後続のソリッドやスケッチに影響し得る変更や、計算済みの形状がメモリに残っていない場合は全履歴を再計算します。
+
+pytest の一時ファイルには `tmp_path` などを使います。レポートやキャプチャは Git 管理外の `.local/` 以下で実行ごとに専用の出力先を用意し、既存の成果物を保護します。
 
 ## 画像と計測レポートを作る
 
 ```sh
-uv run --locked --extra gui watcad verify --output .local/m1
+.venv/bin/watcad verify --output .local/m1
 ```
 
-GUI の表示を伴わない検証です。GUI 依存を導入しない環境であれば `uv sync --locked` の後、`uv run --locked watcad verify --output .local/m1` だけでも実行できます。
+問題名を省略した `watcad verify` は CAD の 3 形状を検査します。画像は Matplotlib の Agg バックエンドで生成します。GUI 依存は不要です。
 
-最後に表示される `report.html` をブラウザで開きます。macOS では `open` の後に報告されたファイルのパスを渡せます。
+最後に表示される `report.html` は、必要なときに手元のブラウザで閲覧できます。
 レポートには斜視図・上面図・高さ 5 mm の断面図が各3枚、計9枚埋め込まれ、オフラインで比較できます。
 
 | 対象 | 穴の中心 (mm) | 理論体積 (mm³) |
@@ -27,140 +105,188 @@ GUI の表示を伴わない検証です。GUI 依存を導入しない環境で
 
 ## 静解析の回帰テスト
 
-```sh
-uv sync --locked --extra gui --extra sim --reinstall-package watcad
-.venv/bin/python -m pytest -q tests/test_sim_*.py
-.venv/bin/watcad sim verify --output .local/verification
-```
-
-テストでは拘束不足、面の分割、空洞、材料変更、圧力の向き、重力、反力を調べます。[Simulation](../manual/simulation-workbench.md) のテストではケースの比較、計算の停止、共有面グループの編集、部品と解析の保存、再読込後の結果表示も確認します。検証コマンドの合否と数値は `verification.json`、画像と比較表は `report.html` で確認できます。[条件と合格基準](../manual/simulation.md)を参照してください。
-
-[メッシュ設定](../manual/sim-mesh.md) のテストでは、4 穴プレートでの分割数、局所サイズ、曲面との偏差、直辺と曲辺の境界荷重、反力、旧形式の読込、共有メッシュの複製と再利用を確認します。ワークベンチと保存管理は、次のテストで画面の切替、保存先の競合、参照の維持と切替、書き込み失敗からの復旧まで確認できます。
-
-```bash
-.venv/bin/python -m pytest -q tests/test_workbench_documents.py tests/test_saveplan.py tests/test_save_management_gui.py tests/test_sim_files_gui.py
-```
-
-画面のない環境では `--extra gui` を省き、文書・保存・解析エンジンのテストに絞ります。
+`sim` を含む環境で、対象に応じて次の行を選びます。条件や結果の保存・読込と数値処理を先に調べ、実際にメッシュ生成や求解が必要なときに範囲を広げます。
 
 ```sh
-.venv/bin/python -m pytest -q tests/test_sim_{document,faces,storage,pair,pipeline,meshing,solver,specifications,mesh_controls,elements,convergence}.py
+# Part と Simulation の対応、面の追従、解析文書の保存
+.venv/bin/python -m pytest -q tests/test_sim_document.py tests/test_sim_faces.py tests/test_sim_storage.py tests/test_sim_pair.py
+# 解析結果の Probe・Path と設定の保存
+.venv/bin/python -m pytest -q tests/test_sim_probe.py tests/test_sim_evaluations.py::test_annotations_round_trip
+# CLI・Python API、解析プロセスとの受け渡し
+.venv/bin/python -m pytest -q tests/test_sim_pipeline.py
+# メッシュの仕様、生成、局所サイズと品質
+.venv/bin/python -m pytest -q tests/test_sim_specifications.py tests/test_sim_meshing.py tests/test_sim_mesh_controls.py
+# 特定のパッチテスト
+.venv/bin/python -m pytest -q tests/test_sim_solver.py::test_displacement_patch_and_stress_tensor
+# ソルバー、要素、位置依存の荷重に変更が及ぶ場合
+.venv/bin/python -m pytest -q tests/test_sim_solver.py tests/test_sim_elements.py tests/test_sim_spatial_loads.py
 ```
+
+ソルバーのテストは拘束不足、圧力の向き、重力、反力などを扱います。[メッシュ設定](../manual/sim-mesh.md)では 4 穴プレートでの分割数、局所サイズ、曲面との偏差、直辺と曲辺の境界荷重、旧形式の読込、共有メッシュの複製と再利用を確認します。
 
 Gmsh の [4.15.2 配布版](https://pypi.org/project/gmsh/4.15.2/) は GPLv2+ です。Gmsh は `sim` で選択したときに外部依存として取得し、WATCAD の wheel には同梱しません。[Gmsh の配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits)はバイナリ配布前にも確認してください。
 
-## Python と GUI のテスト
+## オフスクリーンで確認する
 
-GUI テストには実際に Qt ウィンドウと VTK の描画領域を作れる Mac のデスクトップを使います。テスト中はマウスやキー操作を控えてください。
+`gui` を含む環境で、[既存の測定記録](../../AI_INTEGRATION.md#送信本文のサイズをオフラインで比較する)がある Model パネルの 1 件を指定します。Qt の設定はこのコマンドの実行中だけに限定します。OS や描画環境が変わり画面非表示を保証できない場合は、専用環境で再確認します。
 
 ```sh
-uv run --locked --extra gui pytest -q
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.py::test_compact_reference_reduces_rendered_request_bytes
 ```
 
-一部分だけ実行する場合はテストファイルを指定できます。1行目が起動引数と形状、2行目が複数文書と保存です。
+このテストは認証と通信を模擬し、命令説明の違いによる送信本文のバイト数を比較します。ほかのテストへの適用は[画面を使うテストの方針](testing-policy.md#画面を使うテスト)に従います。`tests/test_sim_scene_plot.py` は PyVista に `off_screen=True` を指定していますが、対象環境で画面非表示を確認するまでは実画面扱いです。`tests/test_mdi.py` の実 OpenGL 検証は Qt の offscreen / minimal でスキップされます。
+
+## 数値検証とカーネルの検証
+
+### 目的に合わせてコマンドを選ぶ
+
+| コマンド | 対象と判定 | 主な出力 |
+|---|---|---|
+| `watcad verify` | CAD の板 3 形状。体積、重心、保存復元など | `measurements.json`、`report.html` |
+| `watcad sim verify` | [梁と 4 穴プレートの静解析](../manual/simulation.md)。従来の回帰検証 | `verification.json`、`report.html` |
+| `watcad verify all --quick` | 梁と円孔板の小規模な実計算。成功時は `QUICK OK` | `summary.json`、`report.html`、各種 CSV |
+| `watcad verify all --full` | 同じ標準問題でメッシュ収束と正式な精度基準を確認 | 同上 |
+| `python -m pytest -q` | GUI を含む pytest の全収集対象。実画面の許可が必要 | pytest の実行結果 |
+
+構造解析の Full は標準問題の数値検証です。全回帰の完了を報告する際は、pytest の対象外を含む必要な検証と未実行項目を[方針](testing-policy.md)に沿って確認します。
+
+### 実計算と収束比較
+
+`sim` が必要です。負荷の高い処理は 1 件ずつ実行し、自由度の上限 180,000 を維持します。以下の環境変数は各コマンドでの BLAS・OpenMP の並列数を抑える例です。
 
 ```sh
-uv run --locked --extra gui pytest -q tests/test_cli.py tests/test_geometry.py
-uv run --locked --extra gui pytest -q tests/test_mdi.py tests/test_documents_gui.py tests/test_file_gui.py
+# 梁と 4 穴プレート
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 .venv/bin/watcad sim verify --output .local/verification/static
+# 梁と円孔板の Quick。対象を限定する場合は all を cantilever または kirsch に変更
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 .venv/bin/watcad verify all --quick --output .local/verification/structural-quick
 ```
 
-画面での確認には [4穴プレートの作例](../manual/tutorial.md) を使います。
-10 mm の板を保存し、閉じて開き直してから板厚を 12 mm に変更します。貫通穴が残り、体積が約 70,642.832 mm³、重心が (50, 30, 6) mm になれば期待どおりです。
-
-## 組立の保存と更新を確認する
-
-最初のコマンドで、ツリーの移動、組立ファイル、拘束計算を確認できます。2 番目のコマンドは Mac のデスクトップで [4 本のボルトを組み付ける作例](../manual/assembly.md) を作ります。更新待ちのまま保存し、開き直してから Update を実行する手順です。
+次の 2 行は、収束処理に関わる変更や Nightly、リリース候補など、計算時間とメモリを確保できる場面で必要に応じて使います。
 
 ```sh
-uv run --locked --extra gui pytest -q tests/test_product_model.py tests/test_productfile.py tests/test_product_links.py tests/test_assembly.py
-WATCAD_ASSEMBLY_ARTIFACTS=.local/assembly-artifacts uv run --locked --extra gui pytest -q tests/test_product_gui.py::test_fasten_four_bolts_save_pending_reopen_and_update
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 .venv/bin/python -m pytest -q tests/test_sim_convergence.py tests/test_structural_verification.py
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 .venv/bin/watcad verify all --full --output .local/verification/structural-full
 ```
 
-`.local/assembly-artifacts` に完成画面と `Assembly.watProduct`、`Plate.watPart`、`Bolt.watPart` が出力されます。実行ごとに文書 ID が変わるため、作例を更新するときは 3 ファイルをまとめて差し替えます。
+端末に表示された出力先で、各ケースの合否、スキップ理由、反力、メッシュ条件を確認します。Quick / Full の終了コードは成功が 0、未達・未完了が 1、実行中の取消が 130 です。[判定基準](../manual/verification.md)と[構造解析の検証記録](structural-verification.md)も参照してください。
 
-## サンプルと円形パターンを確認する
+### C++ だけでカーネルを検証する
+
+`usd-brep` とビルドツールを準備した状態から、Python 拡張を含まない構成を作れます。`primitives` は `usd-brep/tests/prog_test/OutputFiles/` に書き込みます。以下はリポジトリ直下の `usd-brep` がテスト用の場合の例です。既存の出力を保護する場合は、最初のコマンドに `-DWATCAD_USD_BREP_SOURCE_DIR=/absolute/path/to/usd-brep` を追加し、[別のテスト用コピー](build.md#usd-brep-の配置)を指定してください。
 
 ```sh
-uv run --locked --extra gui pytest -q tests/test_samples.py tests/test_samples_gui.py \
-    tests/test_fan_samples.py tests/test_circular_pattern.py tests/test_pattern_gui.py
+cmake -S tools/smlib-native -B .local/m0-cmake/release \
+    -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build .local/m0-cmake/release --parallel 2
+ctest --test-dir .local/m0-cmake/release -V --output-on-failure
 ```
 
-[Help > Samples](../manual/samples.md) の部品、組立、解析は [src/watcad/assets/samples](../../src/watcad/assets/samples/) に含まれます。テストでは、羽根車の回転、枚数の変更、Update、初回保存、再読込、フォルダの移動を確認します。片持ち梁は 2 ケースの比較と、編集・保存後も同梱ファイルが変わらないことを確認します。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
+構成生成、ビルド、実行の成否を分けて記録します。M0 を再現する際は次の点も確認します。
 
-梁の部品や計算条件を更新した場合は、次の順で `Cantilever Bending.watSim` と一覧の画像を作り直します。画像だけを更新する場合は 2 行目を実行します。
+- `bin/` 内の生成物が arm64 であることと、CTest のライブラリ読込ログが今回ビルドした実体を指すことを確かめます。
+- `primitives` は公式テストの基本形状を扱います。一部の内部エラーが終了コードに反映されないため、実行したケースと詳細ログを照合します。
+- `boolean_bounds` はブーリアン演算で穴を開けた板の立体の妥当性、体積、境界ボックス、計測前後の不変性を調べます。
+
+両テストを直列で実行し、ログを次回の実行前に退避します。生成物、数値の許容差、公式ビルド手順との違いは [M0 の検証記録](../m0-verification.md) を参照してください。
+
+## 実画面を使うテスト
+
+> [!WARNING]
+> 以降の GUI 操作は専用のデスクトップ環境か、ユーザーから実行を明示的に許可された時間帯に限ります。Qt のウィンドウを前面に出し、フォーカスやマウス操作に影響することがあります。実画面の許可がない場合は未実行の項目を報告します。
+
+### 文書・ワークベンチと保存
+
+`gui` を含む環境で Qt と VTK の描画領域を作れる Mac を使います。解析を実行する場合は `sim` も用意します。
 
 ```sh
-uv run --locked --extra gui --extra sim python tools/beam_simulation_sample.py
-uv run --locked --extra gui --extra sim python tools/sample_assets.py --simulation-only
+.venv/bin/python -m pytest -q tests/test_mdi.py tests/test_documents_gui.py tests/test_file_gui.py
+.venv/bin/python -m pytest -q tests/test_workbench_documents.py tests/test_save_management_gui.py tests/test_sim_files_gui.py
+.venv/bin/python -m pytest -q tests/test_shape_operations_gui.py tests/test_feature_preview_gui.py
 ```
 
-拘束節点・荷重面の表示、断面の移動と回転、解析ケースの切替を確認し、マニュアルの画面を撮り直すには、次を実行します。画像は `.local/simulation-views/` で確認できます。
+画面の切替、保存先の競合、参照の維持と切替、書き込み失敗からの復旧を確認します。Pad・Pocket・Shaft・Groove・Edge Fillet・Chamfer では、入力を変えずに `Preview` から `OK` に進んだときの形状計算が 1 回で済むことも確認します。
+
+手動で [4 穴プレートの作例](../manual/tutorial.md)を確認するときはテスト用の部品を使います。10 mm の板を保存し、閉じて開き直してから板厚を 12 mm に変更します。貫通穴が残り、体積が約 70,642.832 mm³、重心が (50, 30, 6) mm になれば期待どおりです。
+
+### 組立・サンプル・解析画面の確認と撮影
+
+以下の撮影ではテスト専用の出力先を指定します。同名の画像や文書がある場合は新しい出力先に変えてください。
 
 ```sh
+WATCAD_ASSEMBLY_ARTIFACTS=.local/assembly-artifacts .venv/bin/python -m pytest -q \
+    tests/test_product_gui.py::test_fasten_four_bolts_save_pending_reopen_and_update
+.venv/bin/python -m pytest -q tests/test_samples_gui.py tests/test_pattern_gui.py
 WATCAD_GUI_ARTIFACTS=.local/simulation-views .venv/bin/python -m pytest -q \
-    tests/test_sim_{workbench,view_controls,scene_plot,conditions_display,section_controls,section_geometry}.py
+    tests/test_sim_workbench.py tests/test_sim_view_controls.py tests/test_sim_scene_plot.py \
+    tests/test_sim_conditions_display.py tests/test_sim_section_controls.py tests/test_sim_section_geometry.py
 ```
 
-冷却ファンの設計を変更する場合だけ、次の 1 行目で `fan/` の 5 ファイルをまとめて再生成します。文書 ID が更新されるため、組立と部品を一緒に反映してください。サムネイルと README の画面を撮り直すときは 2 行目だけを実行します。
+- [4 本のボルトの組立](../manual/assembly.md)は更新待ちのまま保存し、再読込後に Update を実行します。`.local/assembly-artifacts` に完成画面と `Assembly.watProduct`、`Plate.watPart`、`Bolt.watPart` が出力されます。文書 ID が変わるため、作例を更新するときは 3 ファイルをまとめて差し替えます。
+- [Help > Samples](../manual/samples.md) では羽根車の回転、枚数の変更、Update、初回保存、再読込、フォルダの移動を確認します。片持ち梁は 2 ケースの比較と、編集・保存後も同梱ファイルが変わらないことを確認します。
+- [Simulation](../manual/simulation-workbench.md) ではケース比較、計算の停止、共有面グループの編集、拘束節点・荷重面の表示、断面の移動と回転、解析ケースの切替を確認します。画像は `.local/simulation-views/` に出力されます。
+
+### pytest を広く実行する場合
+
+デスクトップの使用と実行時間を確保でき、対象全体の検証が必要な場合だけ使います。`gui` と `sim` を両方用意し、スキップ理由も確認します。1 行目は Simulation 関連の GUI と実計算を含む一括指定、2 行目は pytest 全体です。
 
 ```sh
-uv run --locked --extra gui python tools/fan_samples.py
-uv run --locked --extra gui python tools/sample_assets.py
+.venv/bin/python -m pytest -q -rs tests/test_sim_*.py
+.venv/bin/python -m pytest -q -rs
 ```
 
-## Extract・Join・Fill の応答時間を測る
+### Extract・Join・Fill の応答時間を測る
 
-Mac のデスクトップで次のコマンドを実行します。標準の 4 穴プレートと、フィレットを 4 回加えた [Plate R1](../m24/Plate%20R1.watPart) を使います。元ファイルには書き込みません。
+このベンチマークと次の Measure Between は、実画面の使用許可と計測時間を確保したときに実行します。標準の 4 穴プレートと、フィレットを 4 回加えた [Plate R1](../m24/Plate%20R1.watPart) を使います。元ファイルには書き込みません。
 
 ```sh
-uv run --locked --extra gui python tools/benchmark_shapes.py
+.venv/bin/python tools/benchmark_shapes.py
 ```
 
 各プレートの上面を **Extract** で取り出し、面積が元のソリッドの上面と一致することを確認します。Plate R1 では `Tangent continuity` で 35 面を抽出し、元の表面積とも照合します。抽出を取り消した後、100 × 60 mm の矩形の 4 辺を **Join** で結合し、**Fill** で面を作ります。周長の期待値は 320 mm、面積は 6,000 mm² です。
 
 パネルが開いてから自動プレビューが出るまでと、`OK` を押してから確定するまでの時間を各 5 回の中央値で表示します。部品の読込時間と選択時間は含みません。
 
-### 再計算の範囲を確認する
-
-```sh
-uv run --locked --extra gui pytest -q tests/test_shapeset_fast_paths.py tests/test_geometry_incremental.py tests/test_shape_operations_gui.py tests/test_feature_preview_gui.py
-```
-
-ShapeSet の 16 コマンドで既存ソリッドを再利用し、全履歴を再計算した場合と結果が一致するかを調べます。形状の編集時は、その要素と依存先を更新します。後続のソリッドやスケッチに影響し得る変更や、計算済みの形状がメモリに残っていない場合は全履歴を再計算します。古いネイティブ拡張を使っている場合は[再ビルド](build.md#ネイティブ拡張を再ビルドする)が必要です。
-
-Pad・Pocket・Shaft・Groove・Edge Fillet・Chamfer のテストでは、入力を変えずに `Preview` から `OK` に進んだときの形状計算が 1 回で済むことも確認します。
-
-## Measure Between の応答時間を測る
+### Measure Between の応答時間を測る
 
 Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R1.watPart) の上下面を各10回選びます。次のスクリプトは板厚が正確に 10 mm になることを確認し、2面目を選んでから結果欄を描画するまでの中央値と範囲を出力します。
 
 ```sh
-uv run --locked --extra gui python tools/benchmark_measure.py
+.venv/bin/python tools/benchmark_measure.py
 ```
 
 計測範囲と実測値は [M29 の検証記録](../m29-verification.md) にあります。
 
-## C++ だけでカーネルを検証する
+## サンプルと画像の再生成
 
-`usd-brep` とビルドツールを準備した状態から、Python 拡張を含まない構成を作れます。
-既存の `usd-brep/tests/prog_test/OutputFiles/` を保管したい場合は、テスト前に別の場所へコピーしてください。
+> [!WARNING]
+> 以下は成果物を更新するための作業です。サンプルの生成は Git 管理下の部品や解析ファイルを書き換えます。撮影は実画面を使うため、ユーザーの Mac では明示的な許可が必要です。
+
+### 同梱サンプルを更新する
+
+[同梱ファイル](../../src/watcad/assets/samples/)の更新を依頼された場合に限り、対応する行を選びます。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
+
+梁の部品や計算条件を変更した場合は、`gui` と `sim` を用意して `Cantilever Bending.watSim` を再計算し、一覧画像を作り直します。画像だけを更新する場合は 2 行目を実行します。
 
 ```sh
-cmake -S tools/smlib-native -B .local/m0-cmake/release \
-    -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-cmake --build .local/m0-cmake/release --parallel 4
-ctest --test-dir .local/m0-cmake/release -V --output-on-failure
+.venv/bin/python tools/beam_simulation_sample.py
+.venv/bin/python tools/sample_assets.py --simulation-only
 ```
 
-`primitives` と `boolean_bounds` の2件を確認します。前者は公式テストの基本形状、後者は境界ボックスの条件を変えたブーリアン演算の例です。
-テストが使う共有ライブラリと期待値、公式のビルド手順との差は [M0](../m0-verification.md) に記録しています。
+冷却ファンの設計を変更する場合だけ、次の 1 行目で `fan/` の 5 ファイルをまとめて再生成します。文書 ID が更新されるため、組立と部品を一緒に反映してください。サムネイルと README の画面を撮り直すときは 2 行目だけを実行します。
 
-## マニュアルの図を更新する
+```sh
+.venv/bin/python tools/fan_samples.py
+.venv/bin/python tools/sample_assets.py
+```
+
+`sample_assets.py` は実際のウィンドウを開き、サンプルのサムネイルや [マニュアル素材](../assets/) を直接更新します。作業後に差分を確認してください。
+
+### マニュアルの図を更新する
 
 [manual_assets.py](../../tools/manual_assets.py) は実際の Qt アイコンと GUI から、アイコン一覧、入門手順、README の完成画面に使う画像を出力します。GUI 付きの開発環境で実行してください。
 
 ```sh
-uv run --locked --extra gui python tools/manual_assets.py --output .local/manual
+.venv/bin/python tools/manual_assets.py --output .local/manual
 ```
 
 - `--icons-only` を追加すればアイコンだけを書き出せます。`chrome.tool_icon`、組立用の `assemblyicons.icon`、基準要素用の `geometryicons.geometry_icon`、計測用の `measurepanel.measure_icon`、ウィンドウ整列用の `mdi._layout_icon` を使います。
@@ -176,7 +302,7 @@ uv run --locked --extra gui python tools/manual_assets.py --output .local/manual
 
 ```sh
 mkdir -p .local/manual/sketch
-WATCAD_GUI_ARTIFACTS=.local/manual/sketch uv run --locked --extra gui pytest -q \
+WATCAD_GUI_ARTIFACTS=.local/manual/sketch .venv/bin/python -m pytest -q \
     tests/test_constraints_ui.py tests/test_sketch_feedback.py \
     tests/test_sketchpalette.py::test_direct_command_and_duplicate_remember_last_pick_across_sketches \
     tests/test_workbench.py::test_live_trim_and_camera_alignment
@@ -190,4 +316,16 @@ WATCAD_GUI_ARTIFACTS=.local/manual/sketch uv run --locked --extra gui pytest -q 
 | 既存の比較画像 | [表示比較](../m18-verification.md)と[ウィンドウ配置](../m25-verification.md)は元のファイルも参照しています。 |
 | [技術図](../assets/diagrams/) | SVG に寸法や操作の順番を記載しています。ブラウザで文字と線が重ならないか確認します。 |
 
-[← ビルドと更新](build.md) · [開発者向けガイド](README.md) · [検証記録 →](verification.md)
+## つまずいたとき
+
+| 症状 | 確認と対処 |
+|---|---|
+| `_watcad_native` を読み込めない、C++ 変更が反映されない | [ビルドと更新](build.md#つまずいたとき)で USD BRep、Mac のアーキテクチャ、仮想環境を照合し、必要な拡張を再ビルドする |
+| テストがスキップされた | 選択済みのコマンドに `-rs` を加え、`pytest.importorskip` の依存不足や環境条件を調べる。`PySide6`・`pyvistaqt` は `gui`、`gmsh`・`skfem` は `sim` に含まれる。未確認の項目を報告に残す |
+| 画面を開くか判断できない | テスト本体、取り込む fixture、ヘルパーまで読む。`test_workbench_documents.py` は GUI fixture を使い、`test_dimensions.py` は Qt のテストも含む。`-k 'not gui'` やファイル名の絞り込みだけでは画面起動を防げない |
+| Qt や OpenGL の初期化に失敗した | 影響する検証を止め、環境と未確認範囲を記録する。実画面への切替は専用環境かユーザーの許可がある場合に限る |
+| 求解が失敗した、自由度上限を超えた | ログとレポートでメッシュ品質、拘束、自由度、判定対象を確認する。条件を変更した試行は別に記録し、元の失敗や未実行を残す |
+
+終了時に選定理由、実行対象、成功・失敗・スキップ、所要時間、未実行の項目と残るリスクを[テスト方針](testing-policy.md)に従って報告します。
+
+[← ビルドと更新](build.md) · [テスト方針](testing-policy.md) · [開発者向けガイド](README.md) · [検証記録 →](verification.md)

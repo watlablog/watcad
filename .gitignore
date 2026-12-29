@@ -51,7 +51,6 @@ coverage.xml
 /usd-brep/
 /.local/
 
-# Local design and agent instructions
+# Local design notes and legacy instructions. AGENTS.md is shared.
 /DESIGN.md
 /AGENT.md
-/AGENTS.md

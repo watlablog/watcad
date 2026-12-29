@@ -2,11 +2,14 @@
 
 [WATCAD トップ](../../README.md)　｜　[使い方](../README.md)　｜　[チュートリアル](../tutorials/README.md)
 
+変更に着手するときは [共通の開発指示](../../AGENTS.md) を確認し、[変更影響分析（TIA）](testing-policy.md#変更影響分析) で検証範囲を決めます。Codex でクローンを開く場合は、`AGENTS.md` がある Git ルートを作業フォルダにします。
+
 | 目的 | 読むページ |
 |---|---|
 | Mac に WATCAD を導入する | [初回ビルド](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) |
 | 指定版のソースを確認する、ネイティブ拡張を更新する、起動できない原因を調べる | [ビルドと更新](build.md) |
-| GUI を起動する前に実形状と計測値を確かめる、テストやマニュアル用の撮影を再現する | [検証の実行方法](testing.md) |
+| 変更内容から必要なテストと合格条件を決める | [テスト戦略と品質保証方針](testing-policy.md) · [画面を使うテストの制限](testing-policy.md#画面を使うテスト) |
+| 環境を準備し、テストや計測、マニュアル撮影を再現する | [テストと計測の実行方法](testing.md) · [画面を使わない日常の検証](testing.md#日常の変更を画面なしで確認する) |
 | 解析をコマンドで再現する | [梁と 4 穴プレートの計算と 3D 表示](../manual/simulation.md#1-サンプルを計算する) · [Quick と Full の使い分け](../manual/verification.md#コマンドで再現する) |
 | 線形静解析の精度、収束、未達の内訳を確認する | [構造解析の検証記録](structural-verification.md) · [全 72 条件の実測値](structural-verification.csv) |
 | Python Console と AI が共有する作図関数、引数、寸法や制約の指定方法を調べる | [WATCAD Python API](python-api/README.md) |
@@ -32,7 +35,7 @@
 | 画面と表示 | [ui.py](../../src/watcad/ui.py) の Qt ウィンドウ、[chrome.py](../../src/watcad/chrome.py) のアイコン、[viewport.py](../../src/watcad/viewport.py) の VTK 表示・選択、[mdi.py](../../src/watcad/mdi.py) の複数文書表示 |
 | 計測 | [measurepanel.py](../../src/watcad/measurepanel.py) の操作パネル、[measurement.py](../../src/watcad/measurement.py) の計測と再評価、[measuregeom.py](../../src/watcad/measuregeom.py) の距離計算、[measurecache.py](../../src/watcad/measurecache.py) の実形状の保持と復元、[measure.inc](../../tools/smlib-native/measure.inc) の実形状への問い合わせ |
 | 保存 | [fileui.py](../../src/watcad/fileui.py) の操作、[partcodec.py](../../src/watcad/partcodec.py) の変換、[storage.py](../../src/watcad/storage.py) の SQLite 入出力。[初期形式](../m24-verification.md) · [結果ソリッドと修復待ちの履歴](../m26-verification.md) |
-| テスト | [tests](../../tests/) の単体テストと Mac デスクトップ上の統合テスト |
+| テスト | [テストコード](../../tests/) · [実装と優先テストの対応表](testing-policy.md#変更影響分析) · [結果の報告](testing-policy.md#結果の報告) |
 
 ## ドキュメントを更新する
 
