@@ -4,6 +4,8 @@
 
 **Tools > Python Console** では、ログインや通信なしで作図できます。AI に **Model** で依頼した部品も、同じ形式でコードを確認・編集できます。ここでは 4 穴プレートを作り、板厚を手で変えた後にコードで穴径だけを変更します。
 
+`import numpy` などを使う技術計算とグラフ作成には、[Tools > Python Script Editor](python-scripts.md) を開きます。計算コードは [Python Scripts フォルダ](python-scripts.md#文書のツリーに保存する)にも保存できます。両方のウィンドウを同時に使えます。下記の `plate()` などの作図関数は **Python Console** 専用です。
+
 ## 1. 新しい部品を作成する
 
 1. **Tools > Python Console** を開き、**Target** に **New Part** を選びます。

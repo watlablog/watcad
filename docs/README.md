@@ -16,6 +16,7 @@
 - [サンプルの開き方と保存方法](manual/samples.md)
 - [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
 - [Python と AI で作図する](#python-と-ai-で作図する)
+- [Python で技術計算とグラフ作成を試す](manual/python-scripts.md) · [コードを文書のツリーに保存する](manual/python-scripts.md#文書のツリーに保存する)
 
 ## 初めて使う
 
@@ -71,6 +72,7 @@
 |---|---|
 | 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、選択した穴に合う簡易ボルトを別 Body に作る。プレビューでの修正と手動操作への引き継ぎ |
 | 26　[Python Console とコード履歴](manual/python.md) | 作図関数を試し、Properties でコードを確認して手動変更を残したまま再編集する |
+| 26a　[Python Script Editor](manual/python-scripts.md) | NumPy・SciPy で計算し、Matplotlib の図を PNG で保存する。部品・組立・解析のツリーに計算コードを残す |
 
 > WATCAD AI は個人の ChatGPT Pro を想定した試験機能です。初回送信前にクレジット利用と週間上限を確認してください。初期設定の **Model** は開いている全タブの部品名と要約を送ります。送信内容は **Review** で確認できます。文章だけで質問する場合は **Chat** を選びます。
 

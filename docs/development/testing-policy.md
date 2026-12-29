@@ -92,6 +92,9 @@ flowchart TD
 | 標準問題　`verification/analytical.py`、`verification/api.py` | High・単体・数値 | `test_structural_verification.py` | 理論式の関数を先に選択。実計算・収束系列は負荷を見積もる |
 | AI 会話・利用状況　`ai/session.py`、`ai/usage.py` | Medium・単体 | `test_ai_session.py`、`test_ai_usage.py` | 模擬データで履歴、上限、停止を確認。認証・パネルは別途判定 |
 | AI 操作・Python API　`cadscript.py`、`scriptmodel.py`、`scriptfeatures.py` | High・結合 | `test_cadscript.py`、`test_script_model.py`、`test_scriptfeatures.py` | 禁止入力、加工結果の検証、失敗時の原本維持 |
+| [Python Script Editor](python-scripts.md)　`pyscript/`、`codeconsole.py` | High・単体・結合 | `test_pyscript_security.py`、`test_pyscript_worker.py`、`test_pyscript_runner.py`、`test_pyscript_plots.py`、`test_pyscript_code.py`、`test_pyscript_editor.py` | 入力経路と実行許可、停止・再実行、出力上限、保存先と終了処理。共有エディタは作図用 Console も確認。Qt の検査は下記の実行条件に従う |
+| [Python Scripts の文書連携](python-scripts.md#phase-2-の文書連携)　`pyscript/library.py`、`pyscript/binding.py`、`session.py`、`productfile.py`、`sim/storage.py` | High・単体・結合 | `test_pyscript_library.py`、`test_pyscript_files.py`、`test_pyscript_part.py`、`test_pyscript_product_sim.py`、`test_pyscript_security.py`。保存経路に応じて `test_productfile.py`、`test_sim_pair.py`、`test_saveplan.py` も選択 | 自動実行の防止、実行許可の非永続化、旧版読込、保存先、親要素削除と Undo、コピー先の独立性、形状版・結果の維持 |
+| Python Scripts のツリー　`pyscript/tree.py`、`pyscript/drag.py`、`pyscript/controller.py` | Medium・結合 | `test_pyscript_controller.py`、`test_pyscript_drag.py`、`test_pyscript_editor.py` | 階層、並び、ドロップ可否、既存の CAD 要素との境界。Qt の検査は下記の実行条件に従う |
 | 文書と作例　`docs/development/`、`docs/assets/parts/assembly/` | Low・静的確認 | Markdown は差分・相対リンク・コマンドを静的に照合。組立データ変更時は `test_samples.py::test_basics_match_manual` | 同梱品と教材の整合、画像の欠落、機密情報 |
 
 **選択例**　Pad の終端計算を変える場合は、カーネルと加工履歴を High とします。保存するパラメータも変わる場合は、旧版読込、再編集、コピー、パターン、参照面を使う後続加工まで広げます。GUI での面選択が未確認なら、その操作と理由を別に報告します。

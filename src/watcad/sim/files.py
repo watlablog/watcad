@@ -43,7 +43,7 @@ def open_analysis(files, path, next_file, errors):
                     offline()
                     return
                 if old:
-                    if old.doc.dirty:
+                    if old.doc.dirty or ws.pending_script is old.doc:
                         choice = QMessageBox.question(w, "Switch Simulation",
                             f"Save changes to {old.name} before opening {path.name}?",
                             BUTTON.Save | BUTTON.Discard | BUTTON.Cancel, BUTTON.Save)
@@ -68,6 +68,10 @@ def open_analysis(files, path, next_file, errors):
                         old.leave()
                     old.dispose()
                 ws.simulation = SimulationTab(ws, doc, missing=missing)
+                # A replaced analysis leaves the editor running as a temporary
+                # script, even when the new analysis references the same Part.
+                if old and (scripts := vars(w).get("scripts")):
+                    scripts.sync()
                 if missing:
                     ws.simulation.missing_path = source
                 ws.simulation.enter(restore=True)
@@ -75,6 +79,8 @@ def open_analysis(files, path, next_file, errors):
                 if ws.simulation and not ws.simulation.active:
                     ws.simulation.dispose()
                     ws.simulation = None
+                    if scripts := vars(w).get("scripts"):
+                        scripts.sync()
                 fail(exc)
                 return
             next_file()
@@ -142,10 +148,12 @@ def relink(tab):
             w.files._error(exc)
             return
         if existing is not None:
+            target = w.documents[existing]
+            # Relink moves the same live analysis. Keep it discoverable by
+            # the script editor across removal of the temporary host tab.
+            target.simulation = SimulationTab(target, doc)
             w.remove_documents([ws.key])
             w.activate_document(existing)
-            target = w.documents[existing]
-            target.simulation = SimulationTab(target, doc)
             target.simulation.enter(restore=True)
         else:
             tab.scene.clear()

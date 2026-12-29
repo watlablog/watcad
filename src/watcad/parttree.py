@@ -190,7 +190,7 @@ class PartTree(QObject):
 
         self._body_order.clear()
         expanded = {key: item.isExpanded() for key, item in w.items.items()
-                    if key[0] in ("feature", "body", "measures", "group")}
+                    if key[0] in ("feature", "body", "measures", "group", "folder")}
         with QSignalBlocker(self.tree):
             self.tree.set_linked(())
             self.tree.clear()
@@ -296,6 +296,8 @@ class PartTree(QObject):
                 key = ("body", b["id"])
                 w.items[key].setExpanded(expanded.get(key, True))
             self.style_bodies()
+            from .pyscript.tree import refresh_rows
+            refresh_rows(w, self.tree, w.items, doc, expanded)
         self.linked = False
         w._layout_tree()
 
@@ -305,11 +307,12 @@ class PartTree(QObject):
         row = items.get(key)
         if row is None:
             root = items["part", None]
-            measures = items.get(("measures", None))
+            following = next((i for i in range(root.childCount())
+                              if root.child(i).data(0, ROLE)[0] in ("measures", "folder")), root.childCount())
             row = items[key] = QTreeWidgetItem()
             row.setData(0, ROLE, key)
             row.setIcon(0, material_icon())
-            root.insertChild(root.indexOfChild(measures) if measures else root.childCount(), row)
+            root.insertChild(following, row)
         row.setText(0, f"Material: {material.name}" + ("  ·  Modified" if material.modified else ""))
         row.setToolTip(0, f"All bodies  ·  {material.density:g} kg/m³\nDouble-click to edit.")
 
@@ -675,8 +678,11 @@ class PartTree(QObject):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         pending = any(kind == "body" and "pending" in w.history.document.body(i) for kind, i in keys)
         if w.state == "Idle":
-            self._add_commands(menu, item, keys, pending)
-            w.appearance.add_edits(menu, keys)
+            if not any(k[0] in ("script", "folder") for k in keys):
+                self._add_commands(menu, item, keys, pending)
+                w.appearance.add_edits(menu, keys)
+            if scripts := vars(w).get("scripts"):
+                scripts.menu(menu, keys)
         else:
             self._add_visibility(menu, keys)
         if (w.state in ("Idle", "Sketcher") and not pending
@@ -716,7 +722,7 @@ class PartTree(QObject):
         if single and commands.elements and not pending and kind in (
                 "part", "body", "feature", "sketch", "group", "geometry", "plane", "measure", "measures"):
             menu.addAction(commands.paste_action)
-        elif single and kind in ("part", "body"):
+        elif single and kind in ("part", "body") and not commands.script_clip:
             paste = menu.addAction("Paste...", lambda: commands.paste(special=True, anchor=ident))
             paste.setEnabled(commands.paste_action.isEnabled())
         if not single and all(k in ("group", "geometry") for k, _ in keys):
@@ -789,6 +795,8 @@ class PartTree(QObject):
         if (event.type() != QEvent.Type.KeyPress or self.tree is not self.window.tree
                 or self.window.state != "Idle" or self.window.busy):
             return False
+        if (scripts := vars(self.window).get("scripts")) and scripts.key(event):
+            return True
         if event.key() == Qt.Key.Key_F2 and not self.linked:
             keys = self.keys()
             if len(keys) == 1 and keys[0][0] in ("group", "geometry"):

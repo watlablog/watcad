@@ -129,10 +129,13 @@ class SimulationTools:
         if tab.missing:
             w.save_action.setEnabled(False)
             w.save_as_action.setEnabled(False)
-        w.undo_action.setEnabled(editable and doc.can_undo)
-        w.redo_action.setEnabled(editable and doc.can_redo)
+        annotations = w.can_switch() and not tab.missing and doc.empty_body
+        w.undo_action.setEnabled((editable and doc.can_undo) or (annotations and doc.scripts_only_step()))
+        w.redo_action.setEnabled((editable and doc.can_redo) or (annotations and doc.scripts_only_step(True)))
         w.delete_action.setEnabled(editable and tab.deletable())
         w.properties_action.setEnabled(w.can_switch())
+        if vars(w).get("scripts"):
+            w.body_commands.refresh()
 
     def enter(self):
         w = self.w

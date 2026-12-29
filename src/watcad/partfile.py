@@ -7,6 +7,7 @@ import numpy as np
 
 from .document import evaluate
 from .partcodec import check_rebuild, decode_document, encode_document, replay_signature
+from .pyscript.library import owners as script_owners
 from .references import PLANES
 from .session import prepare_save, restore_history, validate_record
 from .storage import read_part, write_part
@@ -54,6 +55,9 @@ def _decode(record):
     validate_record(record)
     doc = decode_document(record["document"]["name"], record["model"], record["appearance"],
                           record.get("solids"))
+    if "scripts" in record:
+        record["scripts"].validate(script_owners(doc))
+        doc.scripts = record["scripts"].copy()
     validation = record["validation"]
     if record["metadata"]["schema_version"] >= 3:
         if validation.get("replay") != replay_signature(doc):
@@ -68,7 +72,8 @@ def prepare_candidate(history, path: Path, view_state):
     """Run off the UI thread with editing suspended. The caller publishes the new identity."""
     record = prepare_save(history, path, view_state)
     doc = _decode(record)
-    if encode_document(doc) != (record["model"], record["appearance"]):
+    if (encode_document(doc) != (record["model"], record["appearance"])
+            or doc.scripts != history.document.scripts):
         raise ValueError("Part definitions changed during the file format check.")
     check_rebuild(doc, history.snapshot, record["validation"])
     return record

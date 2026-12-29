@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from pathlib import Path
 from uuid import uuid4
 
 from .assembly import IDENTITY, KINDS as CONSTRAINTS, compose, inverse
 from .partcodec import MAX_COUNTER, _measure_target
+from .pyscript.library import ScriptLibrary, owners
 from .session import DocumentSession, _now
 
 ROOT = "root"
@@ -67,6 +68,7 @@ class ProductDocument:
     constraints: list = field(default_factory=list)
     applied: list = field(default_factory=list)
     pending: bool = False
+    scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
 
     def clone(self):
         return deepcopy(self)
@@ -266,6 +268,7 @@ class ProductDocument:
         self.applied = [c for c in self.applied if survives(c)]
         if len(self.constraints) != old_count:
             self.pending = True
+        self.scripts.rescue(owners(self))
 
     def validate(self):
         if (not _text(self.name) or type(self.pending) is not bool
@@ -302,6 +305,7 @@ class ProductDocument:
                     raise ValueError("Invalid or duplicate assembly constraint.")
                 seen.add(c["id"])
                 _check_constraint(c, parents, products)
+        self.scripts.validate(owners(self))
 
 
 def _branch(parents, identifier, parent):
@@ -391,6 +395,14 @@ def _changes(old, new):
                             fields=fields))
         if set(fields) - {"visible", "name", "path", "position"}:
             changed = True
+    # Assembly updates depend on geometry and constraints only. Keep even the
+    # names of deleted scripts out of the permanent change log.
+    before, after = old.scripts.items, new.scripts.items
+    for uid in sorted(before.keys() | after.keys()):
+        a, b = before.get(uid), after.get(uid)
+        if a != b:
+            targets.append(dict(kind=(a or b).kind, id=uid,
+                                change="create" if not a else "delete" if not b else "update"))
     return targets, changed
 
 
@@ -441,13 +453,27 @@ class ProductHistory:
             self.active_id = ROOT
         return True
 
+    def commit_scripts(self, scripts):
+        """Store one editor transaction without touching component placement."""
+        return self.commit(replace(self.document, scripts=scripts))
+
+    def scripts_only_step(self, redo=False):
+        source = self.redo_stack if redo else self.undo_stack
+        if not source:
+            return False
+        previous = source[-1][0]
+        return (previous.scripts != self.document.scripts
+                and replace(previous, scripts=self.document.scripts) == self.document)
+
     def _restore(self, action, source, destination):
         if not source:
             return False
+        keep_active = self.scripts_only_step(action == "redo")
         doc, active, revision = source.pop()
         destination.append(self._entry())
         self._accept(action, doc, revision)
-        self.active_id = active
+        if not keep_active:
+            self.active_id = active
         return True
 
     def undo(self):

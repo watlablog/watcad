@@ -462,6 +462,8 @@ class SimulationTab:
         if self.w.active_simulation is not self or not self.w.can_switch():
             return
         kind, uid, owner = key or self.tree.key()
+        if kind == "script":
+            return self.w.scripts.open(uid)
         if kind in ("spec", "global", "locals", "local", "quality"):
             mesh_id = owner if kind == "local" else uid
             if self.doc.part:

@@ -53,7 +53,9 @@ class _Gutter(QWidget):
             block = block.next()
 
 
-class CodeEditor(QPlainTextEdit):
+class NumberedEditor(QPlainTextEdit):
+    """Line numbers, local editing shortcuts and diagnostics shared by both editors."""
+
     def __init__(self, *, readonly=False):
         super().__init__()
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -63,10 +65,6 @@ class CodeEditor(QPlainTextEdit):
         self.setViewportMargins(46, 0, 0, 0)
         self.gutter = _Gutter(self)
         self.updateRequest.connect(lambda *_: self.gutter.update())
-        self.colors = _Colors(self.document())
-        self.completer = QCompleter(sorted(COMMANDS), self)
-        self.completer.setWidget(self)
-        self.completer.activated.connect(self._insert)
         if not readonly:
             self.textChanged.connect(lambda: self.mark([]))
 
@@ -81,6 +79,30 @@ class CodeEditor(QPlainTextEdit):
             event.accept()
             return True
         return super().event(event)
+
+    def mark(self, lines, *, error=False):
+        spans = []
+        for line in sorted(set(lines)):
+            block = self.document().findBlockByNumber(line-1)
+            if block.isValid():
+                span = QTextEdit.ExtraSelection()
+                span.cursor = QTextCursor(block)
+                span.format.setBackground(QColor("#ffdcd6" if error else "#c4f2eb"))
+                span.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+                spans.append(span)
+        self.setExtraSelections(spans)
+        if spans:
+            self.setTextCursor(spans[0].cursor)
+            self.centerCursor()
+
+
+class CodeEditor(NumberedEditor):
+    def __init__(self, *, readonly=False):
+        super().__init__(readonly=readonly)
+        self.colors = _Colors(self.document())
+        self.completer = QCompleter(sorted(COMMANDS), self)
+        self.completer.setWidget(self)
+        self.completer.activated.connect(self._insert)
 
     def _insert(self, name):
         cur = self.textCursor()
@@ -104,21 +126,6 @@ class CodeEditor(QPlainTextEdit):
             self.completer.complete(rect)
         else:
             self.completer.popup().hide()
-
-    def mark(self, lines, *, error=False):
-        spans = []
-        for line in sorted(set(lines)):
-            block = self.document().findBlockByNumber(line-1)
-            if block.isValid():
-                span = QTextEdit.ExtraSelection()
-                span.cursor = QTextCursor(block)
-                span.format.setBackground(QColor("#ffdcd6" if error else "#c4f2eb"))
-                span.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
-                spans.append(span)
-        self.setExtraSelections(spans)
-        if spans:
-            self.setTextCursor(spans[0].cursor)
-            self.centerCursor()
 
 
 class PythonConsole(QDialog):

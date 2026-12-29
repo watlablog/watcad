@@ -55,6 +55,7 @@ class BodyCommands:
     def __init__(self, window, menu):
         self.window = window
         self.clipboard = self.source = self.component = None
+        self.script_clip = None
         self.dialog = None
         self.elements = self.workflow = None
         self.copy_action = window._action("Copy", self.copy, QKeySequence.StandardKey.Copy)
@@ -100,6 +101,11 @@ class BodyCommands:
         return tuple(dict.fromkeys(keys))
 
     def refresh(self):
+        self._refresh_cad()
+        if scripts := vars(self.window).get("scripts"):
+            scripts.refresh_clipboard(self)
+
+    def _refresh_cad(self):
         if self.window.active_simulation:
             for action in (self.copy_action, self.paste_action, self.special_action):
                 action.setEnabled(False)
@@ -140,6 +146,8 @@ class BodyCommands:
         w.kernel.body_job(action, w.history.draft(), completed, **options)
 
     def copy(self):
+        if (scripts := vars(self.window).get("scripts")) and scripts.selected():
+            return scripts.copy(self)
         if self._root():
             product = self.window.active_product
             if product:
@@ -151,7 +159,7 @@ class BodyCommands:
             else:
                 from .productlinks import Reference
                 self.component = Reference.capture(self.window.history)
-            self.clipboard = self.source = self.elements = None
+            self.script_clip = self.clipboard = self.source = self.elements = None
             self.refresh()
             message = ("Product copied. Paste into another Product to place an instance." if product
                        else "Part copied. Paste into a Product to place an instance.")
@@ -168,7 +176,7 @@ class BodyCommands:
             if clip.keys and all(k == "body" for k, i in clip.keys):
                 self._copy_bodies(tuple(i for k, i in clip.keys))
                 return
-            self.clipboard = self.component = None
+            self.script_clip = self.clipboard = self.component = None
             self.elements, self.source = clip, self._source_key()
             self.refresh()
             count = len(clip.keys)
@@ -183,7 +191,7 @@ class BodyCommands:
         solids = tuple(i for i in ids if w.history.snapshot["bodies"][i]["metrics"])
 
         def copied(clipboard, warning):
-            self.component = self.elements = None
+            self.script_clip = self.component = self.elements = None
             self.clipboard, self.source = clipboard, self._source_key()
             self.refresh()
             if warning:
@@ -222,6 +230,10 @@ class BodyCommands:
 
     def paste(self, *, special=False, anchor=_CURRENT_SELECTION):
         w = self.window
+        if self.script_clip:
+            if not special:
+                w.scripts.paste(self.script_clip)
+            return
         if w.active_product:
             if not special and w.can_switch() and self.component:
                 w.active_product.paste(self.component)

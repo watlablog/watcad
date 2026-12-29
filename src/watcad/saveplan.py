@@ -32,6 +32,7 @@ class Document:
     problem: str = ""
     requires_relink: bool = False
     discarded: bool = False
+    pending_script: bool = False
 
     @property
     def path(self):
@@ -45,7 +46,7 @@ class Document:
 
     @property
     def dirty(self):
-        return self.source is not None and not self.discarded and self.source.dirty
+        return self.source is not None and not self.discarded and (self.source.dirty or self.pending_script)
 
     @property
     def state(self):
@@ -102,17 +103,21 @@ class DocumentGraph:
         queue = []
         for ws in documents:
             tab = ws.simulation
+            pending = getattr(ws, "pending_script", None)
             if tab and tab.missing:
                 source = tab.doc.source
                 key = (source["document_id"], str(tab.missing_path))
                 graph.entries.setdefault(key, Document(key, "Part", source["name"], None))
                 sim = graph.add_sim(tab.doc, key, tab=ws.key)
                 graph.entries[sim].requires_relink = True
+                graph.entries[sim].pending_script = pending is tab.doc
                 continue
             view = camera(ws)
             key = graph.add(ws.history, view, ws.key)
+            graph.entries[key].pending_script = pending is ws.history
             if tab:
-                graph.add_sim(tab.doc, key, view, ws.key)
+                sim = graph.add_sim(tab.doc, key, view, ws.key)
+                graph.entries[sim].pending_script = pending is tab.doc
             if hasattr(ws, "catalog"):
                 queue.append(key)
                 catalogs[key] = ws.catalog

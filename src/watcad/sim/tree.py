@@ -1,7 +1,7 @@
 """Transparent Simulation specification tree."""
 from copy import deepcopy
 
-from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtCore import QItemSelectionModel, Qt, QSignalBlocker
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMenu, QTreeWidgetItem
 
@@ -129,6 +129,8 @@ class SimulationTree(SpecificationTree):
                 if uid in doc.results:
                     for field in ("Displacement", "Von Mises", "Stress Components", "Reaction Force"):
                         row(results, "field", field, field, uid, icon="results")
+            from ..pyscript.tree import refresh_rows
+            refresh_rows(tab.w, self, self.rows, doc, state)
             if current in self.rows and (current[0] == "local" or current[2] in (None, doc.active_id)):
                 self.setCurrentItem(self.rows[current])
                 self.clearSelection()
@@ -247,6 +249,8 @@ class SimulationTree(SpecificationTree):
             tab.warning(exc, error=True)
 
     def keyPressEvent(self, event):
+        if (scripts := vars(self.tab.w).get("scripts")) and scripts.key(event):
+            return
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.tab.delete()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -262,7 +266,10 @@ class SimulationTree(SpecificationTree):
         if not item or not tab.w.can_switch() or tab is not tab.w.active_simulation:
             return
         if not item.isSelected():
-            self.setCurrentItem(item)
+            self.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        scripts = vars(tab.w).get("scripts")
+        if scripts and scripts.selected() and any(k[0] not in ("folder", "script") for k in scripts.keys()):
+            return
         key = item.data(0, ROLE)
         kind, uid, owner = key
         menu = QMenu(self)
@@ -318,6 +325,8 @@ class SimulationTree(SpecificationTree):
             if kind in ("case", "group", "spec", "local", "probe", "path", *CONDITIONS):
                 menu.addAction("Rename…", lambda: tab.rename(key))
                 menu.addAction("Delete", lambda: tab.delete(key))
+        if scripts:
+            scripts.menu(menu, scripts.keys())
         if not menu.isEmpty():
             menu.exec(self.viewport().mapToGlobal(pos))
         menu.deleteLater()

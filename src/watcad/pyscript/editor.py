@@ -1,0 +1,685 @@
+"""One modeless, application-owned editor independent of the CAD command path."""
+
+from pathlib import Path
+import sys
+from time import monotonic
+from weakref import WeakKeyDictionary
+
+from PySide6.QtCore import QIODevice, QSaveFile, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyle, QTabWidget,
+    QToolButton, QVBoxLayout, QWidget,
+)
+
+from .code import FindBar, ScriptCode
+from .environment import WorkingFolder, environment_text, read_script
+from .output import Output
+from .plots import PlotViewer
+from .runner import ScriptRunner
+from .security import MAX_SOURCE_BYTES, RunPolicy
+
+_BUTTON = QMessageBox.StandardButton
+
+
+def _button(row, text, slot, icon=None):
+    button = QPushButton(text)
+    button.setAutoDefault(False)
+    if icon is not None:
+        button.setIcon(button.style().standardIcon(icon))
+    button.clicked.connect(lambda: slot())
+    row.addWidget(button)
+    return button
+
+
+def _choice(parent, title, message, action):
+    box = QMessageBox(QMessageBox.Icon.Warning, title, "", _BUTTON.Cancel, parent)
+    box.setTextFormat(Qt.PlainText)
+    box.setText(message)
+    accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+    box.setDefaultButton(_BUTTON.Cancel)
+    box.exec()
+    return box.clickedButton() is accept
+
+
+class ScriptEditor(QDialog):
+    pendingChanged = Signal()
+
+    def __init__(self, window):
+        super().__init__(window, Qt.Window)
+        self.setAttribute(Qt.WA_QuitOnClose, False)
+        self.resize(870, 680)
+        self.window_owner = window
+        self.folders = WorkingFolder()
+        self.policy = RunPolicy()
+        self.binding = None
+        self._was_pending = False
+        self._manual_folders = WeakKeyDictionary()
+        self._temporary_manual = None
+        self.source_path = None
+        self.run_folder = None
+        self.runner = ScriptRunner(self)
+        self.state = "Idle"
+        self.started_at = None
+        self.timer = QTimer(self, interval=250)
+        self.timer.timeout.connect(self._update_time)
+        self.environment_header = environment_text()
+        self._make_ui()
+        self._shortcuts()
+        self._status_widget()
+        self.runner.stateChanged.connect(self._state_changed)
+        self.runner.output.connect(self._write)
+        self.runner.finished.connect(self._finished)
+        self.code.document().modificationChanged.connect(self._title)
+        self.code.externalInput.connect(self.policy.mark_external)
+        self.code.inputRejected.connect(self._warning)
+        self.code.selectionChanged.connect(self._buttons)
+        self.code.textChanged.connect(self._buttons)
+        self._title()
+        self._buttons()
+        self.refresh_folder()
+        self.code.setFocus()
+
+    def _make_ui(self):
+        layout = QVBoxLayout(self)
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        self.new = _button(controls, "New", self.new_script)
+        self.load = _button(controls, "Import…", self.import_script)
+        _button(controls, "Export…", self.export_script)
+        _button(controls, "Find", lambda: self.find.open_find())
+        self.add_button = _button(controls, "Add to Tree…", self.add_to_tree)
+        self.apply_button = _button(controls, "Apply", self.apply)
+        self.apply_button.setToolTip("Update the script in its document without running it")
+        controls.addStretch()
+        self.run_button = _button(controls, "Run", self.run, QStyle.SP_MediaPlay)
+        self.run_button.setToolTip("Run the entire script (F5)")
+        self.selection = _button(controls, "Run Selection", lambda: self.run(selected=True))
+        self.selection.setToolTip("Run selected code in a fresh process (Shift+Enter)")
+        self.stop = _button(controls, "Stop", self.runner.stop, QStyle.SP_MediaStop)
+
+        self.details = QWidget()
+        line = QHBoxLayout(self.details)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(QLabel("Document"))
+        self.owner_name = QLineEdit(readOnly=True)
+        self.owner_name.setAccessibleName("Script document")
+        line.addWidget(self.owner_name, 2)
+        line.addWidget(QLabel("Location"))
+        self.location = QLineEdit(readOnly=True)
+        self.location.setAccessibleName("Script location")
+        line.addWidget(self.location, 3)
+        self.revision = QLabel()
+        line.addWidget(self.revision)
+        self.details.hide()
+        layout.addWidget(self.details)
+
+        paths = QHBoxLayout()
+        layout.addLayout(paths)
+        paths.addWidget(QLabel("Working Folder"))
+        self.folder_path = QLineEdit(readOnly=True)
+        self.folder_path.setAccessibleName("Working Folder")
+        paths.addWidget(self.folder_path, 1)
+        self.temporary = QLabel("Temporary")
+        paths.addWidget(self.temporary)
+        self.browse = _button(paths, "Browse…", self.choose_folder)
+        self.auto = QCheckBox("Auto")
+        self.auto.setChecked(True)
+        self.auto.setToolTip("Use the script's document folder, the active document for temporary code, "
+                             "or a temporary folder for unsaved documents.")
+        self.auto.toggled.connect(self._set_auto)
+        paths.addWidget(self.auto)
+
+        self.code = ScriptCode()
+        self.code.setAccessibleName("Python script")
+        self.code.setPlaceholderText("Enter Python code here. Use Run or select lines and press Shift+Enter.")
+        self.find = FindBar(self.code)
+        layout.addWidget(self.find)
+        split = QSplitter(Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        layout.addWidget(split, 1)
+        split.addWidget(self.code)
+        self.tabs = QTabWidget()
+        split.addWidget(self.tabs)
+        split.setSizes([340, 225])
+        self.output = Output()
+        self.output.setPlaceholderText("Python output, warnings and errors appear here.")
+        self.plots = PlotViewer()
+        self.environment = QPlainTextEdit(readOnly=True)
+        self.environment.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.tabs.addTab(self.output, "Output")
+        self.tabs.addTab(self.plots, "Plots")
+        self.tabs.addTab(self.environment, "Environment")
+        clear = QToolButton()
+        clear.setText("Clear Output")
+        clear.clicked.connect(self._clear_output)
+        self.tabs.setCornerWidget(clear)
+
+        footer = QHBoxLayout()
+        layout.addLayout(footer)
+        self.status = QLabel("Idle")
+        footer.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setFixedWidth(84)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        footer.addWidget(self.progress)
+        self.truncated = QLabel("Earlier output omitted")
+        self.truncated.hide()
+        footer.addWidget(self.truncated)
+        footer.addStretch()
+        footer.addWidget(QLabel(f"Python {sys.version.split()[0]}   ·   Fresh process per run"))
+
+    def _status_widget(self):
+        # Permanent widgets coexist with normal CAD hints and modeling Stop.
+        self.indicator = QWidget()
+        row = QHBoxLayout(self.indicator)
+        row.setContentsMargins(3, 0, 3, 0)
+        self.activity = QLabel()
+        row.addWidget(self.activity)
+        _button(row, "Open", self.present)
+        self.main_stop = _button(row, "Stop", self.runner.stop)
+        self.main_stop.setToolTip("Stop Python script")
+        self.window_owner.statusBar().addPermanentWidget(self.indicator)
+        self.indicator.hide()
+
+    def _shortcuts(self):
+        for key, slot in (("Ctrl+N", self.new_script), ("Ctrl+O", self.import_script),
+                          ("Ctrl+S", self.save), ("Ctrl+F", self.find.open_find),
+                          ("Ctrl+W", self.hide), ("F5", self.run), ("Esc", self._escape)):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(slot)
+        for key in ("Return", "Enter"):
+            for modifier in ("Ctrl", "Shift"):
+                shortcut = QShortcut(QKeySequence(f"{modifier}+{key}"), self.code)
+                shortcut.setContext(Qt.WidgetShortcut)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(lambda selected=modifier == "Shift": self.run(selected=selected))
+
+    def _escape(self):
+        if not self.find.isHidden():
+            self.find.close_find()
+        else:
+            self.runner.stop()
+
+    def reject(self):
+        self._escape()
+
+    def closeEvent(self, event):
+        # The window's close button is independent of Escape / Stop.
+        self.hide()
+        event.accept()
+
+    def present(self):
+        self.refresh_folder()
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _title(self):
+        if self.binding:
+            name = self.binding.name
+            changed = self.pending
+        else:
+            name = self.source_path.name if self.source_path else "Untitled.py"
+            changed = self.code.document().isModified()
+        star = " *" if changed else ""
+        self.setWindowTitle(f"Python Script Editor — {name}{star}")
+
+    def _warning(self, text):
+        QMessageBox.warning(self if self.isVisible() else self.window_owner, "Python Script Editor", text)
+
+    @property
+    def pending(self):
+        """An unapplied change to a particular document, independent of .py exports."""
+        if not self.binding:
+            return False
+        # Several tab labels and Save Management can ask about the same
+        # buffer. Avoid materializing its entire text once per document.
+        key = self.code.document().revision(), self.binding.uid, self.binding.source
+        if key == getattr(self, "_pending_key", None):
+            return self._pending_value
+        text = self.code.toPlainText()
+        self._pending_key = key
+        self._pending_value = bool(text.strip()) if self.binding.uid is None else text != self.binding.source
+        return self._pending_value
+
+    def _can_add(self):
+        controller = getattr(self.window_owner, "scripts", None)
+        return bool(controller and controller.can_add())
+
+    def _remember_folder(self):
+        if self.binding is None:
+            self._temporary_manual = self.folders.manual
+        elif self.binding.uid:
+            self._manual_folders.setdefault(self.binding.owner, {})[self.binding.uid] = self.folders.manual
+
+    def _restore_folder(self):
+        b = self.binding
+        self.folders.manual = self._manual_folders.get(b.owner, {}).get(b.uid) if b else self._temporary_manual
+        with QSignalBlocker(self.auto):
+            self.auto.setChecked(self.folders.manual is None)
+        self.refresh_folder()
+
+    def open_binding(self, binding):
+        """Open or revisit one tree entry without executing any code."""
+        if (self.binding and binding.owner is self.binding.owner
+                and binding.uid and binding.uid == self.binding.uid):
+            self.sync_binding(binding)
+            return True
+        if self.runner.running:
+            self._warning("Wait for the current script to finish or choose Stop before opening another script.")
+            return False
+        if self.binding is None and binding.uid is None:
+            if not self._confirm_buffer(draft=binding):
+                return False
+            # Add to Tree used the requested destination. Keep editing that
+            # entry instead of replacing it with a second, empty draft.
+            if self.binding is not None:
+                return True
+        elif not self.resolve_changes():
+            return False
+        self._set_buffer(None, binding.source, binding)
+        return True
+
+    def sync_binding(self, binding):
+        """Follow a rename, tree move, Save As or change in document history."""
+        previous = self.binding
+        if not previous or binding.owner is not previous.owner or binding.uid != previous.uid:
+            return
+        if previous.source != binding.source and self.code.toPlainText() != binding.source:
+            if self.pending or self.runner.running:
+                # Never overwrite an independent draft or attach live output to different code.
+                self.detach()
+                self.window_owner.statusBar().showMessage(
+                    "The saved script changed. Your current code is now a temporary script.", 6000)
+                return
+            self._set_buffer(None, binding.source, binding)
+            return
+        self.binding = binding
+        self._title()
+        self._buttons()
+        self.refresh_folder()
+
+    def detach(self):
+        """Keep the buffer, figures and any running process after losing its owner."""
+        if not self.binding:
+            return
+        self._remember_folder()
+        self.binding = self.source_path = None
+        self.code.document().setModified(not self.code.document().isEmpty())
+        self._restore_folder()
+        self._title()
+        self._buttons()
+
+    def apply(self):
+        if not self.pending:
+            return True
+        # CAD Save can flush the full buffer during Run Selection. The worker
+        # already has its own copy of the selection and cannot change it.
+        if not self.binding.editable:
+            return False
+        if not self.window_owner.scripts.apply(self):
+            return False
+        self.policy.registered(self.binding)
+        self.code.document().setModified(False)
+        self._title()
+        self._buttons()
+        self.refresh_folder()
+        return True
+
+    def add_to_tree(self, *, draft=None):
+        if self.runner.running or self.binding or not self._can_add() or not self.code.toPlainText().strip():
+            return False
+        binding = draft or self.window_owner.scripts.destination()
+        if binding is None:
+            return False
+        self._remember_folder()
+        self.binding = binding
+        if not self.apply():
+            self.binding = None
+            self._restore_folder()
+            self._buttons()
+            self._title()
+            return False
+        self.pendingChanged.emit()
+        return True
+
+    def save(self):
+        if self.binding is None:
+            return self.export_script()
+        if self.binding.editable and self.apply() and self.binding.uid:
+            self.window_owner.scripts.save(self)
+
+    def resolve_changes(self):
+        if not self.binding:
+            return self._confirm_buffer()
+        if not self.pending:
+            return True
+        box = QMessageBox(QMessageBox.Question, "Unapplied Python Script", "",
+                          _BUTTON.Apply | _BUTTON.Discard | _BUTTON.Cancel,
+                          self if self.isVisible() else self.window_owner)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(f"Apply changes to {self.binding.name} in {self.binding.title}?")
+        box.setDefaultButton(_BUTTON.Apply)
+        box.exec()
+        if box.clickedButton() is box.button(_BUTTON.Apply):
+            return self.apply()
+        if box.clickedButton() is box.button(_BUTTON.Discard):
+            self._set_buffer(None, self.binding.source, self.binding)
+            return True
+        return False
+
+    def _confirm_buffer(self, *, switching=True, draft=None):
+        if not self.code.document().isModified():
+            return True
+        parent = self if self.isVisible() else self.window_owner
+        if switching and self._can_add() and self.code.toPlainText().strip():
+            box = QMessageBox(QMessageBox.Question, "Unsaved Python Script", "",
+                              _BUTTON.Discard | _BUTTON.Cancel, parent)
+            box.setTextFormat(Qt.PlainText)
+            box.setText(f'Add this temporary code to "{draft.name}" and continue editing it?'
+                        if draft else "Keep this temporary script before switching?")
+            add = box.addButton("Add to Tree…", QMessageBox.AcceptRole)
+            export = box.addButton("Export…", QMessageBox.ActionRole)
+            box.setDefaultButton(add)
+            box.exec()
+            if box.clickedButton() is add:
+                return self.add_to_tree(draft=draft)
+            if box.clickedButton() is export:
+                return self.export_script()
+            return box.clickedButton() is box.button(_BUTTON.Discard)
+        reply = QMessageBox.question(parent, "Unsaved Python Script", "Export your Python code before continuing?",
+                                     _BUTTON.Save | _BUTTON.Discard | _BUTTON.Cancel, _BUTTON.Save)
+        return reply == _BUTTON.Discard or (reply == _BUTTON.Save and self.export_script())
+
+    def _set_buffer(self, path, source, binding=None):
+        self._remember_folder()
+        self._pending_key = None
+        self.binding = binding
+        self.find.reset()
+        if binding:
+            self.policy.load(binding)
+        else:
+            self.policy.new_buffer(imported=path is not None)
+        self.source_path = path
+        self.code.setPlainText(source)
+        self.code.document().setModified(False)
+        self._restore_folder()
+        self._title()
+        self._buttons()
+        self._clear_output()
+        self.plots.clear()
+        self.tabs.setCurrentWidget(self.output)
+        self.state = "Idle"
+        self.status.setText("Idle")
+        self.code.setFocus()
+
+    def new_script(self):
+        if not self.runner.running and self.resolve_changes():
+            self._set_buffer(None, "")
+
+    def _default_path(self):
+        path = self.source_path or self.folder / "Untitled.py"
+        return Path.home() / path.name if path.is_relative_to(self.folders.temporary) else path
+
+    def import_script(self):
+        if self.runner.running:
+            return
+        name, _ = QFileDialog.getOpenFileName(self, "Import Python File", str(self._default_path().parent),
+                                              "Python files (*.py)")
+        if not name or not self.resolve_changes():
+            return
+        try:
+            source = read_script(Path(name))
+        except (OSError, ValueError) as error:
+            self._warning(str(error))
+            return
+        self._set_buffer(Path(name), source)
+
+    def export_script(self):
+        parent = self if self.isVisible() else self.window_owner
+        name, _ = QFileDialog.getSaveFileName(parent, "Export Python File", str(self._default_path()),
+                                              "Python files (*.py)", options=QFileDialog.DontConfirmOverwrite)
+        if not name:
+            return False
+        path = Path(name if name.lower().endswith(".py") else name + ".py")
+        try:
+            if self.folders.is_temporary(path.parent):
+                self._warning("Choose a location outside the temporary working folder.")
+                return False
+        except (OSError, RuntimeError) as exc:
+            self._warning(str(exc))
+            return False
+        data = self.code.toPlainText().encode("utf-8")
+        if len(data) > MAX_SOURCE_BYTES and not _choice(
+                parent, "Large Python File", "This file exceeds 1 MiB. It cannot be imported or run "
+                "in WATCAD until you reduce its size.", "Export Anyway"):
+            return False
+        if path.exists() and not _choice(parent, "Replace Python File?", f"Replace this file?\n{path}", "Replace"):
+            return False
+        out = QSaveFile(str(path))
+        if not (out.open(QIODevice.WriteOnly) and out.write(data) == len(data) and out.commit()):
+            self._warning(f"Could not export the script. {out.errorString()}")
+            return False
+        self.source_path = path
+        if not self.binding:
+            self.code.document().setModified(False)
+        self._title()
+        return True
+
+    def refresh_folder(self):
+        b = self.binding
+        self.details.setVisible(b is not None)
+        if b:
+            self.owner_name.setText(b.title)
+            self.owner_name.setToolTip(str(b.path or b.title))
+            self.location.setText(b.location)
+            self.location.setToolTip(b.location)
+            self.revision.setText("Read only" if not b.editable else f"Revision {b.revision}" if b.uid else "Draft")
+            path = b.path
+        else:
+            active = self.window_owner.manager.active
+            path = active.active_info.path if active else None
+        self._update_add()
+        folder = self.run_folder or self.folders.current(path)
+        if getattr(self, "folder", None) == folder:
+            return
+        self.folder = folder
+        self.folder_path.setText(str(self.folder))
+        self.folder_path.end(False)
+        self.folder_path.setToolTip(str(self.folder))
+        self.temporary.setVisible(self.folder == self.folders.temporary)
+        self.environment.setPlainText(f"{self.environment_header}\nWorking Folder {self.folder}")
+
+    def choose_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Working Folder", str(self.folder))
+        if folder:
+            self.folders.manual = Path(folder)
+            with QSignalBlocker(self.auto):
+                self.auto.setChecked(False)
+            self.refresh_folder()
+
+    def _set_auto(self, enabled):
+        self.folders.manual = None if enabled else self.folder
+        self.refresh_folder()
+
+    def _update_add(self):
+        self.add_button.setEnabled(not self.binding and not self.runner.running
+                                   and not self.code.document().isEmpty() and self._can_add())
+
+    def _buttons(self):
+        running = self.runner.running
+        editable = not self.binding or self.binding.editable
+        for control in (self.new, self.load, self.browse, self.auto):
+            control.setEnabled(not running)
+        if self.code.isReadOnly() != (running or not editable):
+            self.code.setReadOnly(running or not editable)
+        pending = self.pending
+        self._update_add()
+        self.apply_button.setEnabled(editable and not running and pending)
+        self.run_button.setEnabled(editable and not running and not self.code.document().isEmpty())
+        self.selection.setEnabled(editable and not running and self.code.textCursor().hasSelection())
+        for button in (self.stop, self.main_stop):
+            button.setEnabled(running and self.state != "Stopping")
+        self.indicator.setVisible(running)
+        self.progress.setVisible(running)
+        if pending != self._was_pending:
+            self._was_pending = pending
+            self._title()
+            self.pendingChanged.emit()
+
+    def _confirm_run(self, selected, folder):
+        if not self.policy.needs_confirmation:
+            return True
+        target = "selected code" if selected else "entire script"
+        origin = "This script includes code from a document, file or paste. " if self.policy.external else ""
+        apply = (f"Run also updates {self.binding.name} in {self.binding.title} before execution.\n\n"
+                 if not selected and self.pending else "")
+        approved = _choice(self, "Run Python Script?",
+                           f"{origin}Run the {target} only if you trust it.\n\n"
+                           f"{apply}"
+                           "Python runs with your permissions. It can read or overwrite files, "
+                           "access the network and start other programs. Stop cannot undo these actions.\n\n"
+                           f"Python {sys.version.split()[0]}\n{sys.executable}\n\nWorking Folder\n{folder}", "Run Once")
+        if approved and not self.policy.external:
+            self.policy.explained = True
+        return approved
+
+    def run(self, *, selected=False):
+        if self.runner.running or (self.binding and not self.binding.editable):
+            return
+        source = self.code.selected_source() if selected else self.code.toPlainText()
+        if not source.strip():
+            return
+        self.refresh_folder()
+        folder = self.folder
+        if not self._confirm_run(selected, folder):
+            return
+        if (self.code.selected_source() if selected else self.code.toPlainText()) != source:
+            return
+        if not selected and not self.apply():
+            return
+        self.run_folder = folder
+        self.code.mark([])
+        self._clear_output()
+        self.tabs.setCurrentWidget(self.output)
+        self.plots.set_result([])
+        self.started_at = monotonic()
+        self.timer.start()
+        try:
+            self.runner.start(source, folder)
+        except (OSError, ValueError) as exc:
+            self._write(f"{exc}\n", True)
+            self._finished("Failed", [], 0)
+
+    def _clear_output(self):
+        self.output.clear()
+        self.truncated.hide()
+
+    def _write(self, text, error):
+        self.output.write(text, error)
+        if self.output.truncated:
+            self.truncated.show()
+
+    def _state_changed(self, state):
+        self.state = state
+        self._update_time()
+        self._buttons()
+
+    def _update_time(self):
+        elapsed = monotonic() - self.started_at
+        minutes, seconds = divmod(int(elapsed), 60)
+        hours, minutes = divmod(minutes, 60)
+        clock = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+        self.status.setText(f"{self.state}   {clock}")
+        self.activity.setText(f"Python {self.state}   {clock}")
+
+    def _finished(self, status, images, line):
+        self.timer.stop()
+        self.state = status
+        self.status.setText(f"{status}   {monotonic() - self.started_at:.2f} s")
+        self._buttons()
+        if images:
+            self.plots.folder = self.run_folder if self.run_folder != self.folders.temporary else Path.home()
+            self.plots.set_result(images)
+            self.tabs.setCurrentWidget(self.plots)
+        elif status != "Completed":
+            self.tabs.setCurrentWidget(self.output)
+        if line:
+            self.code.mark([line], error=True)
+        self.run_folder = None
+        self.refresh_folder()
+
+    def stop_for_exit(self):
+        """Return False while the process exits. Retry only on explicit stop and exit."""
+        if not self.runner.running:
+            return True
+        if self.state == "Stopping" or not _choice(
+                self.window_owner, "Python Script Running",
+                "Stop the running Python script and continue quitting WATCAD?", "Stop and Quit"):
+            return False
+        if not self.runner.running:  # It finished while the question was open.
+            return True
+        self.runner.finished.connect(self._resume_close, Qt.SingleShotConnection)
+        self.runner.stop()
+        return False
+
+    def _resume_close(self, *_):
+        QTimer.singleShot(0, self.window_owner, self.window_owner.close)
+
+    def _confirm_outputs(self):
+        owner = self.window_owner
+        box = QMessageBox(QMessageBox.Warning, "Temporary Python Files", "",
+                          _BUTTON.Discard | _BUTTON.Cancel, owner)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(f"These temporary files will be removed when WATCAD quits. "
+                    f"Copy them to a new folder first?\n\n{self.folders.temporary}")
+        copy = box.addButton("Copy Files…", QMessageBox.AcceptRole)
+        box.setDefaultButton(copy)
+        box.exec()
+        if box.clickedButton() is not copy:
+            return box.clickedButton() is box.button(_BUTTON.Discard)
+        name = QFileDialog.getExistingDirectory(owner, "Copy Temporary Python Files", str(Path.home()))
+        if not name:
+            return False
+        saved = self.folders.copy_outputs(Path(name))
+        QMessageBox.information(owner, "Temporary Python Files", f"Files copied to {saved}")
+        return True
+
+    def confirm_exit(self, *, discard_bound=False):
+        if not self.stop_for_exit():
+            return False
+        if self.pending and not discard_bound:
+            self._warning("The script changed while saving. Apply your latest changes before quitting.")
+            return False
+        if self.binding is None and not self._confirm_buffer(switching=False):
+            return False
+        cleanup = True
+        try:
+            has_output = self.folders.has_outputs()
+        except (OSError, ValueError) as exc:
+            if not _choice(self.window_owner, "Temporary Python Files",
+                           f"Cannot check temporary files. {exc}\nQuit and leave the folder intact?", "Quit"):
+                return False
+            has_output = cleanup = False
+        try:
+            if has_output and not self._confirm_outputs():
+                return False
+        except (OSError, ValueError, RuntimeError) as error:
+            self._warning(str(error))
+            return False
+        self.hide()
+        self.indicator.hide()
+        try:
+            if cleanup:
+                self.folders.cleanup()
+        except (OSError, ValueError) as error:
+            self._warning(f"Could not remove the temporary working folder. {error}")
+        return True

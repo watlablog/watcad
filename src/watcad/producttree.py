@@ -1,4 +1,4 @@
-"""Assembly specification tree. Only local occurrence rows are draggable."""
+"""Assembly specification tree with local occurrence and Python script moves."""
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt
 from PySide6.QtGui import QColor
@@ -34,6 +34,8 @@ class ProductTree(SpecificationTree):
 
     def _draggable(self, row):
         key = self._key(row)
+        if self._script_row(key):
+            return self._script_draggable(key)
         return key and key[0] == "node" and key[1] != "root" and self.ws.window.can_switch()
 
     def _drop_site(self, pos):
@@ -96,7 +98,8 @@ class ProductTree(SpecificationTree):
         ws = self.ws
         doc = ws.history.document
         with QSignalBlocker(self):
-            self.expanded_keys = {k for k, row in ws.items.items() if row.isExpanded()}
+            expanded = {k: row.isExpanded() for k, row in ws.items.items()}
+            self.expanded_keys = {k for k, open_ in expanded.items() if open_}
             existing_groups = {i for kind, i in ws.items if kind == "constraints"}
             self.clear()
             self.order = []
@@ -145,6 +148,8 @@ class ProductTree(SpecificationTree):
             while active:
                 active.setExpanded(True)
                 active = active.parent()
+            from .pyscript.tree import refresh_rows
+            refresh_rows(ws.window, self, ws.items, doc, expanded)
         self.schedule_mask()
 
     def keys(self):
@@ -193,7 +198,11 @@ class ProductTree(SpecificationTree):
         if not self.ws.window.can_switch():
             return
         kind, ident = self._key(row)
-        if kind == "constraint":
+        if kind == "script":
+            self.ws.window.scripts.open(ident)
+        elif kind == "folder":
+            row.setExpanded(not row.isExpanded())
+        elif kind == "constraint":
             self.ws.window.assembly.edit(ident)
         elif kind in ("node", "external"):
             self.ws.open_node(ident if kind == "node" else ident[0])
@@ -237,6 +246,8 @@ class ProductTree(SpecificationTree):
 
     def keyPressEvent(self, event):
         if self.ws.window.can_switch():
+            if (scripts := vars(self.ws.window).get("scripts")) and scripts.key(event):
+                return
             if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
                 self.ws.delete_selected()
                 return
@@ -256,6 +267,13 @@ class ProductTree(SpecificationTree):
         single = len(keys) == 1
         kind, ident = self._key(row)
         menu = QMenu(self)
+        scripts = vars(ws.window).get("scripts")
+        if scripts and any(k[0] in ("script", "folder") for k in keys):
+            scripts.menu(menu, keys)
+            if not menu.isEmpty():
+                menu.exec(self.viewport().mapToGlobal(pos))
+            menu.deleteLater()
+            return
         if single and kind == "node":
             node = ws.history.document.node(ident)
             if node["kind"] == "Internal":
@@ -279,5 +297,7 @@ class ProductTree(SpecificationTree):
             menu.addAction(ws.window.delete_action)
         if single and kind != "constraints":
             menu.addAction(ws.window.properties_action)
+        if scripts:
+            scripts.menu(menu, keys)
         menu.exec(self.viewport().mapToGlobal(pos))
         menu.deleteLater()

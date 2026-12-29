@@ -1,4 +1,4 @@
-"""Single-file .watSim v3, with support for reading v1 and v2 definitions and arrays.
+"""Single-file .watSim v4, with support for reading v1–v3 definitions and arrays.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -19,11 +19,12 @@ import zlib
 import numpy as np
 
 from .. import materials
+from ..pyscript import library
 from ..storage import APPLICATION_ID, StorageError, _check_path, _decode, _encode
 from .document import SimulationDocument
 from .result import Result, _validate, validate_mesh
 
-_VERSION = 3
+_VERSION = 4
 _CHUNK = 1024 * 1024
 _MAX_ARRAY = 64 * _CHUNK
 _MAX_DATASET = 256 * _CHUNK
@@ -55,6 +56,7 @@ _SCHEMA = (
     "CREATE TABLE chunks (owner TEXT NOT NULL, field TEXT NOT NULL, position INTEGER NOT NULL, "
     "payload BLOB NOT NULL, PRIMARY KEY(owner,field,position)) STRICT, WITHOUT ROWID",
 )
+_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA, 3: _SCHEMA, 4: _SCHEMA + library.SCHEMA}
 
 
 @contextmanager
@@ -232,12 +234,12 @@ def _check_camera(view):
 def write_sim(path, doc, part_path, source, document_id):
     """Write only to the caller's fresh staging path. Publishing is a paired operation."""
     path, part_path = Path(path).absolute(), Path(part_path).absolute()
-    with _errors(), closing(_create(path)) as db, db:
+    with _errors(), closing(_create(path, bool(doc.scripts))) as db, db:
         UUID(document_id)
         if part_path.suffix.lower() != ".watpart" or source["document_id"] == document_id:
             raise StorageError("Invalid Part link in the simulation.")
         data = dict(doc.to_dict(), source=source)
-        SimulationDocument.from_dict(data)
+        SimulationDocument.from_dict(data, scripts=doc.scripts)
         _check_camera(data["view"])
         ids = {case["id"] for case in doc.cases}
         errors = {uid: message for uid, message in doc.errors.items() if uid in ids}
@@ -249,7 +251,10 @@ def write_sim(path, doc, part_path, source, document_id):
         meshes = {k: v for k, v in doc.meshes.items() if k in wanted}
         results = {uid: r for uid, r in doc.results.items() if uid in ids}
         # Stale results can retain v3 inputs even when all new conditions were deleted.
-        version = _VERSION if any(r.study["version"] == 3 for r in results.values()) else data["version"]
+        version = 3 if any(r.study["version"] == 3 for r in results.values()) else data["version"]
+        if doc.scripts:
+            version = _VERSION
+            library.write(db, doc.scripts)
         db.execute(f"PRAGMA user_version={version}")
         for result in results.values():
             meshes.setdefault(result.metrics["mesh_key"], result.mesh)
@@ -273,7 +278,7 @@ def write_sim(path, doc, part_path, source, document_id):
             raise StorageError("Simulation database integrity check failed.")
 
 
-def _create(path):
+def _create(path, scripts):
     _check_path(path, "Sim")
     if path.exists() and (not path.is_file() or path.stat().st_size):
         raise StorageError("Use a fresh temporary file for the simulation.")
@@ -281,9 +286,8 @@ def _create(path):
     try:
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_TEXT)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
-        db.execute(f"PRAGMA user_version={_VERSION}")
         db.execute("PRAGMA foreign_keys=ON")
-        for sql in _SCHEMA:
+        for sql in _SCHEMAS[_VERSION] if scripts else _SCHEMA:
             db.execute(sql)
         return db
     except Exception:
@@ -314,11 +318,12 @@ def read_sim(path, *, snapshot=True):
         db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, check_same_thread=False)
         try:
             _protect(db)
-            if (db.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,)
-                    or db.execute("PRAGMA user_version").fetchone() not in ((1,), (2,), (_VERSION,))):
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if db.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,) or version not in _SCHEMAS:
                 raise StorageError("Unsupported simulation file version.")
-            schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(_SCHEMA) + 1)
-            if len(schema) != len(_SCHEMA) or {sql for sql, in schema} != set(_SCHEMA):
+            expected = _SCHEMAS[version]
+            schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(expected) + 1)
+            if len(schema) != len(expected) or {sql for sql, in schema} != set(expected):
                 raise StorageError("Unsupported or damaged simulation structure.")
             if snapshot and db.execute("SELECT 1 FROM meshes LIMIT 1").fetchone():
                 # macOS SQLite can return SQLITE_IOERR_VNODE on lazy reads after
@@ -328,13 +333,13 @@ def read_sim(path, *, snapshot=True):
                     db = sqlite3.connect("", check_same_thread=False)
                     source.backup(db)
                 _protect(db)
-            return _restore(db, path)
+            return _restore(db, path, version)
         except Exception:
             db.close()
             raise
 
 
-def _restore(db, path):
+def _restore(db, path, version):
     (_, kind, uid, revision, relative, data, errors), = db.execute("SELECT * FROM document")
     UUID(uid)
     UUID(revision)
@@ -342,7 +347,10 @@ def _restore(db, path):
             or Path(relative).suffix.lower() != ".watpart"):
         raise StorageError("Invalid simulation document or external Part link.")
     definitions = _decode(data)
-    doc = SimulationDocument.from_dict(definitions)
+    scripts = library.read(db) if version >= 4 else None
+    if version >= 4 and not scripts:
+        raise StorageError("Missing simulation Python Scripts.")
+    doc = SimulationDocument.from_dict(definitions, scripts=scripts)
     _check_camera(doc.view)
     doc.path, doc.document_id, doc.save_revision = path, uid, revision
     ids = {case["id"] for case in doc.cases}

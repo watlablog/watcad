@@ -13,6 +13,7 @@
 | 解析をコマンドで再現する | [梁と 4 穴プレートの計算と 3D 表示](../manual/simulation.md#1-サンプルを計算する) · [Quick と Full の使い分け](../manual/verification.md#コマンドで再現する) |
 | 線形静解析の精度、収束、未達の内訳を確認する | [構造解析の検証記録](structural-verification.md) · [全 72 条件の実測値](structural-verification.csv) |
 | Python Console と AI が共有する作図関数、引数、寸法や制約の指定方法を調べる | [WATCAD Python API](python-api/README.md) |
+| 汎用 Python の実行、停止、文書への保存、作図用 Console との境界を調べる | [Python Script Editor の設計と検証](python-scripts.md) · [操作例](../manual/python-scripts.md) |
 | WATCAD AI の認証、送信内容、利用上限を確認する | [AI 連携の設計と検証手順](../../AI_INTEGRATION.md) · [利用設定](../manual/ai.md) |
 | 仕様の経緯、手動確認の手順、画像や当時の制約を調べる | [M0〜M29 の検証索引](verification.md) |
 

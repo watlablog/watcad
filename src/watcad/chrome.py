@@ -606,6 +606,7 @@ class SpecificationTree(QTreeWidget):
         self.linked_keys = set()
         self.preselected = self.preselection_color = None
         self.can_move_sets = self.move_sets = None
+        self.script_commands = None
         self._moving_sets = []
         self.drop_target = None
         self._drop_line = None
@@ -639,9 +640,18 @@ class SpecificationTree(QTreeWidget):
     def _key(row):
         return row.data(0, Qt.ItemDataRole.UserRole) if row is not None else None
 
+    @staticmethod
+    def _script_row(key):
+        return bool(key and key[0] in ("script", "folder"))
+
+    def _script_draggable(self, key):
+        return self._script_row(key) and self.script_commands is not None and self.script_commands.can_edit()
+
     def _draggable(self, row):
         key = self._key(row)
-        return key and (key[0] in ("group", "geometry")
+        if self._script_row(key):
+            return self._script_draggable(key)
+        return key and len(key) == 2 and (key[0] in ("group", "geometry")
                         or (key[0] == "body" and key[1] != 0
                             and self._key(row.parent()) == ("part", None)))
 
@@ -658,6 +668,8 @@ class SpecificationTree(QTreeWidget):
         # Preserve visual order even when Ctrl-clicks were made in reverse.
         # Children travel with a selected parent and never get flattened.
         selected = {self._key(item) for item in items}
+        if len({self._script_row(key) for key in selected}) > 1:
+            return []
         roots = []
         for item in items:
             path = []
@@ -675,11 +687,11 @@ class SpecificationTree(QTreeWidget):
     def startDrag(self, supported_actions):
         # Keep IDs in this tree. Never let QTreeWidget move or delete rows
         # itself: only the validated document transaction may change parents.
-        if not (supported_actions & Qt.DropAction.MoveAction and callable(self.can_move_sets)
-                and callable(self.move_sets)):
+        if not supported_actions & Qt.DropAction.MoveAction:
             return
         keys = self._drag_roots()
-        if not keys:
+        if not keys or (not self._script_row(keys[0]) and not (
+                callable(self.can_move_sets) and callable(self.move_sets))):
             return
         drag = QDrag(self)
         mime = QMimeData()
@@ -728,7 +740,8 @@ class SpecificationTree(QTreeWidget):
         before = self._key(parent.child(index))
         if before == ("body", 0):
             return None, None
-        if before and before[0] == "measures":
+        if before and (before[0] == "measures" or
+                       self._script_row(before) and not self._script_row(self._key(row))):
             before = None
         rect = self.visualItemRect(row)
         y = rect.top()
@@ -746,10 +759,12 @@ class SpecificationTree(QTreeWidget):
         if row is None:
             if not root.isExpanded() or not root.childCount():
                 return None, None
-            last = root.child(root.childCount() - 1)
-            if self._key(last) == ("measures", None):
-                return self._gap(last, False)
-            return self._gap(last, True)
+            # CAD rows end before the optional measures and scripts sections.
+            for i in reversed(range(root.childCount())):
+                last = root.child(i)
+                if self._key(last)[0] not in ("measures", "folder"):
+                    return self._gap(last, True)
+            return None, None
         key = self._key(row)
         rect = self.visualItemRect(row)
         margin = max(4, rect.height() // 4)
@@ -776,6 +791,9 @@ class SpecificationTree(QTreeWidget):
         return None, None
 
     def _destination(self, pos):
+        if self._moving_sets and self._script_row(self._moving_sets[0]):
+            from .pyscript.drag import destination
+            return destination(self, pos)
         key, line = self._drop_site(pos)
         if key is not None and callable(self.can_move_sets) and callable(self.move_sets):
             if self.can_move_sets(self._moving_sets, key):
@@ -831,7 +849,11 @@ class SpecificationTree(QTreeWidget):
             return
         event.setDropAction(Qt.DropAction.MoveAction)
         event.accept()
-        self.move_sets(self._moving_sets, key)
+        if self._script_row(self._moving_sets[0]):
+            from .pyscript.drag import move
+            move(self, key)
+        else:
+            self.move_sets(self._moving_sets, key)
 
     def set_preselection(self, key, color=None):
         """Tint a linked row without selecting it or expanding its ancestors."""

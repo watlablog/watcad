@@ -13,8 +13,9 @@ import stat
 import tempfile
 from uuid import UUID
 
+from .pyscript import library
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -52,7 +53,7 @@ _SCHEMA_V5 = (*_SCHEMA_V2,
     "REFERENCES code_versions(scope,source_id,version)) STRICT",
 )
 _SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, 4: _SCHEMA_V2,
-            **dict.fromkeys(range(5, SCHEMA_VERSION + 1), _SCHEMA_V5)}
+            **dict.fromkeys(range(5, 12), _SCHEMA_V5), 12: (*_SCHEMA_V5, *library.SCHEMA)}
 
 
 class StorageError(ValueError):
@@ -124,10 +125,14 @@ def _check_record(record, *, file_version=None):
     if version >= 2:
         sections.add("solids")
         check_solids(record["solids"])
+    if version >= 12:
+        sections.add("scripts")
     if set(record) != sections:
         raise StorageError("Unexpected sections in the part file.")
     for section in record:
         expected = list if section in ("appearance", "operations") else dict
+        if section == "scripts":
+            expected = library.ScriptLibrary
         if not isinstance(record[section], expected):
             raise StorageError(f"Invalid {section} section in the part file.")
     document = record["document"]
@@ -273,6 +278,8 @@ def _serialize(record):
                 db.execute(statement)
             if version >= 2:
                 db.executemany("INSERT INTO solids VALUES (?, ?)", record["solids"].items())
+            if version >= 12:
+                library.write(db, record["scripts"])
             doc = record["document"]
             extra = {k: v for k, v in doc.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -345,6 +352,8 @@ def _deserialize(image):
             record["solids"] = dict(db.execute("SELECT solid_id, payload FROM solids"))
         if version >= 5:
             _read_code(db, record["model"])
+        if version >= 12:
+            record["scripts"] = library.read(db)
         _check_record(record, file_version=version)
         return record
 

@@ -8,6 +8,7 @@ import numpy as np
 
 from .materials import Material
 from .limits import validate_limits
+from .pyscript.library import ScriptLibrary, owners as script_owners
 from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
 from .session import DocumentSession
 
@@ -143,6 +144,7 @@ class PartDocument:
     # hidden Boolean operands here so deleting a consumer restores their place.
     tree_order: list[int] = field(default_factory=list)
     material: Material | None = None
+    scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
 
     def _tree_members(self):
         # Older Parts have no explicit order. Pin PartBody ahead of the other
@@ -989,18 +991,41 @@ class History:
             raise ValueError("Select a Body or a ShapeSet.")
         self.geometry_work = kind == "group"
 
-    def _entry(self, visibility_changes):
+    def _entry(self, visibility_changes, *, scripts_only=False):
         # Manual Hide/Show is view state. Undo only the visibility changes
         # belonging to this modeling transaction, leaving other rows alone.
         return (self.document, self.snapshot, self.active_body_id,
                 self.hidden_bodies.copy(), self.session.model_revision, self.geometry_work,
-                {i: i in self.hidden_geometry for i in visibility_changes})
+                {i: i in self.hidden_geometry for i in visibility_changes}, scripts_only)
+
+    def scripts_only_step(self, redo=False):
+        stack = self.redo_stack if redo else self.undo_stack
+        return bool(stack and stack[-1][-1])
+
+    def commit_scripts(self, scripts: ScriptLibrary):
+        """Record a script edit without rebuilding geometry or invalidating linked documents."""
+        if scripts == self.document.scripts:
+            return False
+        scripts.validate(script_owners(self.document))
+        updated = self.document.clone()
+        updated.scripts = scripts.copy()
+        self.session.record("commit", self.document, updated, scripts_only=True)
+        self.undo_stack.append(self._entry((), scripts_only=True))
+        self.redo_stack.clear()
+        self.document = updated
+        self.revision += 1
+        return True
 
     def commit(self, document, snapshot, *, activate=None, source=None, hide_geometry=()):
         bodies = {b["id"] for b in document.bodies if "pending" not in b}
         if activate is not None and activate not in bodies:
             raise ValueError("The requested work body does not exist.")
         resolved = _resolved_document(document, snapshot)
+        if resolved.scripts:
+            # A deleted Body or ShapeSet loses its anchor, never its scripts.
+            valid = script_owners(resolved)
+            resolved.scripts.rescue(valid)
+            resolved.scripts.validate(valid)
         prior = self.document.source_versions
         if prior and resolved.source_versions[:len(prior)] != prior:
             raise ValueError("A saved Python source cannot be overwritten. Add a new version.")
@@ -1038,10 +1063,10 @@ class History:
         if not source:
             return False
         old_ids = {b["id"] for b in self.document.bodies if "pending" not in b}
-        document, snapshot, active, hidden, model_revision, geometry_work, visibility = source[-1]
+        document, snapshot, active, hidden, model_revision, geometry_work, visibility, scripts_only = source[-1]
         live = {g["id"] for g in (*document.geometry_groups, *document.geometry_features)}
-        entry = self._entry(visibility.keys() | (self.hidden_geometry - live))
-        self.session.record(action, self.document, document, model_revision)
+        entry = self._entry(visibility.keys() | (self.hidden_geometry - live), scripts_only=scripts_only)
+        self.session.record(action, self.document, document, model_revision, scripts_only=scripts_only)
         destination.append(entry)
         source.pop()
         # A Save As changes the name of the entire part, including earlier edits.

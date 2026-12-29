@@ -15,6 +15,7 @@ from .external import CIRCLE_POINTS
 from .geohistory import group_body
 from .graphics import TOPOLOGY
 from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids, region_key
+from .pyscript.library import owners as script_owners
 from .references import LINEAR
 
 
@@ -210,6 +211,8 @@ def capture(document, snapshot, ids):
     groups = _groups(document, ids)
     members = {owner for group in groups.values() for owner in group}
     source = _members(document, members)
+    source.scripts = document.scripts.subset({("body", i) for i in members} |
+                                             {("group", g["id"]) for g in source.geometry_groups})
     if not ids or not ids <= members or any("pending" in b for b in source.bodies):
         raise ValueError("Select one or more healthy bodies to copy.")
     by_id = {b["id"]: b for b in source.bodies}
@@ -468,6 +471,10 @@ def _history(draft, source, bodies, *, repair=False, replacing=(), before=None,
         key = topology(key) if key[0] in TOPOLOGY else (key[0], ids[key[1]])
         draft.appearance[key] = props.copy()
     draft.source_versions.extend(codehistory.transfer(source, draft, ids))
+    if source.scripts:
+        mapping = {("body", i): ("body", dest) for i, dest in bodies.items()}
+        mapping.update({("group", g["id"]): ("group", ids[g["id"]]) for g in source.geometry_groups})
+        draft.scripts.import_from(source.scripts, mapping)
     return by_id
 
 
@@ -544,6 +551,9 @@ def _quarantine(draft, owner, members, clipboard, original, issues, failure):
     draft.sketches = [s for s in draft.sketches if s.get("body_id", 0) not in members]
     draft.features = [f for f in draft.features if f["body_id"] not in members]
     _remove_groups(draft, source)
+    # Pending replay stores geometry only. Keep scripts from unavailable
+    # operands or ShapeSets in the document instead of duplicating on repair.
+    draft.scripts.rescue(script_owners(draft))
     draft.retain_order()
     for key in source.appearance:
         draft.appearance.pop(key)

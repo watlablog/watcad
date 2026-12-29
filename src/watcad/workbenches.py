@@ -16,6 +16,7 @@ class Workbenches:
         self.current = "Part Design"
         self.insert = menus["Insert"]
         self.part_actions = self.insert.actions()
+        self.insert.addActions(w.scripts.actions)
         self.add_child = w._action("New Product", lambda: w.active_product.new_child())
         self.add_child.setIcon(icon("Internal"))
         self.insert_component = w._action("Existing Component…", lambda: w.active_product.insert())
@@ -61,6 +62,7 @@ class Workbenches:
                 self.insert.removeAction(action)
             self.insert.addActions([self.add_child, self.insert_component] if product
                                    else w.simulation_tools.insert if simulation else self.part_actions)
+            self.insert.addActions(w.scripts.actions)
             w.simulation_tools.set_visible(bool(simulation))
             w.part_toolbar.setVisible(part)
             w.appearance.toolbar.setVisible(part)
@@ -78,6 +80,8 @@ class Workbenches:
             action.setChecked(w.history is not None and kind == active)
             action.setEnabled(w.can_switch())
         self.button.setEnabled(w.can_switch())
+        for action in w.scripts.actions:
+            action.setEnabled(w.scripts.can_edit())
         for action in (self.add_child, self.insert_component):
             action.setEnabled(product and w.can_switch())
 

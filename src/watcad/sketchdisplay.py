@@ -119,10 +119,11 @@ class SketchDisplay(QObject):
         self.renderer.DrawOn()
         return actor
 
-    def _visibility(self):
+    def _visibility(self, history=None):
         # History owns immutable document revisions. Keep visibility beside
         # them so a view change never dirties the part or adds an undo step.
-        history = self.window.history
+        if history is None:
+            history = self.window.history
         if self._history is not history:
             self._history = history
             self._states.clear()
@@ -153,6 +154,12 @@ class SketchDisplay(QObject):
 
     def sync_visibility(self):
         self.visible = self._visibility()
+
+    def preserve_visibility(self, history):
+        """Carry view-only visibility across a script edit, even on another tab."""
+        visible = self.visible
+        self.visible = self._visibility(history)
+        self.visible.update(visible)
 
     def refresh(self):
         """Rebuild after a snapshot swap. A preview can move support frames,

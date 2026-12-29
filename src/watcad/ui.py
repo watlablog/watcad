@@ -137,6 +137,7 @@ class ViewerWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.units)
         self.files = PartFiles(self)
         self.model_bridge = ModelBridge(self)
+        self.script_editor = None
         self._make_chrome()
         self._command_selection = ()
         self.appearance = AppearanceController(self)
@@ -404,6 +405,10 @@ class ViewerWindow(QMainWindow):
         menus["Tools"].addAction(self.properties_action)
         self.console_action = self._action("Python Console", self.model_bridge.show_console)
         menus["Tools"].addAction(self.console_action)
+        self.script_action = self._action("Python Script Editor", self.show_script_editor)
+        menus["Tools"].addAction(self.script_action)
+        from .pyscript.controller import ScriptController
+        self.scripts = ScriptController(self)
         menus["Help"].addAction(self.samples_action)
         menus["Help"].addAction(self._action("Navigation", lambda: QMessageBox.information(
             self, "Navigation", "Select multiple objects with Ctrl or Command + click. Click again with the same key to remove one.\n"
@@ -626,6 +631,8 @@ class ViewerWindow(QMainWindow):
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
         self.simulation_tools.refresh()
+        if getattr(self, "script_editor", None):
+            self.script_editor.refresh_folder()
         if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel, GeometryPanel)):
             self.panel.set_busy(busy)
 
@@ -911,6 +918,32 @@ class ViewerWindow(QMainWindow):
 
     def update_title(self):
         self.manager.update_titles()
+        if self.script_editor:
+            self.scripts.sync()
+            self.script_editor.refresh_folder()
+
+    def show_script_editor(self):
+        if editor := self.ensure_script_editor():
+            editor.present()
+
+    def ensure_script_editor(self):
+        if self.script_editor is None:
+            from .pyscript.editor import ScriptEditor
+            try:
+                self.script_editor = ScriptEditor(self)
+                self.script_editor.pendingChanged.connect(self.manager.update_titles)
+            except OSError as error:
+                QMessageBox.warning(self, "Python Script Editor", str(error))
+                return
+        return self.script_editor
+
+    def confirm_script_exit(self, *, discard_bound=False):
+        if self.script_editor:
+            if not self.script_editor.confirm_exit(discard_bound=discard_bound):
+                return False
+            self.script_editor.deleteLater()
+            self.script_editor = None
+        return True
 
     def _prompt(self):
         self.appearance.refresh()
@@ -1182,7 +1215,9 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
-        if kind == "geometry":
+        if kind == "script":
+            self.scripts.open(identifier)
+        elif kind == "geometry":
             self.start_geometry(self.history.document.geometry(identifier)["kind"], identifier)
         elif kind == "material":
             edit_material(self)
@@ -1695,6 +1730,8 @@ class ViewerWindow(QMainWindow):
     def undo(self):
         if self.busy or not self.history:
             return
+        if vars(self).get("scripts") and self.scripts.history_step(False):
+            return
         if self.active_simulation:
             return self.active_simulation.history_step(False)
         if self.active_product:
@@ -1716,6 +1753,8 @@ class ViewerWindow(QMainWindow):
 
     def redo(self):
         if self.busy or not self.history:
+            return
+        if vars(self).get("scripts") and self.scripts.history_step(True):
             return
         if self.active_simulation:
             return self.active_simulation.history_step(True)
@@ -1823,6 +1862,8 @@ class ViewerWindow(QMainWindow):
         self.part_tree.set_visibility([("body", body_id)])
 
     def delete_selected(self):
+        if vars(self).get("scripts") and self.scripts.selected():
+            return self.scripts.delete()
         if self.active_simulation:
             return self.active_simulation.delete()
         if self.active_product:
@@ -1939,6 +1980,8 @@ class ViewerWindow(QMainWindow):
         dialog.open()
 
     def properties(self, body_id=None):
+        if body_id is None and vars(self).get("scripts") and self.scripts.selected():
+            return self.scripts.properties()
         if self.active_simulation:
             return self.active_simulation.edit()
         if self.active_product:
@@ -2003,6 +2046,11 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
+        # Stop first. A retry after the worker exits must not repeat a CAD
+        # prompt or discard a pending edit if the user chooses Keep Running.
+        if self.script_editor and not self.script_editor.stop_for_exit():
+            event.ignore()
+            return
         if self.active_simulation and self.active_simulation.editor:
             self.active_simulation.editor.reject()
         if self.material_dialog:

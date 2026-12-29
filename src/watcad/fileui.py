@@ -179,11 +179,46 @@ class PartFiles:
             w.escape()
         return self._close(list(w.documents), exiting=exiting)
 
+    def _pending_script(self, keys):
+        """Identify the exact draft covered by a close decision, including hidden editors."""
+        w = self.window
+        scripts = vars(w).get("scripts")
+        owner = scripts.pending_owner() if scripts else None
+        if owner is None:
+            return None
+        for key in keys:
+            ws = w.documents[key]
+            if owner is ws.history or (ws.simulation and owner is ws.simulation.doc):
+                editor = w.script_editor
+                binding = editor.binding
+                # Activating a background tab can refresh the displayed path
+                # without changing the draft covered by the close decision.
+                return key, owner, binding.uid, binding.parent, binding.name, editor.code.toPlainText()
+        return None
+
     def _close(self, keys, *, exiting):
         """Do not remove any view until every requested save has succeeded."""
         w = self.window
-        if not keys:
+        reviewed = self._pending_script(keys)
+        to_save = []
+
+        def remove(closed):
+            # Resolve the editor after any asynchronous saves but before
+            # losing tabs. File > Close All never touches temporary scripts.
+            pending = self._pending_script(closed)
+            if pending and (pending != reviewed or pending[0] in to_save):
+                w.statusBar().showMessage("Python script changed while saving. Review it before closing.", 6000)
+                return False
+            if exiting:
+                allowed = w.confirm_script_exit(discard_bound=True) if pending else w.confirm_script_exit()
+                if not allowed:
+                    return False
+            if closed:
+                w.remove_documents(closed)
             return True
+
+        if not keys:
+            return remove(keys)
         if len(keys) > 1 and not self._discard_draft():
             return False
         dirty = [key for key in keys if w.documents[key].dirty]
@@ -200,11 +235,8 @@ class PartFiles:
             if w.panel is not None or w.state == "AwaitSupport":
                 w.cancel_command()
             to_save = dirty if answer == BUTTON.Save else []
-        else:
-            to_save = []
         if not to_save:
-            w.remove_documents(keys)
-            return True
+            return remove(keys)
 
         closing_all = set(keys) == set(w.documents)
 
@@ -220,8 +252,7 @@ class PartFiles:
             key = next(remaining, None)
             if key is None:
                 # Saving a Product can reopen a previously closed, unsaved Part.
-                w.remove_documents(list(w.documents) if closing_all else keys)
-                if exiting:
+                if remove(list(w.documents) if closing_all else keys) and exiting:
                     w.close()
                 return
             if not w.documents[key].dirty:
@@ -589,6 +620,12 @@ class PartFiles:
                     if not self.confirm_replace(plan.destination(key)):
                         self._finish()
                         return
+            # Only apply the editor after the user has confirmed the final
+            # save set, including automatic references. Never run the code.
+            scripts = vars(w).get("scripts")
+            if scripts and not scripts.flush(*(plan.entries[key].source for key in expected)):
+                self._finish("Save cancelled. The Python script could not be applied.")
+                return
             w.statusBar().showMessage(f"Saving {len(expected)} document(s)…")
             self._run(saved, execute, plan, expected)
 

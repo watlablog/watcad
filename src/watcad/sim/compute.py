@@ -20,7 +20,7 @@ def _snapshot(history, path):
     view = dict(active_body=0, hidden_bodies=[], visible_sketches=[], style="edges",
                 position=[0, 0, 200], focal_point=[0, 0, 0], up=[0, 1, 0],
                 parallel_scale=100, rotation_center=[0, 0, 0])
-    record = prepare_save(history, history.session.path or path, view)
+    record = prepare_save(history, history.session.path or path, view, include_scripts=False)
     write_part(path, record, None)
 
 

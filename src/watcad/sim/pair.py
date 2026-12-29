@@ -30,6 +30,8 @@ def stage_sim(temp, doc, part_path, source, uid):
     restored, link = read_sim(temp, snapshot=False)
     if restored.document_id != uid or link != part_path or restored.source != source:
         raise ValueError("The simulation reference could not be verified.")
+    if restored.scripts != doc.scripts:
+        raise ValueError("The simulation Python Scripts could not be verified.")
     with temp.open("rb") as stream:
         os.fsync(stream.fileno())
     return storage.FileStamp(uid, restored.save_revision, _digest(temp))

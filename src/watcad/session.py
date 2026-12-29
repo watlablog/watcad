@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from . import __version__, materials
+from .pyscript.library import ScriptLibrary, owners as script_owners
 
 if TYPE_CHECKING:
     from .storage import FileStamp
@@ -122,8 +123,8 @@ class DocumentSession:
                 sid = sketch["id"]
                 self.sketch_next[sid] = max(self.sketch_next.get(sid, 1), sketch["next"])
 
-    def record(self, action, previous, current, revision=None):
-        targets, changed = _changes(previous, current)
+    def record(self, action, previous, current, revision=None, *, scripts_only=False):
+        targets, changed = ([], False) if scripts_only else _changes(previous, current)
         if revision is None:
             # A caller using a stale clone instead of History.draft() must
             # never silently retarget a reference to a different object.
@@ -142,7 +143,12 @@ class DocumentSession:
             "operation_id": _id(), "at": _now(), "actor": "user", "action": action,
             "before": self.model_revision, "after": revision, "targets": targets,
         }
-        if action == "commit" and current.source_versions:
+        # Keep code out of the operation log, including for deleted scripts.
+        old, new = previous.scripts.items, current.scripts.items
+        touched = sorted(uid for uid in old.keys() | new.keys() if old.get(uid) != new.get(uid))
+        if touched:
+            operation["script_ids"] = touched
+        if not scripts_only and action == "commit" and current.source_versions:
             known = {(s["source_id"], s["version"]) for s in previous.source_versions}
             added = [[s["source_id"], s["version"]] for s in current.source_versions
                      if (s["source_id"], s["version"]) not in known]
@@ -300,7 +306,7 @@ def _schema_version(model, operations, validation):
     return 2 if _requires_v2(model, operations) else 1
 
 
-def prepare_save(history, path: Path, view_state: dict):
+def prepare_save(history, path: Path, view_state: dict, *, include_scripts=True):
     """Capture a proposed save. Cancellation or I/O failure leaves the session intact."""
     from .partcodec import encode_document, replay_signature, uses_extended_points, verification
     session = history.session
@@ -320,7 +326,16 @@ def prepare_save(history, path: Path, view_state: dict):
     if history.document.geometry_groups:
         view_state = dict(view_state, work_kind=history.work_object[0])
     validation = verification(history.snapshot, sharp_only=not uses_extended_points(history.document))
-    version = _schema_version(model, session.operations, validation)
+    scripts = history.document.scripts if include_scripts else None
+    operations = list(session.operations)
+    if scripts:
+        scripts.validate(script_owners(history.document))
+        version = 12
+    else:
+        # Keep the old file format for script-free Parts and simulation inputs.
+        operations = [{k: v for k, v in op.items() if k != "script_ids"} if "script_ids" in op else op
+                      for op in operations]
+        version = _schema_version(model, operations, validation)
     if version >= 3:
         validation["replay"] = replay_signature(history.document)
     return {
@@ -333,8 +348,9 @@ def prepare_save(history, path: Path, view_state: dict):
                            "sketch_next": [[k, v] for k, v in sorted(session.sketch_next.items())]},
         },
         "model": model, "appearance": appearance, "view_state": view_state,
-        "operations": list(session.operations), "validation": validation,
+        "operations": operations, "validation": validation,
         **({"solids": dict(history.document.solids)} if version >= 2 else {}),
+        **({"scripts": scripts.copy()} if scripts else {}),
     }
 
 
@@ -394,6 +410,9 @@ def _validate_record(record):
             or info["angles"] != "degrees" or info["coordinates"] != "right-handed"
             or not all(isinstance(info[k], str) and info[k] for k in ("kernel_commit", "app_version"))):
         raise ValueError("Unsupported Part metadata, units or coordinate system.")
+    if (("scripts" in record) != (info["schema_version"] >= 12)
+            or "scripts" in record and (not isinstance(record["scripts"], ScriptLibrary) or not record["scripts"])):
+        raise ValueError("Invalid Python Scripts section in Part.")
     allocation = info["allocation"]
     limit, pairs = allocation["next_id"], allocation["sketch_next"]
     if (type(limit) is not int or not 1 <= record["model"]["next_id"] <= limit <= MAX_COUNTER
@@ -422,6 +441,11 @@ def _validate_record(record):
             raise ValueError("Invalid change history.")
         ids.add(op["operation_id"])
         previous = op["after"]
+        if "script_ids" in op:
+            touched = op["script_ids"]
+            if (info["schema_version"] < 12 or not isinstance(touched, list) or not touched
+                    or not all(_valid_id(uid) for uid in touched) or touched != sorted(set(touched))):
+                raise ValueError("Invalid Python Scripts operation.")
         if "source_versions" in op:
             links = op["source_versions"]
             if op["action"] != "commit" or not isinstance(links, list) or not links:
