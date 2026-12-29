@@ -53,7 +53,7 @@
 2. プロパティを閉じて **File → Save As…** を選び、[P01](../manual/tutorial.md) の `Plate.watPart` と同じ作業フォルダに `Bolt.watPart` として保存します。
 3. **File → Close** で閉じ、**File → Open…** で保存した部品を開きます。**Pad.2** をダブルクリックして **Length** が `4` なら **Cancel** で戻ります。
 
-部品が2つそろったら [A01 の組立を始める](product-bolted-plate.md#組立を始める) に進めます。見本は **Help → Samples → Parts → Simple Bolt** にあります。
+板とボルトのタブを開いている方は [A01 の組立手順](product-bolted-plate.md#組立を始める) に沿って両方をコピーして使えます。すでにタブを閉じた方は [保存済みファイルから挿入](product-bolted-plate.md#保存済みファイルから挿入する) できます。見本は **Help → Samples → Parts → Simple Bolt** で開けます。
 
 ## 困ったとき
 

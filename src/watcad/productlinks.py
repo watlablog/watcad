@@ -159,10 +159,17 @@ class Catalog:
             h = tab.history
             key = history_key(h)
             if hasattr(h.document, "nodes"):
+                inherited = False
                 for child in external_nodes(h.document):
                     source = child["path"] or link_key(child)
                     if source in tabs:
                         queue.add(source)
+                    elif (not inherited and source not in self.current and source not in self.failed
+                          and source in tab.catalog.current):
+                        # An unsaved Product has no path for the file worker to follow.
+                        # A newly added child may itself have closed descendants.
+                        self._inherit(tab.catalog.branch(h.document))
+                        inherited = True
                     elif not child["path"] and source in tab.catalog.current:
                         self.register(tab.catalog.current[source])
             old = self.current.get(name)
@@ -190,6 +197,62 @@ class Catalog:
         for node in external_nodes(doc):
             if not node["path"] and node["document_id"] in self.saved_paths:
                 node["path"] = self.saved_paths[node["document_id"]]
+
+    def _dependencies(self, doc):
+        """Walk both the applied revisions and those that the next Update would use."""
+        pending, visited = [doc], set()
+        while pending:
+            model = pending.pop()
+            if id(model) in visited:
+                continue
+            visited.add(id(model))
+            for node in external_nodes(model):
+                key = link_key(node)
+                current = self.current.get(node["path"] or key)
+                if current is None or history_key(current.history) != key:
+                    yield key, None, None
+                    continue
+                applied = self.versions.get((key, node["revision"]), current)
+                yield key, current, applied
+                if node["kind"] == "Product":
+                    pending.extend(ref.history.document for ref in (current, applied)
+                                   if hasattr(ref.history.document, "nodes"))
+
+    def branch(self, doc):
+        """Carry only reachable sources, sharing immutable snapshots across occurrences."""
+        result = Catalog()
+        for key, current, applied in self._dependencies(doc):
+            if current:
+                result.register(current)
+                result.versions[key, applied.history.session.model_revision] = applied
+            elif key[1] in self.failed:
+                result.failed[key[1]] = self.failed[key[1]]
+        return result
+
+    def _inherit(self, links):
+        for name, ref in links.current.items():
+            if name not in self.current and name not in self.failed:
+                self.register(ref)
+        for version, ref in links.versions.items():
+            self.versions.setdefault(version, ref)
+
+    def bind_first_save(self, history):
+        """Bind closed subassemblies as well as direct links, without editing shared copies."""
+        uid, path = history_key(history)
+        self.saved_paths[uid] = path
+        old = self.current.get((uid, ""))
+        if old is None:
+            return
+        self.register(Reference.capture(history, old.view))
+        for ref in list(self.current.values()):
+            doc = ref.history.document
+            if not hasattr(doc, "nodes") or not any(link_key(n) == (uid, "") for n in external_nodes(doc)):
+                continue
+            updated = ref.editable()
+            self.normalize(updated.document)
+            updated.initial = updated.initial.clone()
+            self.normalize(updated.initial)
+            self.register(Reference(updated, ref.view, ref.stamp))
 
     def resolve(self, doc, root_id, *, update=False, latest=False):
         from .assembly import compose, IDENTITY, world_poses
@@ -265,3 +328,51 @@ class Catalog:
                                     for t in c["targets"]):
                 result.errors[c["id"]] = "A component of this constraint is missing."
         return result
+
+
+@dataclass
+class ProductClipboard:
+    """An assembly reference plus the models needed if the original tabs close."""
+    root: Reference
+    links: Catalog
+
+    @classmethod
+    def capture(cls, history, catalog, view=None):
+        return cls(Reference.capture(history, view), catalog.branch(history.document))
+
+    def bind_first_save(self, history):
+        if history_key(self.root.history) == (history.session.document_id, ""):
+            self.root = Reference.capture(history, self.root.view)
+        else:
+            self.links.bind_first_save(history)
+            self.links.normalize(self.root.history.document)
+
+    def stage(self, target, destination_id, documents):
+        """Check links in a private catalog before committing a single new occurrence."""
+        key = history_key(self.root.history)
+        if key[0] == destination_id:
+            raise ValueError("A Product cannot reference itself.")
+        # A tab may have been edited since Copy. Save As creates a different key.
+        documents = tuple(documents)
+        source = next((ws for ws in documents if history_key(ws.history) == key), None)
+        clip = self.capture(source.history, source.catalog, self.root.view) if source else self
+        staged = copy(target)
+        staged.current = target.current.copy()
+        staged.versions = target.versions.copy()
+        staged.failed = target.failed.copy()
+        staged.saved_paths = target.saved_paths.copy()
+        staged._inherit(clip.links)
+        name = key[1] or key
+        if name not in staged.current:
+            staged.register(clip.root)
+        staged.watch(documents)
+        root = staged.current[name]
+        if history_key(root.history) != key or (
+                name in target.current and history_key(target.current[name].history) != key):
+            raise ValueError("The Product at this path has a different document ID. Use Relink first.")
+        for (uid, _), current, _applied in staged._dependencies(root.history.document):
+            if uid == destination_id:
+                raise ValueError("Circular Product reference.")
+            if current is None:
+                raise ValueError("A component is missing or its document ID changed. Use Relink in the source Product.")
+        return staged, root

@@ -2,7 +2,10 @@
 
 # Assembly Design で部品を組み立てる
 
-**1 枚のプレートに同じボルトを 4 本取り付けます。** 用意する部品ファイルは 2 つです。組立の中で同じ部品を何度も使えます。個々の配置を「インスタンス」と呼びます。
+**1 枚のプレートに同じボルトを 4 本取り付けます。** 開いている Part や Product のツリー最上段をコピーし、別の Product に貼り付けると、部品や組立をそのまま配置できます。個々の配置を「インスタンス」と呼びます。
+
+- [初めての組立 ｜ Bolted Plate](../tutorials/product-bolted-plate.md)　サンプルの 2 部品を開くところから画像で案内します。
+- [保存済みファイルから挿入する](../tutorials/product-bolted-plate.md#保存済みファイルから挿入する)　手元のファイルを選ぶには `Insert > Existing Component…` を使います。
 
 ![4 穴プレートと簡易ボルトの組立画面](images/assembly.png)
 
@@ -13,8 +16,8 @@
 ## プレートを固定する
 
 1. `Help > Samples` の **Parts** から **Four-Hole Plate** と **Simple Bolt** を順に開きます。ファイルから始める場合は `File > Open…` で **Plate.watPart** と **Bolt.watPart** を開きます。
-2. プレートのツリーで**最上段の部品名**を選び、**⌘C** を押します。`PartBody` を選ぶと [Body のコピー](body-copy.md) になります。
-3. `File > New Product` を選びます。ツリーには **Product** が 1 行だけあります。**⌘V** でプレートを配置します。`Plate (Plate.1)` の括弧の中が、この組立でのインスタンス名です。
+2. `File > New Product` を選びます。ツリーには **Product** が 1 行だけあります。
+3. 板のタブでツリー最上段の **Plate** をクリックして **⌘C** を押します。組立タブに戻り、**Product** を選んで **⌘V** を押します。`Plate (Plate.1)` の括弧の中が、この組立でのインスタンス名です。`PartBody` を選んでコピーすると [Body のコピー](body-copy.md) になります。
 4. **Plate.1** を選び、右側の <img src="../assets/icons/assembly-fix.png" alt="" width="24"> **Fix** を押します。先に Fix を押してからツリーの行か 3D 画面の部品をクリックしても指定できます。`Constraints` の下に `Fix.1` が入ります。
 5. 画面下部の <img src="../assets/icons/assembly-update.png" alt="" width="24"> **Update** を押します。以降、プレートを基準にしてボルトを動かせます。
 
@@ -22,12 +25,12 @@
 
 ## ボルトの軸と座面を合わせる
 
-1. **Bolt.watPart** のタブで最上段の部品名を選び、**⌘C**。組立のタブに戻り、**Product** を選んで **⌘V** で 1 本だけ貼り付けます。
-2. 貼り付けたボルトを選び、右側の <img src="../assets/icons/assembly-manipulation.png" alt="" width="24"> **Manipulation** を開きます。`Motion` を `Translate X` にして **−18 mm** 移動し、`OK`。プレートと離すと、ボルトの細い軸と頭の裏面を選びやすくなります。画面から外れたら `Fit All` を押します。
+1. ボルトのタブでツリー最上段の **Bolt** をクリックして **⌘C** を押します。組立タブに戻り、**Product** を選んで **⌘V** を 1 回押します。
+2. **Bolt.1** を選び、右側の <img src="../assets/icons/assembly-manipulation.png" alt="" width="24"> **Manipulation** を開きます。`Motion` で `Rotate about X` を選んで **180°** 回転し、軸を下に向けます。同じパネルで `Translate X` を **−18 mm**、次に `Translate Z` を **24 mm** にして `OK` を押します。板と離すと、軸の側面と頭の裏面を選びやすくなります。
 3. <img src="../assets/icons/assembly-coincidence.png" alt="" width="24"> **Coincidence** を開きます。プレートの穴の**内側の円筒面**とボルトの**細い軸の円筒面**を選び、`OK`。2 つの中心軸を一致させます。まだ Update を押さずに次に進みます。
 4. <img src="../assets/icons/assembly-contact.png" alt="" width="24"> **Contact** を開きます。プレートの**上面**と、ボルトの**頭の裏のドーナツ状の平面**を選び、`OK`。選びづらいときはビューを回転し、下部の選択モードを `Face` にします。
 5. **Update** を押します。ボルトの軸が穴に入り、頭がプレートの上面に着きます。ボルトを右クリックし、`Properties` の `Degrees of freedom` を確認します。**1** はボルトが自分の軸の周りに回れる状態です。
-6. 残る 3 本は、同じボルトを **⌘V** で 1 本ずつ追加し、別の穴に対して手順 2〜5 を繰り返します。`File > Save As…` で自分の `.watProduct` に保存します。
+6. 残る 3 本は、**Product** を選んで **⌘V** を押すたびに 1 本ずつ追加できます。追加したボルトごとに別の穴で手順 2〜5 を繰り返します。`File > Save` で[部品と組立を保存](../tutorials/product-bolted-plate.md#保存して開き直す)します。
 
 軸回りの向きまで決めるには、ツリーでプレートとボルトを展開し、**Angle** で両方の `YZ plane` を選びます。例えば **30°** にして `OK`、`Update` の順に押すと、残る自由度は **0** になります。
 
@@ -56,6 +59,7 @@
 
 | 目的 | 操作 |
 |---|---|
+| 開いている組立を別の組立に配置する | コピー元のツリー最上段で **⌘C**。貼り付け先の Product を選んで **⌘V**。元の組立を参照する子 Product として配置されます。 |
 | 組立の中に階層を作る | 親を選択し `Insert > New Product`。同じファイル内に子 Product ができます。`Rename…` で名前を付けます。 |
 | 保存済みの部品や組立を使う | `Insert > Existing Component…` で `.watPart` や `.watProduct` を指定します。別ファイルの組立は親からは一体として動きます。 |
 | 子 Product の中で拘束を作る | 内部の子 Product をダブルクリック、または右クリックして `Define In Work Object`。青い下線の付いた行が作業対象です。上の階層へ戻るときは親をダブルクリックします。 |

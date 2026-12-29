@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from . import productfile, samples
 from .product import ProductHistory
-from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
+from .productlinks import Catalog, ProductClipboard, Reference, external_nodes, history_key, link_key
 from .session import mark_saved
 from .saveplan import DocumentGraph, SavePlan
 from .saveexec import execute, find_conflicts, inspect_plan, redirect_product
@@ -420,18 +420,20 @@ class PartFiles:
         return not ws.history.session.path and isinstance(ws.catalog, samples.SampleCatalog)
 
     def _first_save(self, history):
-        # A new Part keeps its identity on first save. Save As on a previously
+        # A new Part or Product keeps its identity on first save. Save As on a previously
         # saved document deliberately does not redirect any references.
-        uid, name = history_key(history)
+        uid, _ = history_key(history)
         w = self.window
         for ws in w.documents.values():
             if isinstance(ws.history, ProductHistory):
-                ws.catalog.saved_paths[uid] = name
+                ws.catalog.bind_first_save(history)
                 if any(n["document_id"] == uid and not n["path"] for n in external_nodes(ws.history.document)):
                     ws.catalog.register(Reference.capture(history))
                     ws.catalog.normalize(ws.history.document)
         clip = w.body_commands.component
-        if clip and history_key(clip.history) == (uid, ""):
+        if isinstance(clip, ProductClipboard):
+            clip.bind_first_save(history)
+        elif clip and history_key(clip.history) == (uid, ""):
             w.body_commands.component = Reference.capture(history)
 
     def confirm_replace(self, path):

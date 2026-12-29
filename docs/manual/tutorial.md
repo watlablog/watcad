@@ -10,7 +10,7 @@
 
 ![上面図と断面図。各穴の中心は隣の縁から10 mm、直径6 mm](../assets/diagrams/plate.svg)
 
-完成例は **Help → Samples → Parts → Four-Hole Plate** で開けます。ここでは自作した `Plate.watPart` を [A01 のボルト組立](../tutorials/product-bolted-plate.md)にも使います。数値の単位は mm です。
+完成例は **Help → Samples → Parts → Four-Hole Plate** で開けます。自作した `Plate.watPart` も [A01 のボルト組立](../tutorials/product-bolted-plate.md#保存済みファイルから挿入する) に使えます。数値の単位は mm です。
 
 ## 板を作る
 

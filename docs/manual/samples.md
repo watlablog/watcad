@@ -65,13 +65,15 @@
 
 ## 4 穴プレートとボルトを試す
 
-[4穴プレート](tutorial.md) · [簡易ボルト](../tutorials/part-simple-bolt.md) → [4本のボルトを取り付ける](../tutorials/product-bolted-plate.md)
-
-**Products > Bolted Plate** を開くと、プレートの穴とボルトの軸を合わせた結果を確認できます。自分で組み立てるときは、**Parts** から **Four-Hole Plate** と **Simple Bolt** を開き、[組立の手順](assembly.md)に進んでください。プレートは [入門作例](tutorial.md) と同じ 100 × 60 × 10 mm、貫通穴は直径 6 mm です。
+- **自分で組み立てる**　**Parts** から **Four-Hole Plate** と **Simple Bolt** を順に開きます。[A01 の組立手順](../tutorials/product-bolted-plate.md#組立を始める) に沿って、ツリー最上段の **Plate** と **Bolt** をそれぞれコピーし、新しい Product に貼り付けます。
+- **完成例を見る**　**Products > Bolted Plate** で、4 本のボルトを取り付けた組立が開きます。
+- **部品から作る**　[4穴プレート](tutorial.md) と [簡易ボルト](../tutorials/part-simple-bolt.md) を作図し、[保存済みファイルから挿入](../tutorials/product-bolted-plate.md#保存済みファイルから挿入する) できます。
 
 ## 自分のファイルとして保存する
 
-部品単体は **File > Save** で保存先と名前を指定します。組立サンプルの初回は **Save** と **Save As…** のどちらでも、新しいフォルダに組立と付属部品をまとめます。例えば `My Fan.watProduct` と入力すると、選んだ場所に次の構成ができます。
+**Parts** から開いた部品は **File > Save** で保存先と名前を指定します。未保存の部品を新しい Product に貼り付けた場合は、[組立の初回保存時](../tutorials/product-bolted-plate.md#保存して開き直す) に部品の保存先も指定できます。
+
+**Products** から開いた完成例の初回保存では、**Save** と **Save As…** のどちらでも、新しいフォルダに組立と付属部品をまとめます。例えば `My Fan.watProduct` と入力すると、選んだ場所に次の構成ができます。
 
 ```text
 My Fan/

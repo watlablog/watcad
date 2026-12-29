@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
 
 from .assemblyrefs import resolve_target
 from .geometryview import GeometryLayer
-from .productlinks import external_nodes, history_key, link_key
+from .productlinks import ProductClipboard, external_nodes, history_key, link_key
 from .productscene import ProductScene
 from .producttree import ProductTree, item_key
 from .workspace import DocumentWorkspace
@@ -66,7 +66,7 @@ class ProductWorkspace(DocumentWorkspace):
         if self.history.document.pending or self.stale:
             return "Update required. Click Update to solve the assembly."
         if not self.history.document.nodes:
-            return "Paste a Part or choose Insert > Existing Component."
+            return "Paste a Part or Product, or choose Insert > Existing Component."
         return "Select a component or constraint. Double-click a Product to work inside it."
 
     def hint(self, text):
@@ -162,12 +162,14 @@ class ProductWorkspace(DocumentWorkspace):
         self.errors, self.warnings, self.dof = {}, {}, {}
         self.refresh()
 
-    def commit(self, doc):
+    def commit(self, doc, *, catalog=None):
         try:
             self.history.commit(doc)
         except ValueError as exc:
             self.error(exc)
             return False
+        if catalog is not None:
+            self.catalog = catalog
         self.changed()
         return True
 
@@ -196,6 +198,7 @@ class ProductWorkspace(DocumentWorkspace):
         self.scene.select(self.viewport, targets)
         w.selection_label.setText(text)
         w.delete_action.setEnabled(self.deletable())
+        w.body_commands.refresh()
         w.assembly.selection_changed()
         if not w.assembly.busy and not w.busy:
             w._prompt()
@@ -366,7 +369,19 @@ class ProductWorkspace(DocumentWorkspace):
         self.commit(doc)
         self.tree.select([("node", n["id"])])
 
+    def copy_component(self):
+        from .fileui import _capture_view
+        return ProductClipboard.capture(self.history, self.catalog, _capture_view(self))
+
     def paste(self, ref):
+        if isinstance(ref, ProductClipboard):
+            try:
+                catalog, product = ref.stage(self.catalog, self.history.session.document_id,
+                                             self.window.documents.values())
+                self._insert([product], catalog=catalog)
+            except ValueError as exc:
+                self.error(exc)
+            return
         uid, path = history_key(ref.history)
         if not path and uid in self.catalog.saved_paths:
             path = self.catalog.saved_paths[uid]
@@ -376,7 +391,7 @@ class ProductWorkspace(DocumentWorkspace):
         self.catalog.watch(self.window.documents.values())
         self._insert([self.catalog.current.get(path or (uid, path), ref)])
 
-    def _insert(self, references):
+    def _insert(self, references, *, catalog=None):
         draft = self.history.draft()
         parent = self.destination()
         ids = []
@@ -392,19 +407,20 @@ class ProductWorkspace(DocumentWorkspace):
                                   parent, f"{base}.{i}", path=path, document_id=uid,
                                   revision=h.session.model_revision)
             ids.append(node["id"])
-        self._apply_insert(draft, ids)
+        self._apply_insert(draft, ids, catalog=catalog)
 
-    def _apply_insert(self, draft, ids):
+    def _apply_insert(self, draft, ids, *, catalog=None):
         try:
-            candidate = self.catalog.resolve(draft, self.history.session.document_id)
+            candidate = (catalog or self.catalog).resolve(draft, self.history.session.document_id)
             for ident in ids:
-                if candidate.errors.get(ident) == "Circular Product reference.":
-                    raise ValueError(candidate.errors[ident])
+                reason = candidate.errors.get(ident)
+                if reason and (catalog is not None or reason == "Circular Product reference."):
+                    raise ValueError(reason)
         except ValueError as exc:
             self.error(exc)
             return
         first = not self.parts
-        if self.commit(draft):
+        if self.commit(draft, catalog=catalog):
             self.tree.select([("node", i) for i in ids])
             if first:
                 self.viewport.fit()
@@ -502,7 +518,8 @@ class ProductWorkspace(DocumentWorkspace):
                     w.benches.callers[w.active_key] = self.key
             w.files.open_paths([node["path"]], done=opened)
         elif (ref := self.resolved.sources.get((ident, ()))):
-            key = w.add_document(ref.editable(), ref.view)
+            catalog = self.catalog.branch(ref.history.document) if node["kind"] == "Product" else None
+            key = w.add_document(ref.editable(), ref.view, catalog)
             w.benches.callers[key] = self.key
 
     def update_product(self):

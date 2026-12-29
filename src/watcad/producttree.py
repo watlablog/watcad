@@ -262,6 +262,8 @@ class ProductTree(SpecificationTree):
                 menu.addAction("Define In Work Object", lambda: ws.open_node(ident))
                 menu.addAction(ws.window.benches.add_child)
                 menu.addAction(ws.window.benches.insert_component)
+                if ident == "root":
+                    menu.addAction(ws.window.body_commands.copy_action)
                 menu.addAction(ws.window.body_commands.paste_action)
             else:
                 menu.addAction("Open in New Window", lambda: ws.open_node(ident))

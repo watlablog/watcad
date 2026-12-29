@@ -6,6 +6,7 @@
 
 - [WATCAD の導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意)
 - [最初の部品を作る](../manual/tutorial.md)　4穴プレートを作図し、保存した部品を開いて厚さを変えます。
+- [初めての組立](product-bolted-plate.md)　サンプルの板とボルトを開き、ツリーの最上段をコピーして新しい Product に貼り付けます。
 - [片持ち梁を解析する](analysis-cantilever.md)　梁の作図から荷重の設定、たわみと理論値の比較まで進めます。
 - [冷却ファンを組み立てる](product-cooling-fan.md)　4 種類の部品を使い、羽根車だけが回るようにします。
 - [全 14 作例を画像から選ぶ](#サンプルから選ぶ)
@@ -17,7 +18,7 @@
 | やってみたいこと | 白紙から進む順番 | 完成の目安 |
 |---|---|---|
 | 初めての作図 | [P01 プレート](../manual/tutorial.md) | 100 × 60 × 10 mm の板に直径 6 mm の穴が 4 つ |
-| 部品を組み合わせる | [P01 板](../manual/tutorial.md) → [P02 ボルト](part-simple-bolt.md) → [A01 組立](product-bolted-plate.md) | 同じボルトを 4 か所に配置できる |
+| 部品を組み合わせる | [A01 Bolted Plate](product-bolted-plate.md) で同梱の 2 部品を開く | 同じボルトを 4 か所に配置できる |
 | 梁の曲がり方を予想する | [P03 梁](part-cantilever-beam.md) → [S01 曲げ解析](analysis-cantilever.md) | 荷重を半分にしたときのたわみを実測し、式と比べられる |
 | 動く冷却ファンを作る | [P06 ブラケット](part-fan-bracket.md) → [P07 フレーム](part-fan-frame.md) → [P08 羽根車](part-impeller.md) → [P09 ねじ](part-socket-screw.md) → [A02 組立](product-cooling-fan.md) | 羽根車だけを回せる |
 | 穴の縁の応力を調べる | [P04 全板](part-kirsch-plate.md) → [S02 引張](analysis-kirsch.md) → [P05 1/4 板](part-kirsch-quarter.md) → [S03 対称条件と板幅の比較](analysis-kirsch-quarter.md) | 穴のどこに力が集中するかを読み、板幅の影響を説明できる |
@@ -66,8 +67,8 @@
 1. [導入と起動](../../README.md#初回ビルド) を済ませます。
    - [静解析の導入](../../README.md#静解析を試す任意)　自分で解析を実行する場合に追加します。計算済みの結果は GUI だけで開けます。
 2. 作例ごとに作業用フォルダを決めます。組立に使う部品は同じフォルダに保存しておくと選びやすくなります。
-3. 上の画像からページを開きます。白紙からなら部品の作成から、部品を保存済みなら「組立を始める」または「解析を始める」から進めます。
-4. 完成形を先に触ってみたいときだけ、アプリの **Help** → **Samples** を選び、同じ区分・名前の画像をクリックします。開いた文書は独立したコピーです。自作した同名の部品とは別に管理されます。
+3. 上の画像から作例を選びます。[A01](product-bolted-plate.md) は部品の作図を省いて組立から始められます。[P01 板](../manual/tutorial.md) と [P02 ボルト](part-simple-bolt.md) を自作した方は [保存済みファイルを挿入](product-bolted-plate.md#保存済みファイルから挿入する) できます。
+4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Parts** で部品単体、**Products** で組立の完成例、**Analysis** で計算済みの解析を開けます。
 5. 途中で終えるときは **File** → **Save** で保存します。再開時は部品なら `.watPart`、組立なら `.watProduct`、解析なら `.watSim` を **File** → **Open** から開きます。関連部品も手元に残してください。
 
 ### 手順の読み方

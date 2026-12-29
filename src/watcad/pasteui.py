@@ -1,4 +1,4 @@
-"""Part Design clipboard commands shared by all windows in one workbench."""
+"""Clipboard commands shared by Part Design and Assembly Design."""
 
 from html import escape
 
@@ -79,7 +79,9 @@ class BodyCommands:
 
     def _root(self):
         w = self.window
-        return (w.history and w.can_switch() and not w.active_product and not w.part_tree.linked
+        if w.active_product:
+            return w.can_switch() and w.active_product.tree.keys() == [("node", "root")]
+        return (w.history and w.can_switch() and not w.part_tree.linked
                 and list(w.part_tree.keys()) == [("part", None)])
 
     def _element_keys(self):
@@ -103,7 +105,7 @@ class BodyCommands:
                 action.setEnabled(False)
             return
         if self.window.active_product:
-            self.copy_action.setEnabled(False)
+            self.copy_action.setEnabled(self._root())
             self.paste_action.setEnabled(bool(self.component and self.window.can_switch()))
             self.special_action.setEnabled(False)
             return
@@ -139,11 +141,21 @@ class BodyCommands:
 
     def copy(self):
         if self._root():
-            from .productlinks import Reference
-            self.component = Reference.capture(self.window.history)
+            product = self.window.active_product
+            if product:
+                try:
+                    self.component = product.copy_component()
+                except ValueError as exc:
+                    product.error(str(exc))
+                    return
+            else:
+                from .productlinks import Reference
+                self.component = Reference.capture(self.window.history)
             self.clipboard = self.source = self.elements = None
             self.refresh()
-            self.window.statusBar().showMessage("Part copied. Paste into a Product to place an instance.")
+            message = ("Product copied. Paste into another Product to place an instance." if product
+                       else "Part copied. Paste into a Product to place an instance.")
+            self.window.statusBar().showMessage(message)
             return
         if keys := self._element_keys():
             from .elementcopy import capture
