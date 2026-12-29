@@ -11,10 +11,13 @@ pytest.importorskip("PySide6")
 pytest.importorskip("pyvistaqt")
 from PySide6.QtCore import QEvent, QObject, QPointF, Qt
 from PySide6.QtGui import QAction, QMouseEvent
-from PySide6.QtWidgets import QApplication, QToolBar
+from PySide6.QtWidgets import QApplication, QPushButton, QToolBar
 
 from watcad import sketch as sk
+from watcad.constraintchoices import choices
+from watcad.constraintpanel import ConstraintPanel
 from watcad.dimensions import DimensionController
+from watcad.sketchrefs import SketchReferences
 from watcad.sketchtools import GEOMETRY, SketchTools
 from watcad.sketchui import SketchEditor
 
@@ -48,7 +51,7 @@ def editor(app, monkeypatch):
     ed.clear_guides()
     tools = ed.window.sketch_tools = SketchTools(ed.window)
     tools.radius_action = QAction(bar)
-    ed.draw = lambda: tools.sync(ed)
+    ed.draw = lambda sketch=None: tools.sync(ed)
     ed.constraint_panel = Mock()
     ed.constraint_panel.refresh.side_effect = ed.draw
     ed.annotations = ed.feedback = Mock()
@@ -97,14 +100,92 @@ def test_direct_tool_stops_after_single_or_double_click(editor, tool):
     for activate in (lambda b: b.click(), double_click):
         activate(button)
         assert editor.tool == tool and button.property("activeTool")
-        assert editor.repeat == (activate is double_click and tool != "constraints")
+        assert editor.repeat == (activate is double_click)
+        assert button.property("repeat") == editor.repeat
         if tool == "dimension":
             editor.dimensions.preview = {"kind": "length"}
         button.click()
         assert editor.tool == "Select" and not editor.repeat
+        assert not button.property("repeat")
         assert not editor.dimensions.active and not button.property("activeTool")
     if tool == "constraints":
         assert editor.constraint_panel.close_preview.call_count == 2
+
+
+@pytest.fixture
+def constraints(editor):
+    # Keep the real constraint panel under a hidden parent. Evaluate the
+    # small sketch synchronously in place of starting a solver process.
+    editor.view = editor.window.sketch_toolbar
+    editor.projection = SimpleNamespace(edge_on=False)
+    editor.relations = SketchReferences(editor)
+    editor.worker = Mock()
+    editor.worker.check_relations.side_effect = (
+        lambda sketch, refs, wanted, done: done(choices(sketch, refs, wanted), None))
+    editor.constraint_panel = ConstraintPanel(editor)
+    return editor.constraint_panel
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_constraint_commit_resets_targets_and_preview(editor, constraints, repeat):
+    button = editor.window.sketch_tools.constraints
+    refs = [sk.ORIGIN, ("p", editor.sketch["entities"][0]["p1"])]
+    editor.selection.extend(refs)
+    if repeat:
+        double_click(button)
+    else:
+        button.click()
+    assert constraints.refs == refs
+    assert ("Repeat" in editor.prompt()) == repeat
+    constraints.checks["coincident"].click()
+    assert constraints.ok.isEnabled()
+    constraints.ok.click()
+    assert not editor.selection and constraints.preview is None
+    assert editor.sketch["constraints"][0]["kind"] == "coincident"
+    assert editor.repeat == repeat and button.property("repeat") == repeat
+    if repeat:
+        assert editor.tool == "constraints" and not constraints.isHidden()
+        assert not constraints.refs and not constraints.ok.isEnabled()
+        assert not any(check.isChecked() or check.isEnabled() for check in constraints.checks.values())
+        # Re-select the points and remove the relation in a separate transaction.
+        editor.selection.extend(refs)
+        constraints.refresh()
+        assert constraints.checks["coincident"].isChecked()
+        constraints.checks["coincident"].click()
+        constraints.accept()
+        assert not editor.sketch["constraints"] and editor.repeat
+        editor.undo()
+        assert editor.sketch["constraints"][0]["kind"] == "coincident"
+    assert editor.tool == "Select" and constraints.isHidden() and not editor.repeat
+    editor.undo()
+
+
+@pytest.mark.parametrize("stop", ["icon", "escape", "cancel", "switch"])
+def test_exit_repeated_constraints_discards_only_pending_changes(editor, constraints, stop):
+    tools = editor.window.sketch_tools
+    double_click(tools.constraints)
+    line = ("e", editor.sketch["entities"][0]["id"])
+    editor.selection.append(line)
+    constraints.refresh()
+    constraints.checks["horizontal"].click()
+    constraints.accept()
+    editor.selection.append(line)
+    constraints.refresh()
+    constraints.checks["horizontal"].click()
+    assert constraints.ok.isEnabled() and not constraints.preview.sketch["constraints"]
+    if stop == "icon":
+        tools.constraints.click()
+    elif stop == "escape":
+        editor.escape()
+    elif stop == "cancel":
+        next(b for b in constraints.findChildren(QPushButton) if b.text() == "Cancel").click()
+    else:
+        tools.trim.click()
+    assert editor.tool == ("trim" if stop == "switch" else "Select")
+    assert not editor.selection and not editor.repeat and not tools.constraints.property("repeat")
+    assert constraints.isHidden() and constraints.preview is None
+    assert editor.sketch["constraints"][0]["kind"] == "horizontal"
+    editor.undo()
 
 
 def test_numeric_icon_only_closes_input_and_drawing_icon_stops_both(editor):

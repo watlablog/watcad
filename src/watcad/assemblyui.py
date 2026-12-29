@@ -12,12 +12,13 @@ from . import assembly
 from .assemblyicons import icon
 from .assemblyrefs import resolve_target, target_index
 from .assemblyview import ConstraintLayer
-from .chrome import ToolPalette, highlight_tool, single_activation
+from .chrome import RepeatToolPalette, highlight_tool, single_activation
 from .panels import number, panel_button
 from .product import CONSTRAINTS, ROOT
 
 _LOCKS = ("Fix", "Fix Together")
 _ROOT_HINT = "The root product defines the origin. Select a component to fix."
+_FIX_HINT = "Select a component in the tree or on the model to fix it."
 
 
 def _label(ws, target):
@@ -89,7 +90,6 @@ class _Definition(QDialog):
         self.fields = []
         self.modes = []
         self.targets = deepcopy(record["targets"]) if record else []
-        self.setWindowTitle(kind + " Definition")
         self.setWindowIcon(icon(kind))
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -263,6 +263,11 @@ class _Definition(QDialog):
                 error = str(exc)
         self.ok.setEnabled(complete and not error)
         self.error.setText(error)
+        self.prompt()
+        self.controls.draw(ws, ws.scene_doc)
+
+    def prompt(self):
+        self.setWindowTitle(self.kind + " Definition" + (" — Repeat" if self.controls.repeat else ""))
         if self.kind == "Fix Together":
             hint = "Select components to lock together. Pick again to remove a component."
         elif self.kind == "Fix":
@@ -270,30 +275,42 @@ class _Definition(QDialog):
         else:
             hint = f"Select element {self.field + 1} for {self.kind}."
         if self.ok.isEnabled():
-            hint = "Choose OK to define the constraint, then Update to position the assembly."
-        ws.hint(error or hint)
-        self.controls.draw(ws, ws.scene_doc)
+            hint = ("Choose OK to define the constraint and select the next set." if self.controls.repeat else
+                    "Choose OK to define the constraint, then Update to position the assembly.")
+        self.controls.hint(self.error.text() or hint)
 
 
-class _FixPalette(ToolPalette):
+class _FixPalette(RepeatToolPalette):
     """Show the active lock for cancellation, then return to Fix when idle."""
 
     def _choose(self, action):
         self.hide()
+
+    def _can_repeat(self, action):
+        controls = self.window_owner.assembly
+        return action.isEnabled() and controls.kind in (None, action.data()) and not controls.editing
+
+    def _repeat(self, action):
+        self.hide()
+        self.window_owner.assembly.start(action.data(), repeat=True)
 
 
 class AssemblyControls:
     def __init__(self, window):
         self.window = window
         self.kind = self.editing = self.parent_id = self.panel = None
+        self.repeat = False
         self.original = []
         self.toolbar = bar = QToolBar("Assembly Design", window)
         bar.setMovable(False)
         bar.setIconSize(QSize(26, 26))
-        bar.setStyleSheet('QToolButton[activeTool="true"] {background:#ffb553; border:1px solid #965014;}')
+        bar.setStyleSheet("""
+            QToolButton[activeTool="true"] {background:#ffb553; border:1px solid #965014;}
+            QToolButton[repeat="true"] {background:#ff9d24; border:2px solid #924000;}
+        """)
         window.addToolBar(Qt.ToolBarArea.RightToolBarArea, bar)
         self.actions = {}
-        self.palette = _FixPalette(bar, "AssemblyFixPalette", "Fix")
+        self.palette = _FixPalette(window, bar, "AssemblyFixPalette", "Fix")
         for kind in (*CONSTRAINTS, "Manipulation"):
             action = self.actions[kind] = QAction(icon(kind), kind, window)
             action.setData(kind)
@@ -306,7 +323,10 @@ class AssemblyControls:
                 bar.addAction(action)
                 button = bar.widgetForAction(action)
                 button.setAccessibleName(kind)
-                single_activation(button)
+                if kind in CONSTRAINTS:
+                    single_activation(button, on_double_click=lambda k=kind: self.start(k, repeat=True))
+                else:
+                    single_activation(button)
             action.triggered.connect(lambda _, k=kind: self.start(k))
         self.update_button = QToolButton(window)
         self.update_button.setIconSize(QSize(24, 24))
@@ -341,12 +361,13 @@ class AssemblyControls:
     def refresh(self):
         ws = self.ws
         enabled = bool(ws and not self.window.busy)
-        self.palette.sync(self.kind)
+        self.palette.sync(self.kind, self.repeat)
         self.palette.opener.setEnabled(enabled and (not self.busy or self.kind in _LOCKS))
         for key, action in self.actions.items():
             action.setEnabled(enabled and (not self.busy or key == self.kind))
             if key not in _LOCKS:
-                highlight_tool(self.toolbar.widgetForAction(action), key == self.kind)
+                highlight_tool(self.toolbar.widgetForAction(action), key == self.kind,
+                               self.repeat and key == self.kind)
         problem = bool(ws and ws.errors)
         pending = bool(ws and (ws.history.document.pending or getattr(ws, "stale", ()) or problem))
         self.update_button.setEnabled(enabled and not self.busy)
@@ -382,25 +403,42 @@ class AssemblyControls:
             c = self.ws.history.document.constraint(constraint_id)
             self.start(c["kind"], c)
 
-    def start(self, kind, record=None):
+    def hint(self, message):
+        if self.repeat:
+            message = f"Repeat · {message} Press Esc or click {self.kind} to finish."
+        self.ws.hint(message)
+
+    def start(self, kind, record=None, *, repeat=False):
+        repeat = repeat and kind in CONSTRAINTS and record is None
         if self.busy:
-            if kind == self.kind:
+            if kind != self.kind:
+                return
+            if not repeat:
                 self.cancel()
+            elif not self.editing:
+                # The first click already consumed any preselection.
+                self.repeat = True
+                self.refresh()
+                if self.panel:
+                    self.panel.prompt()
+                else:
+                    self.hint(_FIX_HINT)
             return
         ws = self.ws
         if not ws or self.window.busy:
             return
         self.kind = kind
+        self.repeat = repeat
         self.editing = record["id"] if record else None
         self.parent_id = record["parent"] if record else ws.history.active_id
         self.original = deepcopy(ws.selection)
         self._sync()
         if kind == "Fix" and not record:
-            ws.hint("Select a component in the tree or on the model to fix it.")
+            self.hint(_FIX_HINT)
             if len(self.original) == 1:
                 self.pick(self.original[0])
             elif not self.original and hasattr(ws, "tree") and ws.tree.keys() == [("node", ROOT)]:
-                ws.hint(_ROOT_HINT)
+                self.hint(_ROOT_HINT)
             return
         if kind == "Manipulation":
             from .assemblymove import Manipulation
@@ -441,7 +479,7 @@ class AssemblyControls:
         except ValueError as exc:
             if self.panel:
                 self.panel.error.setText(str(exc))
-            self.ws.hint(str(exc))
+            self.hint(str(exc))
         return True
 
     def definition(self, targets, options):
@@ -477,10 +515,23 @@ class AssemblyControls:
 
     def cancel(self):
         if self.busy:
+            self.palette.click_time.invalidate()
             self._finish(None)
 
     def _finish(self, draft):
         ws = self.ws
+        if self.repeat and draft is not None and ws:
+            # One undo step per definition. Only the unfinished set can be
+            # cancelled, so never restore a previously committed selection.
+            if not ws.commit(draft):
+                return
+            self.original = []
+            if self.panel:
+                self.panel.clear()
+            else:
+                self.hint(_FIX_HINT)
+            self.refresh()
+            return
         moved = self.manipulating
         if self.panel:
             if moved:
@@ -488,6 +539,7 @@ class AssemblyControls:
             self.panel.hide()
             self.panel.deleteLater()
         self.kind = self.editing = self.parent_id = self.panel = None
+        self.repeat = False
         if ws:
             if draft is not None:
                 ws.commit(draft)

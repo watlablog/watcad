@@ -36,6 +36,7 @@ class ProductWorkspace(DocumentWorkspace):
         self.tree.bind(self)
         view.installEventFilter(w)
         view.installEventFilter(self)
+        view.installEventFilter(w.assembly.palette)
         self.preselection = view.preselection = self
         view.hidden_planes.update(("XY", "YZ", "ZX"))
         view.render_window.SetNumberOfLayers(max(3, view.render_window.GetNumberOfLayers()))
@@ -54,6 +55,7 @@ class ProductWorkspace(DocumentWorkspace):
         self.notice = bar.diagnostic, bar.error, not bar.isHidden()
 
     def dispose(self):
+        self.viewport.removeEventFilter(self.window.assembly.palette)
         self.viewport.removeEventFilter(self.window)
         self.viewport.dispose()
         self.viewport.deleteLater()

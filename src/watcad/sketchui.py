@@ -236,8 +236,8 @@ class SketchEditor(QObject):
         if self.dimensions.active:
             return self.dimensions.prompt()
         if self.tool == "constraints":
-            return self.constraint_panel.prompt()
-        if self.tool in DIMENSIONS:
+            text = self.constraint_panel.prompt()
+        elif self.tool in DIMENSIONS:
             required = 1 if self.tool == "dimension" else sk.constraint_count(self.tool)
             count = len([r for r in self.selection if r[0] != "c"])
             if self.tool == "dimension" and count:

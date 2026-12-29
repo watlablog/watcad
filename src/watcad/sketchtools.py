@@ -1,10 +1,10 @@
 """Sketcher toolbar and repeatable commands in horizontal icon palettes."""
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QSettings, Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QActionGroup
-from PySide6.QtWidgets import QApplication, QCheckBox, QToolButton
+from PySide6.QtWidgets import QCheckBox, QToolButton
 
-from .chrome import ToolPalette, highlight_tool, single_activation, tool_icon
+from .chrome import RepeatToolPalette, highlight_tool, single_activation, tool_icon
 from .sketchui import DIMENSIONS, SketchEditor
 
 
@@ -42,7 +42,8 @@ def _activate(window, tool, *, repeat=False):
 class SketchButton(QToolButton):
     def __init__(self, bar, name, title, repeat=None):
         super().__init__(bar)
-        self.repeat_action = repeat
+        if repeat:
+            single_activation(self, on_double_click=repeat)
         self.setObjectName(name)
         self.setIcon(tool_icon(name))
         self.setIconSize(bar.iconSize())
@@ -51,23 +52,12 @@ class SketchButton(QToolButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         bar.addWidget(self)
 
-    def mouseDoubleClickEvent(self, event):
-        if self.repeat_action and event.button() == Qt.MouseButton.LeftButton:
-            self.setDown(False)
-            self.repeat_action()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
 
-
-class SketchPalette(ToolPalette):
+class SketchPalette(RepeatToolPalette):
     """Start immediately and upgrade a double click to continuous drawing."""
 
     def __init__(self, window, title, entries):
-        super().__init__(window.sketch_toolbar, title + "Palette", title)
-        self.window_owner = window
-        self.click_time = QElapsedTimer()
-        self.consume_release = False
+        super().__init__(window, window.sketch_toolbar, title + "Palette", title)
         for key, label in entries.items():
             action = QAction(tool_icon(key.title()), label, self)
             action.setData(key)
@@ -75,52 +65,14 @@ class SketchPalette(ToolPalette):
             self.add_command(action)
             action.triggered.connect(lambda checked=False, k=key: _activate(window, k))
 
+    def _can_repeat(self, action):
+        # A first click on the already active tool returned to Select.
+        editor = self.window_owner.panel
+        return isinstance(editor, SketchEditor) and editor.tool in ("Select", action.data())
+
     def _repeat(self, action):
-        self.click_time.invalidate()
         self._choose(action)
         _activate(self.window_owner, action.data(), repeat=True)
-
-    def eventFilter(self, obj, event):
-        kind = event.type()
-        press, double = QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick
-        if kind not in (press, double, QEvent.Type.MouseButtonRelease):
-            return super().eventFilter(obj, event)
-        if event.button() != Qt.MouseButton.LeftButton:
-            return False
-        view = self.window_owner.viewport
-        if kind == QEvent.Type.MouseButtonRelease:
-            if obj is view and self.consume_release:
-                self.consume_release = False
-                return True
-            if obj is not view and obj is not self.opener and self.isVisible() and obj.isDown():
-                self.click_pos = event.globalPosition().toPoint()
-                self.click_action = obj.defaultAction()
-                self.click_time.start()
-            return False
-
-        # The first click hides the popup. The second can reach the canvas
-        # underneath as a new press because it belongs to another native window.
-        if obj is view or obj is self.opener:
-            self.consume_release = False
-            if self.click_time.isValid():
-                elapsed = self.click_time.elapsed()
-                self.click_time.invalidate()
-                delta = event.globalPosition().toPoint() - self.click_pos
-                editor = self.window_owner.panel
-                if (elapsed <= QApplication.doubleClickInterval()
-                        and delta.manhattanLength() <= QApplication.styleHints().mouseDoubleClickDistance()
-                        and isinstance(editor, SketchEditor) and editor.tool in ("Select", self.click_action.data())):
-                    # A first click on the already active tool returned to Select.
-                    # A double click still requests repeat, never a canvas pick.
-                    self.consume_release = obj is view
-                    self._repeat(self.click_action)
-                    return True
-            if obj is view or self.opener.corner().contains(event.position().toPoint()):
-                return False
-        if kind == double:
-            self._repeat((self.current_button if obj is self.opener else obj).defaultAction())
-            return True
-        return False
 
 
 class SketchTools:
@@ -141,8 +93,8 @@ class SketchTools:
         self.dimension = SketchButton(bar, "Dimension", "Dimension",
                                       lambda: _activate(window, "dimension", repeat=True))
         self.dimension.clicked.connect(lambda: _activate(window, "dimension"))
-        self.constraints = SketchButton(bar, "Constraints", "Constraints")
-        single_activation(self.constraints)
+        self.constraints = SketchButton(bar, "Constraints", "Constraints",
+                                        lambda: _activate(window, "constraints", repeat=True))
         self.constraints.clicked.connect(lambda: _activate(window, "constraints"))
         self.trim = SketchButton(bar, "Trim", "Quick Trim", lambda: _activate(window, "trim", repeat=True))
         self.trim.clicked.connect(lambda: _activate(window, "trim"))
@@ -214,7 +166,7 @@ class SketchTools:
         highlight_tool(self.select, active == "Select", False)
         highlight_tool(self.dimension, active == "dimension", active == "dimension" and editor.repeat)
         highlight_tool(self.numeric, editor.input is not None)
-        highlight_tool(self.constraints, editor.tool == "constraints", False)
+        highlight_tool(self.constraints, active == "constraints", active == "constraints" and editor.repeat)
         self.radius_action.setVisible(editor.dimensions.circle_mode)
         highlight_tool(self.trim, editor.tool == "trim", editor.tool == "trim" and editor.repeat)
         for palette in self.palettes.values():

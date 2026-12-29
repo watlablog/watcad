@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QByteArray, QEvent, QMimeData, QObject, QPoint, QRect, QTimer, Qt, Signal
+from PySide6.QtCore import QByteArray, QElapsedTimer, QEvent, QMimeData, QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -274,15 +274,24 @@ def _second_press(event):
 
 
 class _SingleActivation(QObject):
+    def __init__(self, button, on_double_click):
+        super().__init__(button)
+        self.on_double_click = on_double_click
+
     def eventFilter(self, button, event):
-        # Qt already delivered the first click. A later, separate click
-        # toggles the command off, but a double click should leave it open.
-        return _second_press(event)
+        if not _second_press(event):
+            return False
+        # Qt already delivered the first click. Never toggle the tool off
+        # on the second release, even if it upgrades the tool to repeat.
+        button.setDown(False)
+        if self.on_double_click and button.isEnabled():
+            self.on_double_click()
+        return True
 
 
-def single_activation(button):
-    """Treat a double click as one activation for a non-repeating tool."""
-    button.installEventFilter(_SingleActivation(button))
+def single_activation(button, *, on_double_click=None):
+    """Activate once, optionally upgrading the running command on double click."""
+    button.installEventFilter(_SingleActivation(button, on_double_click))
 
 
 class PaletteButton(QToolButton):
@@ -374,6 +383,9 @@ class ToolPalette(QFrame):
             QToolButton:pressed { background: #bcd7ed; border-color: #567c9e; }
             QToolButton[activeTool="true"], QToolButton#CurrentCommand[activeTool="true"] {
                 background: #ffb553; border: 1px solid #965014;
+            }
+            QToolButton[repeat="true"], QToolButton#CurrentCommand[repeat="true"] {
+                background: #ff9d24; border: 2px solid #924000;
             }
         """ % ("bottom" if upward else "right"))
         layout = QVBoxLayout(self) if upward else QHBoxLayout(self)
@@ -483,6 +495,62 @@ class ToolPalette(QFrame):
     def hideEvent(self, event):
         self.opener.setChecked(False)
         super().hideEvent(event)
+
+
+class RepeatToolPalette(ToolPalette):
+    """Recognize a second click even when the first one closed the popup."""
+
+    def __init__(self, window, bar, name, title):
+        super().__init__(bar, name, title)
+        self.window_owner = window
+        self.click_time = QElapsedTimer()
+        self.consume_release = False
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        press, double = QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick
+        if kind not in (press, double, QEvent.Type.MouseButtonRelease):
+            return super().eventFilter(obj, event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        view = self.window_owner.viewport
+        if (obj is not view and obj is not self.opener and obj is not self.current_button
+                and obj not in self.buttons.values()):
+            return False
+        if kind == QEvent.Type.MouseButtonRelease:
+            if obj is view and self.consume_release:
+                self.consume_release = False
+                return True
+            if obj is not view and obj is not self.opener and self.isVisible() and obj.isDown():
+                self.click_pos = event.globalPosition().toPoint()
+                self.click_action = obj.defaultAction()
+                self.click_time.start()
+            return False
+
+        # A second press on the canvas belongs to a different native window.
+        # Consume the matching release as well so the model is never picked.
+        if obj is view or obj is self.opener:
+            self.consume_release = False
+            if self.click_time.isValid():
+                elapsed = self.click_time.elapsed()
+                self.click_time.invalidate()
+                delta = event.globalPosition().toPoint() - self.click_pos
+                if (elapsed <= QApplication.doubleClickInterval()
+                        and delta.manhattanLength() <= QApplication.styleHints().mouseDoubleClickDistance()
+                        and self._can_repeat(self.click_action)):
+                    self.consume_release = obj is view
+                    self._repeat(self.click_action)
+                    return True
+            if obj is view or self.opener.corner().contains(event.position().toPoint()):
+                return False
+        if kind == double:
+            self.click_time.invalidate()
+            obj.setDown(False)
+            action = (self.current_button if obj is self.opener else obj).defaultAction()
+            if action.isEnabled():
+                self._repeat(action)
+            return True
+        return False
 
 
 class TreeTextDelegate(QStyledItemDelegate):

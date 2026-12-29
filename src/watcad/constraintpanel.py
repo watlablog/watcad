@@ -151,7 +151,7 @@ class ConstraintPanel(QFrame):
         editor = self.editor
         editor.session.commit(self.preview.sketch, self.preview)
         editor.selection.clear()
-        editor.set_tool("Select")
+        editor.set_tool("constraints" if editor.repeat else "Select", repeat=editor.repeat)
 
     def prompt(self):
         if self.pending:
