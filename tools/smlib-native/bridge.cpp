@@ -364,6 +364,7 @@ PYBIND11_MODULE(_watcad_native, m)
 {
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
+    m.attr("linear_limits") = true;
     py::class_<sheets::ResolvedCurve>(m, "_ResolvedCurve");
     m.def("wire_boundaries", &sheets::boundaries);
     m.def("wire_piece", &sheets::curve_piece);

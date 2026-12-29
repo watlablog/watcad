@@ -96,7 +96,7 @@ def test_pocket_preview_only_marks_generated_faces_and_returns_to_guide(window):
     colors = view.surface.cell_data["colors"]
     assert np.all(colors[generated] == SELECTED_COLOR)
     assert np.all(colors[~generated] == BODY_COLOR)
-    panel.through_all.click()
+    panel.first.type.setCurrentText("Length")
     panel.length.setValue(3)
     assert guide.dimension_text == "3 mm" and not panel.preview_status.isVisible()
     assert panel.error.isVisible() and not window.preview_active

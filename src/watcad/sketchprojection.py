@@ -28,6 +28,33 @@ class SketchProjection:
     def screen(self, xy):
         return self.origin + self.matrix @ xy
 
+    def curve_bounds(self, curve):
+        """Exact left, top, right and bottom of a finite curve in screen pixels."""
+        if curve["kind"] in ("line", "point"):
+            x, y = zip(*(self.screen(p) for p in curve["points"]))
+            return min(x), min(y), max(x), max(y)
+
+        # Each projected coordinate is c + r (h cos(t) + v sin(t)).
+        # Check its two stationary points on the actual sweep. In a tilted
+        # view these are usually not the sketch's four quadrant points.
+        lo, hi = [], []
+        for center, (h, v) in zip(self.screen(curve["center"]), self.matrix):
+            amplitude = curve["radius"] * math.hypot(h, v)
+            if curve["kind"] == "circle":
+                lo.append(center - amplitude)
+                hi.append(center + amplitude)
+                continue
+            start, end = curve["start"], curve["end"]
+            peak = math.atan2(v, h)
+            values = [amplitude * math.cos(a - peak) for a in (start, end)]
+            if (peak - start) % math.tau <= end - start:
+                values.append(amplitude)
+            if (peak + math.pi - start) % math.tau <= end - start:
+                values.append(-amplitude)
+            lo.append(center + min(values))
+            hi.append(center + max(values))
+        return *lo, *hi
+
     def unproject(self, pixel):
         if self.edge_on:
             return None
@@ -125,3 +152,32 @@ class SketchProjection:
             if 0 < gap < 16:
                 label += separation * ((16 - gap) / gap)
         return tip, label
+
+
+class SelectionWindow:
+    """One drag in logical pixels. Only complete entities and visible labels participate."""
+
+    def __init__(self, start, projection, curves, labels, selection, toggle):
+        self.start = start
+        self.previous = tuple(selection) if toggle else ()
+        self.bounds = {}
+        for curve in curves:
+            # Match a direct click on a standalone point. Handles of other
+            # entities (arc ends, circle centers, etc.) never enter the set.
+            ref = ("p", curve["point"]) if curve["kind"] == "point" else ("e", curve["id"])
+            self.bounds[ref] = projection.curve_bounds(curve)
+        for identifier, rect in labels:
+            self.bounds["c", identifier] = rect
+
+    def move(self, end):
+        self.end = end
+        left, right = sorted((self.start[0], end[0]))
+        top, bottom = sorted((self.start[1], end[1]))
+        # Ignore only round-off from the pixel -> sketch -> pixel round trip.
+        eps = 1e-8
+        hits = [ref for ref, (x1, y1, x2, y2) in self.bounds.items()
+                if left - eps <= x1 and top - eps <= y1 and x2 <= right + eps and y2 <= bottom + eps]
+        # Recompute from the press, so traversing an item twice cannot
+        # toggle it twice or change the order of surviving references.
+        excluded = set(self.previous).intersection(hits)
+        self.selection = [ref for ref in (*self.previous, *hits) if ref not in excluded]

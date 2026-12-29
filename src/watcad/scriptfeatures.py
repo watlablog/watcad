@@ -160,6 +160,8 @@ def _sweep(engine, name, args):
     if args.get("through_all") is not None and kind != "Pocket":
         raise ValueError("Through All requires a Pocket.")
     params = {k: args[k] for k in ("length", "angle", "reverse", "through_all") if args.get(k) is not None}
+    if edited and "limit_plane" in edited and ("length" in params or "through_all" in params):
+        raise ValueError("This feature uses To Plane. Edit its limit plane or change Type in the definition first.")
     if kind == "Pocket":
         if not edited:
             params["through_all"] = args["depth"] is None

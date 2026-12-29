@@ -405,7 +405,13 @@ def element_properties(window, key):
             "EdgeFillet": ("radius",),
             "Chamfer": ("length1", "angle" if item.get("mode") == "angle" else "length2"),
         }
-        if item.get("through_all"):
+        if "second_limit" in item or "limit_plane" in item:
+            from .limits import sides
+            for side, limit in sides(item):
+                label = ("To Plane" if "limit_plane" in limit else
+                         "Through All" if limit["through_all"] else f"{limit['length']:g} mm")
+                fields.append(f"{side.title()} Limit   {label}")
+        elif item.get("through_all"):
             fields.append("Depth   Through All")
         else:
             for k in dimensions.get(item["kind"], ()):

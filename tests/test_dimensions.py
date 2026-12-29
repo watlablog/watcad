@@ -162,16 +162,21 @@ def test_annotation_layers_hit_boxes_and_manual_placement(editor, app):
             assert all(not rect.intersects(other) for other, _ in hits[:i])
         manual = next(rect for rect, ident in hits if ident == angle["id"])
         assert manual.center().toTuple() == pytest.approx(editor.screen([6, -4]))
+        left, top, right, bottom = editor.label_bounds[angle["id"]]
+        assert manual.left() < left < right < manual.right()
+        assert manual.top() <= top < bottom <= manual.bottom()
     with QPainter(image) as painter:
         d.paint_overlay(painter, cached)
         assert editor.label_hits == hits
         editor.show_dimensions = False
         d.paint(painter)
         assert {i for _, i in editor.label_hits} == {c["id"] for c in sketch["constraints"] if "value" not in c}
+        assert set(editor.label_bounds) == {i for _, i in editor.label_hits}
         editor.show_constraints = False
         editor.show_dimensions = True
         d.paint(painter)
         assert {i for _, i in editor.label_hits} == {c["id"] for c in sketch["constraints"] if "value" in c}
+        assert set(editor.label_bounds) == {i for _, i in editor.label_hits}
     d.cancel()
     editor.tool = "Select"
     d.pointer("hover", [6, -4], False)

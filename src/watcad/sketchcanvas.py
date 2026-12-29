@@ -359,8 +359,10 @@ class SketchCanvas(QWidget):
                     painter.setFont(font)
                     fixed = (dict(self.current, constraints=editor.drag.stationary)
                              if editor.drag else self.current)
-                    editor.dimensions.paint(painter, fixed, reserved=self.axis_labels)
+                    editor.dimensions.paint(painter, fixed, reserved=self.axis_labels,
+                                            show_selection=editor.selection_box is None)
                     self.fixed_hits = editor.label_hits
+                    self.fixed_bounds = editor.label_bounds
         with QPainter(self) as painter:
             painter.drawPixmap(0, 0, self.background)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -372,8 +374,11 @@ class SketchCanvas(QWidget):
             painter.setFont(font)
             if editor.preselection and not editor.view.navigating:
                 self.highlight(painter, editor.preselection, HOVER)
-            for ref in editor.selection:
-                self.highlight(painter, ref, self.selection_color(ref))
+            for ref in editor.displayed_selection:
+                # A selected label can refer to geometry outside the window.
+                # Keep those witnesses unselected after release, too.
+                if ref[0] != "c" or (not editor.selection_box and ref not in editor.enclosed_labels):
+                    self.highlight(painter, ref, self.selection_color(ref))
             self.reserved = []
             if not editor.projection.edge_on:
                 preview = not editor.view.navigating and (not editor.hover_hidden or editor.input is not None)
@@ -389,4 +394,18 @@ class SketchCanvas(QWidget):
                     editor.dimensions.paint(painter, moving, reserved=reserved)
                     self.reserved.extend(rect for rect, _ in editor.label_hits)
                     editor.label_hits = self.fixed_hits + editor.label_hits
+                    editor.label_bounds.update(self.fixed_bounds)
                 editor.dimensions.paint_overlay(painter, self.labels, preview=preview, reserved=self.reserved)
+                if editor.selection_box:
+                    self.paint_selection_box(painter, editor.selection_box)
+
+    def paint_selection_box(self, painter, box):
+        rect = QRectF(QPointF(*box.start), QPointF(*box.end)).normalized()
+        painter.fillRect(rect, QColor(89, 223, 255, 25))
+        painter.setPen(QPen(QColor(HOVER), 1.5))
+        painter.drawRect(rect)
+        selected = set(box.selection)
+        painter.setPen(QPen(QColor(SELECTED), 1.5))
+        for label, identifier in self.editor.label_hits:
+            if ("c", identifier) in selected:
+                painter.drawRect(label)

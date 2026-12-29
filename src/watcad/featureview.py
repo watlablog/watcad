@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from .cadview import PLANES, to_world
 from .document import outline
+from .limits import SIDES, plane_offsets
 from .references import reference_name, through_distance
 from .sketch import materialize
 from .sketchcanvas import HOVER, SELECTED
@@ -29,9 +30,13 @@ class Hit:
     surface: bool = False
 
 
-def _datum(plane):
+def _plane_path(frame):
     corners = [[-12, -12], [12, -12], [12, 12], [-12, 12], [-12, -12]]
-    return to_world(PLANES[plane], corners)
+    return to_world(frame, corners)
+
+
+def _datum(plane):
+    return _plane_path(PLANES[plane])
 
 
 def _distance(cursor, a, b):
@@ -73,17 +78,21 @@ def _rotate(points, origin, axis, angles):
     return origin + parallel + np.cos(angles)*radial + np.sin(angles)*np.cross(axis, radial)
 
 
-def _guides(profile, origin, direction, linear, extent):
+def _guides(profile, origin, direction, linear, extent, *, stop=None):
     """End contours, selected generators, rotation axis, and an oriented arrow."""
     points = np.vstack(profile)
     # Include both ends of independently drawn lines. Duplicate seam points
     # on closed curves would bias the arrow and overdraw the same guide.
     anchors = np.unique(np.vstack([curve[::max(1, (len(curve)-1)//8)] for curve in profile]).round(10), axis=0)
     if linear:
-        end = direction * extent
+        def end(points):
+            if stop is None:
+                return points + direction * extent
+            return points + np.outer(plane_offsets(*stop, direction, points), direction)
+
         center = anchors.mean(axis=0)
-        return ([curve+end for curve in profile], [np.array([p, p+end]) for p in anchors],
-                None, np.array([center, center+end]))
+        return ([end(curve) for curve in profile], list(np.stack((anchors, end(anchors)), axis=1)),
+                None, np.vstack((center, end(center))))
 
     axial = (points-origin) @ direction
     margin = max(2., np.ptp(axial)*.14)
@@ -133,7 +142,8 @@ class FeatureView(QWidget):
         self.selected_path = self.selected_face = None
         win = self.owner
         panel = win.panel
-        self.selecting = bool(panel and panel.target in ("axis", "direction"))
+        self.selecting = bool(panel and panel.picking_reference)
+        self.picking_plane = self.selecting and panel.target in SIDES
         self.timer.stop()
         if not panel or win.preview_active:
             self.hide()
@@ -180,29 +190,49 @@ class FeatureView(QWidget):
                     if self.selecting and shown:
                         self.lines.append((ref, curve, entity.get("construction", False)))
 
-        if self.selecting:
+        if self.selecting and not self.picking_plane:
             for name in COLORS:
                 ref = {"kind": "global", "axis": name}
                 self.axes[name] = Hit(ref, [], win.reference_error(ref))
         geometry = win.feature_geometry() if self.profile else None
-        if geometry is not None:
-            linear = panel.feature["kind"] in ("Pad", "Pocket")
-            extent = panel.length.value() if linear else panel.angle.value()
-            if panel.feature["kind"] == "Pocket" and panel.through_all.isChecked():
-                self.dimension_text = "Through All"
-                # Re-editing uses the pre-cut stock, even if later features
-                # have changed its bounds or enlarged another body.
-                bounds = win.history.snapshot.get("input_bounds", {}).get(panel.feature["id"])
-                if bounds is None:
-                    metrics = inputs["bodies"][panel.feature.get("body_id", 0)]["metrics"]
-                    if metrics:
-                        bounds = metrics["bounds"]
-                if bounds is not None:
-                    extent = through_distance(bounds, frames[sid], geometry[1])
-            else:
-                value = f"{extent:.6f}".rstrip("0").rstrip(".")
-                self.dimension_text = value + (" mm" if linear else "°")
-            self.guides = _guides(self.profile, *geometry, linear, extent)
+        if geometry is not None and not panel.linear:
+            extent = panel.angle.value()
+            self.dimension_text = f"{extent:.6f}".rstrip("0").rstrip(".") + "°"
+            self.guides = _guides(self.profile, *geometry, False, extent)
+        elif geometry is not None:
+            labels = []
+            for side, fields in panel.active_limits():
+                if side == "second" and self.guides is None:
+                    break  # The reversal arrow always belongs to the first side.
+                direction = geometry[1] if side == "first" else -geometry[1]
+                extent, stop = fields.length.value(), None
+                label = fields.type.currentText()
+                if label == "To Plane":
+                    if not fields.support:
+                        continue
+                    stop = inputs, fields.support
+                elif label == "Through All":
+                    bounds = win.history.snapshot.get("input_bounds", {}).get(panel.feature["id"])
+                    if bounds is None:
+                        metrics = inputs["bodies"][panel.feature.get("body_id", 0)]["metrics"]
+                        if metrics:
+                            bounds = metrics["bounds"]
+                    if bounds is not None:
+                        extent = through_distance(bounds, frames[sid], direction)
+                else:
+                    label = f"{extent:.6f}".rstrip("0").rstrip(".") + " mm"
+                try:
+                    guides = _guides(self.profile, geometry[0], direction, True, extent, stop=stop)
+                except ValueError:
+                    # The definition panel reports an invalidated plane or direction.
+                    continue
+                labels.append(label)
+                if self.guides is None:
+                    self.guides = guides
+                else:
+                    self.guides[0].extend(guides[0])
+                    self.guides[1].extend(guides[1])
+            self.dimension_text = "  /  ".join(labels)
         if not self.selecting and self.guides is None:
             self.hide()
             return
@@ -292,14 +322,14 @@ class FeatureView(QWidget):
             closest = min(self.axes.values(), key=lambda a: _distance(cursor, *a.paths[0])[0])
             if math.dist(cursor, self.zero) > 9 and _distance(cursor, *closest.paths[0])[0] <= 9:
                 return closest
-        if self.arrow is not None and math.dist(cursor, self.arrow[-1]) <= 12:
+        if not self.picking_plane and self.arrow is not None and math.dist(cursor, self.arrow[-1]) <= 12:
             return Hit({"kind": "reverse"}, [])
         if not self.selecting:
             return None
-        hit = self._line_hit(cursor)
+        hit = None if self.picking_plane else self._line_hit(cursor)
         if hit is None:
             hit = self._model_hit(x, y)
-        if hit and hit.ref:
+        if hit and hit.ref and not self.picking_plane:
             hit.error = self.owner.reference_error(hit.ref)
         return hit
 
@@ -311,14 +341,19 @@ class FeatureView(QWidget):
         view = self.view
         if self.snapshot is not self.owner.visible_snapshot:
             return None
-        edge = view.pick(x, y, "edge")
+        layer = getattr(view, "geometry_layer", None)
+        if self.picking_plane and layer and (picked := layer.pick(x, y, "plane")):
+            key = picked[0]
+            path = self.project(_plane_path(layer.values[key]["frame"]))
+            return Hit({"kind": "geometry", "geometry": key}, [path])
+        edge = None if self.picking_plane else view.pick(x, y, "edge")
         if edge is not None:
             path = self.project(view.data.edges[edge.index])
             metadata = self.snapshot["edge_refs"][edge.index]
             if metadata:
                 return Hit({"kind": "edge", "faces": metadata["faces"]}, [path])
             return Hit(None, [path], "Select a straight edge with two uniquely identified adjacent faces.")
-        if self.owner.panel.target != "direction":
+        if self.owner.panel.target != "direction" and not self.picking_plane:
             return None
         plane = view.pick_datum(x, y)
         if plane:
@@ -329,7 +364,7 @@ class FeatureView(QWidget):
         meta = self.snapshot["faces"][face.index]
         paths = self.project(self._face_points(face.index))
         if not meta["planar"]:
-            return Hit(None, paths, "Select a planar face to use its normal.", surface=True)
+            return Hit(None, paths, "Select a planar face.", surface=True)
         ref = {"kind": "face", "feature": meta["feature"], "role": meta["role"]}
         return Hit(ref, paths, surface=True)
 
@@ -347,7 +382,8 @@ class FeatureView(QWidget):
                 self.owner.choose_reference(hit.ref)
             return True
         if self.selecting:
-            self.owner.hint(self, hit.error if hit else "Select a highlighted direction or axis.")
+            prompt = "Select a plane or a planar face." if self.picking_plane else "Select a highlighted direction or axis."
+            self.owner.hint(self, hit.error if hit else prompt)
             return True
         return False
 

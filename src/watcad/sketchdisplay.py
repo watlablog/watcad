@@ -463,7 +463,7 @@ class SketchDisplay(QObject):
             if panel is None:
                 return False
             if (kind in (QEvent.Type.Leave, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel)
-                    or self.view.navigating or panel.target in ("direction", "axis")):
+                    or self.view.navigating or panel.picking_reference):
                 self.hover(None)
             elif kind == QEvent.Type.MouseMove and not event.buttons():
                 if obj is self.tree_view:

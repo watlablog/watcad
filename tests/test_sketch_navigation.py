@@ -94,7 +94,7 @@ def test_rotated_plane_matches_vtk_and_cancel_restores_camera(window, plane):
     editor = window.panel
     assert window.normal_action.isVisible()
     normal = np.array(view.camera.direction)
-    drag(view, QPoint(420, 260), QPoint(95, 54))
+    drag(view, QPoint(420, 260), QPoint(95, 54), modifier=ALT)
     assert not np.allclose(view.camera.direction, normal)
     for xy in ([0, 0], [20, -10], [-6, 15]):
         expected = view.qt_position(to_world(view.sketch_frame, [xy])[0])
@@ -174,10 +174,61 @@ def test_angled_edit_pan_zoom_and_edge_on_recovery(window):
     assert editor.selection
     start = pixel(editor, [-27, -18])
     assert editor.hit([-27, -18]) is None
-    drag(view, start, QPoint(50, -18))
+    drag(view, start, QPoint(50, -18), modifier=ALT)
     assert editor.selection and not np.allclose(camera(view)[0], original)
     QTest.mouseClick(view, LEFT, pos=start)
     assert not editor.selection
+
+
+def test_window_selection_preview_cancel_toggle_delete_and_undo(window):
+    window.new_part()
+    ready(window)
+    window._open_sketch({"plane": "XY"})
+    ready(window)
+    view, editor = window.viewport, window.panel
+    data = sk.normalize(editor.sketch)
+    line = sk.add_line(data, [-26, 8], [-10, 8], auto=False)
+    horizontal = sk.add_constraint(data, "horizontal", [line], label=[-18, 16])
+    length = sk.add_constraint(data, "length", [line], 16, label=[-18, -6])
+    circle = sk.add_circle(data, [20, 12], 4)
+    editor.session.commit(data)
+    before = editor.sketch
+    editor.selection[:] = [circle]
+    editor.show_constraints = editor.show_dimensions = True
+    editor.draw()
+    ready(window)
+    initial = camera(view)[0]
+    start, end = pixel(editor, [-33, 23]), pixel(editor, [-4, -12])
+    enclosed = {line, ("c", horizontal["id"]), ("c", length["id"])}
+    QTest.mousePress(view, LEFT, pos=start)
+    move(view, end, LEFT)
+    assert set(editor.displayed_selection) == enclosed
+    assert window.selection_label.text() == "3 selected"
+    assert camera(view)[0] == pytest.approx(initial)
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    QTest.mouseRelease(view, LEFT, pos=end)
+    assert editor.selection == [circle] and editor.selection_box is None
+    for expected in (enclosed | {circle}, {circle}):
+        drag(view, end, start - end, modifier=Qt.KeyboardModifier.ControlModifier)
+        assert set(editor.selection) == expected
+    editor.show_constraints = editor.show_dimensions = False
+    editor.draw()
+    ready(window)
+    drag(view, start, end - start)
+    assert editor.selection == [line]
+    editor.show_constraints = editor.show_dimensions = True
+    editor.draw()
+    ready(window)
+    drag(view, end, start - end)
+    assert set(editor.selection) == enclosed and editor.sketch == before
+    assert editor.enclosed_labels == enclosed - {line}
+    QTest.keyClick(view, Qt.Key.Key_Delete)
+    ready(window)
+    assert [e["id"] for e in editor.sketch["entities"]] == [circle[1]]
+    assert not editor.sketch["constraints"]
+    editor.undo()
+    assert editor.sketch == before
+    assert camera(view)[0] == pytest.approx(initial)
 
 
 def test_normal_view_after_fit_on_an_end_on_line(window):
@@ -297,7 +348,7 @@ def test_small_circle_on_tilted_plane_picks_the_rim_and_uses_sketch_distances(wi
     window._open_sketch({"plane": "XY"})
     ready(window)
     view, editor = window.viewport, window.panel
-    drag(view, QPoint(420, 260), QPoint(95, 54))
+    drag(view, QPoint(420, 260), QPoint(95, 54), modifier=ALT)
     before = camera(view)[0]
     data = sk.normalize(editor.sketch)
     center = [14., 13.]

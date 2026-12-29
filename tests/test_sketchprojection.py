@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from watcad import sketch as sk
-from watcad.sketchprojection import SketchProjection
+from watcad.sketchprojection import SelectionWindow, SketchProjection
 from watcad.smartpick import SmartPick
 
 
@@ -99,3 +99,78 @@ def test_circle_snap_uses_pixel_distance_but_keeps_true_radius():
     assert pick.kind == "coincident" and pick.refs == (circle,)
     assert view.distance(pointer, pick.xy) <= 4
     assert math.hypot(*pick.xy) == pytest.approx(10)
+
+
+@pytest.mark.parametrize("start,end", [
+    ((0, 0), (10, 10)), ((10, 10), (0, 0)), ((0, 10), (10, 0)), ((10, 0), (0, 10)),
+])
+def test_selection_window_only_fully_enclosed_entities_and_visible_text(start, end):
+    view = SketchProjection((0, 0), (1, 0), (0, 1))
+    sketch = sk.normalize({"entities": []})
+    line = sk.add_line(sketch, [1, 1], [4, 5], auto=False, construction=True)
+    arc = sk.add_arc(sketch, [5, 5], 2, 0, math.pi)
+    circle = sk.add_circle(sketch, [5, 5], 5)
+    sk.add_line(sketch, [-5, 7], [15, 7], auto=False)  # crossing only
+    sk.add_line(sketch, [2, 2], [20, 20], auto=False)  # one end
+    sk.add_circle(sketch, [5, 5], 5.001)              # center only
+    sk.add_arc(sketch, [5, 5], 6, math.pi/4, 3*math.pi/4)  # ends in, middle out
+    point = sk.point(sketch, [9, 6])
+    sketch["entities"].append({"kind": "point", "id": sk.allocate(sketch),
+                               "point": point[1], "construction": True})
+    labels = [(51, (2, 2, 4, 7)), (52, (2, -1, 8, 3))]
+    box = SelectionWindow(start, view, sk.materialize(sketch), labels, [sk.ORIGIN], False)
+    box.move(end)
+    assert box.selection == [line, arc, circle, point, ("c", 51)]
+
+
+@pytest.mark.parametrize("start,end", [(0., math.tau), (5.5, 7.8), (1.15, 1.16), (-2.8, 1.2)])
+def test_selection_bounds_on_tilted_circle_and_seam_crossing_arc(start, end):
+    view = SketchProjection((54, 84), (6, -2), (3, 4))
+    curve = dict(id=12, kind="circle" if end == math.tau else "arc", center=(2., -4.),
+                 radius=16., start=start, end=end)
+    points = sk.samples(curve, 30000) @ view.matrix.T + view.origin
+    bounds = view.curve_bounds(curve)
+    assert bounds == pytest.approx((*points.min(axis=0), *points.max(axis=0)), abs=1.e-6)
+    box = SelectionWindow(bounds[:2], view, [curve], [], [], False)
+    box.move(bounds[2:])
+    assert box.selection == [("e", 12)]
+    box.move((bounds[2] - .0001, bounds[3]))
+    assert box.selection == []
+
+
+def test_selection_window_toggle_uses_initial_order_without_accumulating_moves():
+    view = SketchProjection((0, 0), (1, 0), (0, 1))
+    sketch = sk.normalize({"entities": []})
+    first = sk.add_circle(sketch, [4, 4], 2)
+    second = sk.add_circle(sketch, [8, 8], 2)
+    previous = [sk.V_AXIS, second, sk.ORIGIN]
+    box = SelectionWindow((0, 0), view, sk.materialize(sketch), [], previous, True)
+    for end in ((15, 15), (12, 11)):
+        box.move(end)
+        assert box.selection == [sk.V_AXIS, sk.ORIGIN, first]
+    box.move((7, 7))
+    assert box.selection == [*previous, first]
+    box.move((2, 2))
+    assert box.selection == previous == [sk.V_AXIS, second, sk.ORIGIN]
+
+
+def test_window_delete_removes_dependencies_and_one_undo_restores_everything():
+    sketch = sk.normalize({"entities": []})
+    a = sk.add_line(sketch, [2, 2], [5, 2])
+    b = sk.add_line(sketch, [30, 6], [35, 6])
+    free = sk.add_circle(sketch, [7, 7], 1)
+    sk.add_constraint(sketch, "radius", [free], 1)
+    dim = sk.add_constraint(sketch, "length", [b], 5)
+    session = sk.SketchSession(sketch)
+    before = session.sketch
+    view = SketchProjection((0, 0), (1, 0), (0, 1))
+    box = SelectionWindow((0, 0), view, sk.materialize(before), [(dim["id"], (3, 3, 8, 6))], [], False)
+    box.move((10, 10))
+    assert box.selection == [a, free, ("c", dim["id"])]
+    session.commit(sk.remove_elements(before, box.selection))
+    assert [e["id"] for e in session.sketch["entities"]] == [b[1]]
+    assert [c["kind"] for c in session.sketch["constraints"]] == ["horizontal"]
+    session.undo()
+    assert session.sketch == before
+    session.redo()
+    assert [e["id"] for e in session.sketch["entities"]] == [b[1]]

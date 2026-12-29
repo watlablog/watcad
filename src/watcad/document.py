@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from .materials import Material
+from .limits import validate_limits
 from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
 from .session import DocumentSession
 
@@ -728,8 +729,7 @@ class PartDocument:
                 raise ValueError("Sketch support is missing or creates a dependency cycle.")
             if not sketch["entities"]:
                 raise ValueError("Draw a closed profile before creating a feature.")
-            if not math.isfinite(feature["length"]) or feature["length"] <= TOL:
-                raise ValueError("Length must be a positive finite number.")
+            validate_limits(feature, seen, ranks, polarity.get(owner) is False)
             if not math.isfinite(feature["angle"]) or not 0 < feature["angle"] <= 360:
                 raise ValueError("Angle must be greater than 0 and no greater than 360 degrees.")
             linear = feature["kind"] in LINEAR
@@ -749,8 +749,6 @@ class PartDocument:
                 if "support" in ref:
                     frames[ref["sketch_id"]] = fixed_frame(ref["support"])
                 resolve_geometry({"frames": frames}, feature, ref, native_sketch["entities"])
-            if feature["through_all"] and (feature["kind"] != "Pocket" or polarity.get(owner) is not False):
-                raise ValueError(f"{feature['name']}: Through All requires a Pocket cutting an existing positive solid.")
             _track_material(polarity, feature)
             features.append({**feature, "sketch": native_sketch, "negative": polarity.get(owner, False), field_name: ref,
                              "axis": ref["points"] if local else [[0, 0], [0, 1]]})
@@ -843,6 +841,9 @@ def _evaluate_native(document, export_bodies=(), measure_context=None, *, geomet
     from .rebuild import rebuild
     from .viewdata import DisplayData, assemble_snapshot
     features, sketches = document.payload()
+    if (any("limit_plane" in f or "second_limit" in f for f in features)
+            and not getattr(_watcad_native, "linear_limits", False)):
+        raise ValueError("Rebuild the WATCAD native extension for To Plane and Second Limit, then restart WATCAD.")
     build = rebuild if any(f["kind"] in DRESS_UP_KINDS for f in features) else _watcad_native.evaluate_document
     options = {"export_bodies": tuple(export_bodies)} if export_bodies else {}
     if measure_context is not None:

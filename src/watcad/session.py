@@ -209,6 +209,15 @@ def _schema_version(model, operations, validation):
         result = item and item.get("result")
         return result and "density" in result and result["density"] != materials.DEFAULT_DENSITY
 
+    def extended_limits(item):
+        return item and ("limit_plane" in item or "second_limit" in item or
+                         "pending" in item and any(extended_limits(f) for f in item["pending"]["model"]["features"]))
+
+    if (any(extended_limits(item) for item in (*model["features"], *model["bodies"]))
+            or any(extended_limits(t["before"]) or extended_limits(t["after"])
+                   for op in operations for t in op["targets"] if t["kind"] in ("feature", "body"))):
+        return 11
+
     # A fixed measure may still carry a material density after the original
     # material or even the measurement itself is removed from the live Part.
     if ("material" in model or any(custom_density(m) for m in model.get("measures", ()))

@@ -24,6 +24,7 @@ from .chrome import STANDARD_VIEWS, VIEW_MODES, ToolPalette, highlight_tool, too
 from .geometryui import GeometryCommand, add_palettes
 from .geometrypanel import GeometryPanel
 from .document import DRESS_UP_KINDS, History, KINDS, PartDocument, sample_document
+from .limits import SIDES, needs_reverse, profile_offsets
 from .dressupui import DressUpCommand
 from .dressuppanel import DressUpPanel
 from .patternui import PatternCommand, PatternPanel
@@ -408,7 +409,8 @@ class ViewerWindow(QMainWindow):
             "Center rotation: middle click.\nF3: show/hide the tree.\n"
             "Click the upper-left arrow on Standard Views and View Mode for more choices.\n"
             "Sketcher: rotate with Option + left drag or middle + left/right.\n"
-            "In Select, drag empty space to rotate. Normal View faces the sketch.\n"
+            "In Select / Edit, drag from empty space to select fully enclosed items.\n"
+            "Normal View faces the sketch.\n"
             "File > Save stores the editable part and its change history. "
             "Save As creates an independent part at a new location.")))
 
@@ -653,7 +655,7 @@ class ViewerWindow(QMainWindow):
             self.panel.error.setText(message)
         if self.history and not isinstance(self.panel, SketchEditor):
             self.preview_active = False
-            target = self.feature_view and self.panel.target in ("direction", "axis")
+            target = self.feature_view and self.panel.picking_reference
             if self.feature_view and not self._prefix_ready:
                 # A failed input rebuild must not trigger another rebuild
                 # through target_changed while unwinding the error.
@@ -910,7 +912,9 @@ class ViewerWindow(QMainWindow):
             text = self.pattern_command.prompt()
         elif isinstance(self.panel, FeaturePanel):
             kind = self.panel.feature["kind"]
-            if self.panel.target == "direction":
+            if self.panel.target in SIDES:
+                text = self.panel.target.title() + " Limit — Select an earlier plane or a planar face."
+            elif self.panel.target == "direction":
                 text = "Select a direction using an axis, straight line or plane. Right-click Reference for options."
             elif self.panel.target == "axis":
                 text = "Select a rotation axis or straight line. Right-click Axis Selection for options."
@@ -920,8 +924,8 @@ class ViewerWindow(QMainWindow):
                 text = "Choose a direction." if self.panel.linear else "Choose a rotation axis."
             elif self.panel.error.text():
                 text = self.panel.error.text()
-            elif self.panel.through_all.isChecked():
-                text = "Through All — Click the arrow to reverse. Choose Preview or OK."
+            elif self.panel.linear and self.panel.first.type.currentText() != "Length":
+                text = self.panel.first.type.currentText() + " — Click the arrow to reverse. Choose Preview or OK."
             else:
                 text = ("Set the length" if self.panel.linear else "Set the angle") + " or click the arrow to reverse. Choose Preview or OK."
         elif len(self.part_selection.items) > 1:
@@ -1046,7 +1050,7 @@ class ViewerWindow(QMainWindow):
                 self.body_commands.dialog.pick_geometry(key[1])
             return
         feature = isinstance(self.panel, FeaturePanel)
-        selecting = feature and self.panel.target in ("direction", "axis")
+        selecting = feature and self.panel.picking_reference
         if (self.busy or selecting or self.dressup_command or (self.state == "AwaitSupport" and key[0] not in ("plane", "geometry"))
                 or (feature and (key[0] != "sketch" or self.panel.sketch.findData(key[1]) < 0))):
             # Keep the profile selected during a direction pick and don't
@@ -1369,6 +1373,7 @@ class ViewerWindow(QMainWindow):
         self._profile_curves = {}
         self.panel = FeaturePanel(document, feature, self)
         self.panel.validate = self.reference_error
+        self.panel.check_plane = self._check_limit_plane
         self.state = "FeatureDefinition"
         self.panel.evaluate_requested.connect(self.evaluate_feature)
         self.panel.cancel_requested.connect(self.cancel_command)
@@ -1410,8 +1415,26 @@ class ViewerWindow(QMainWindow):
         except ValueError:
             return None
 
+    def _check_limit_plane(self, side, support, *, picking=True):
+        """Never reverse on replay, direction changes or a two-sided selection."""
+        panel = self.panel
+        try:
+            if not panel.reference():
+                raise ValueError("Choose a direction first.")
+            _, direction = self._resolve_reference(panel.reference())
+            sid = panel.sketch.currentData()
+            offsets = profile_offsets(self.reference_snapshot, support, direction, sid, self._profile_curves[sid])
+            return needs_reverse(offsets if side == "first" else -offsets,
+                                 allow_reverse=picking and side == "first" and not panel.second_enabled.isChecked())
+        except ValueError as error:
+            raise ValueError(f"{side.title()} Limit: {error}") from error
+
     def choose_reference(self, ref):
         if self.busy or not isinstance(self.panel, FeaturePanel):
+            return
+        if self.panel.target in SIDES:
+            if ref["kind"] in ("plane", "face", "geometry"):
+                self.panel.select_plane(self.panel.target, {k: v for k, v in ref.items() if k != "kind"})
             return
         error = self.reference_error(ref)
         if error:
@@ -1457,6 +1480,7 @@ class ViewerWindow(QMainWindow):
             values = self.panel.values()
             self._resolve_reference(self.panel.reference())
             feature = next(f for f in document.features if f["id"] == values["id"])
+            feature.clear()
             feature.update(values)
             if (workflow := self.body_commands.workflow) and workflow.single:
                 workflow.plan.prune_inputs(document)
@@ -1483,11 +1507,13 @@ class ViewerWindow(QMainWindow):
             return
         self._feature_preview = None
         panel.set_preview(False)
-        selecting = panel.target in ("direction", "axis")
+        selecting = panel.picking_reference
         ref = panel.reference()
         # The final body can hide or consume an input edge. Rebuild the input
         # only for re-edits that need it, then reuse it for all subsequent picks.
-        if not self._prefix_ready and (selecting or ref and ref["kind"] in ("face", "edge")):
+        to_plane = [(side, fields.support) for side, fields in panel.active_limits()
+                    if fields.type.currentText() == "To Plane"]
+        if not self._prefix_ready and (selecting or to_plane or ref and ref["kind"] in ("face", "edge")):
             previous = self.history.document.before_feature(panel.feature["id"])
 
             def prepared(snapshot):
@@ -1506,7 +1532,16 @@ class ViewerWindow(QMainWindow):
             self.sketch_display.refresh()
         errors = {axis: self.reference_error({"kind": "global", "axis": axis}) for axis in "XYZ"}
         panel.set_disabled_axes({axis: reason for axis, reason in errors.items() if reason})
-        panel.set_validation_error(self.reference_error(ref) if ref else "")
+        error = self.reference_error(ref) if ref else ""
+        if not error and ref and panel.sketch.currentData() is not None:
+            for side, support in to_plane:
+                if support:
+                    try:
+                        self._check_limit_plane(side, support, picking=False)
+                    except ValueError as problem:
+                        error = str(problem)
+                        break
+        panel.set_validation_error(error)
         self.feature_view.refresh()
         self._prompt()
 

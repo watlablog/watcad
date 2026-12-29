@@ -143,6 +143,8 @@ def _reference(engine, snap, kind, name, *, original=None, frame=None):
     if kind in ("axis", "direction") and name in ("X", "Y", "Z"):
         return {"kind": "global", "axis": name}
     key = engine.object_key(name)
+    if kind in ("first", "second"):
+        kind = "support"
     if key[0] == "plane" and kind in ("support", "direction"):
         return {"plane": key[1]} if kind == "support" else {"kind": "plane", "plane": key[1]}
     if key[0] == "element" and key[2][0] == "e" and kind in ("axis", "direction"):

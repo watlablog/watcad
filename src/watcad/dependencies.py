@@ -8,6 +8,7 @@ import re
 from .document import BOOLEAN_KINDS, _track_material
 from .external import feature_ids
 from .geohistory import descendants, references
+from .limits import SIDES, planes, set_plane
 from .references import LINEAR, PLANES, feature_reference
 
 
@@ -21,8 +22,8 @@ class Link:
     source: Key
     target: Key
     role: str
-    # An external projection can fail independently of the support plane.
-    projection: int | None = None
+    # Independent slots for external projections and the two sweep limits.
+    projection: int | str | None = None
 
 
 class DependencyGraph:
@@ -143,6 +144,10 @@ class DependencyGraph:
                 self._link(("feature", obj["seed_id"]), key, "Pattern seed")
         else:
             self._link(("sketch", obj["sketch_id"]), key, "Profile")
+        for side, plane in planes(obj):
+            for source in ("plane", "geometry", "feature"):
+                if source in plane:
+                    self._link((source, plane[source]), key, side.title() + " Limit", side)
         ref = feature_reference(document, obj)
         role = "Direction" if obj["kind"] in LINEAR else "Axis"
         kind = ref["kind"]
@@ -217,7 +222,7 @@ class Issue:
     key: Key
     reason: str
     can_isolate: bool
-    projections: tuple[int | None, ...] = (None,)
+    projections: tuple[int | str | None, ...] = (None,)
 
 
 class Deletion:
@@ -270,6 +275,11 @@ class Deletion:
                        for i in projections if i is not None)
         if "sketch_id" not in obj and obj.get("kind") != "CircularPattern":
             return False
+        frames = self.snapshot.get("resolved_limits", {}).get(key[1], {})
+        if any(slot not in frames for slot in projections if slot in SIDES):
+            return False
+        if None not in projections:
+            return True
         ref = feature_reference(self.document, obj)
         return (ref["kind"] in ("face", "edge", "line", "geometry", "center_axis", "sketch_circle") and
                 key[1] in self.snapshot.get("resolved_refs", {}))
@@ -326,6 +336,9 @@ class Deletion:
         reason = reason.strip() or message
         match = re.match(r"External (\d+)\b", reason)
         projections = (int(match.group(1)),) if match else (None,)
+        for side in SIDES:
+            if reason.lower().startswith(side + " limit"):
+                projections = (side,)
         can_isolate = self._can_isolate(key, projections)
         if key[0] == "sketch" and not match and "support" not in reason.lower():
             can_isolate = False
@@ -405,7 +418,11 @@ class Deletion:
                 record = sketch["external_refs"][identifier]
                 record.update(key=None, isolated=True)
         for feature in draft.features:
-            if ("feature", feature["id"]) in self.isolated:
+            frozen = self._frozen.get(("feature", feature["id"]), set())
+            for side in frozen.intersection(SIDES):
+                frame = self.snapshot["resolved_limits"][feature["id"]][side]
+                set_plane(feature, side, {"isolated": deepcopy(frame)})
+            if None in frozen:
                 field = "direction_ref" if feature["kind"] in LINEAR else "axis_ref"
                 axis = self.snapshot["resolved_refs"][feature["id"]]
                 feature[field] = {"kind": "isolated", "o": list(axis["o"]), "d": list(axis["d"])}

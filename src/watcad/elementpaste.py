@@ -10,7 +10,7 @@ from .external import support_frame
 from .panels import panel_button
 from .repairui import ReferencePicker, _sync
 
-_FIELDS = ("support", "projection", "axis", "direction")
+_FIELDS = ("support", "projection", "axis", "direction", "first", "second")
 _EDITABLE = ("feature", "measure", "geometry")
 
 
@@ -378,7 +378,7 @@ class PasteElements(ReferencePicker):
                     sketch = w.panel.sketch
                     sketch.currentIndexChanged.connect(
                         lambda: button.setEnabled(sketch.currentData() in self.plan.items))
-                    w.panel.layout().insertWidget(1, button)
+                    w.panel.main_column.insertWidget(1, button)
                     w.panel.change_support = button
             w.state = "PreparingPaste"
             w._evaluate(draft.before_feature(i), prepared, "Preparing copied profile…", on_error=self.failed)

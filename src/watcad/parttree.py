@@ -12,7 +12,7 @@ from .geometryview import visible as geometry_visible
 from .materialui import apply_material, edit_material, material_icon
 from .measurepanel import measure_icon
 from .measureview import summary, rows
-from .references import PLANES, feature_reference
+from .references import PLANES
 from .repairui import isolated_inputs, describe
 from .sketchdisplay import HIDDEN
 
@@ -253,9 +253,8 @@ class PartTree(QObject):
             for f in doc.features:
                 key = ("feature", f["id"])
                 owner = f.get("body_id", 0)
-                ref = feature_reference(doc, f) if "sketch_id" in f or "axis_ref" in f else None
                 item = _row(w.items["body", owner], key, f["name"], f["kind"],
-                            isolated=ref and ref["kind"] == "isolated")
+                            isolated=any(isolated_inputs(f)))
                 w.items[key] = item
                 warning = w.history.snapshot.get("boolean_warnings", {}).get(f["id"])
                 if warning:

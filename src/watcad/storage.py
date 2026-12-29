@@ -14,7 +14,7 @@ import tempfile
 from uuid import UUID
 
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")

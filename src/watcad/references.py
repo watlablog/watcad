@@ -302,14 +302,24 @@ def check_profile_side(entities, a, b, *, off_plane=False):
     size = np.linalg.norm(normal)
     if size <= ANGLE_TOL:
         raise ValueError("A rotation axis perpendicular to the sketch cannot sweep a solid.")
-    normal /= size
+    minimum, maximum = profile_extents(entities, a, normal / size)
+    if minimum < -DIST_TOL and maximum > DIST_TOL:
+        raise ValueError("The profile must stay on one side of the rotation axis.")
+    if off_plane and minimum <= DIST_TOL and maximum >= -DIST_TOL:
+        raise ValueError("The profile must stay clear of the projected off-plane axis.")
+
+
+def profile_extents(entities, a, normal):
+    """Exact range of (point - a) dot normal, including extrema inside arcs."""
+    scale = np.linalg.norm(normal)
     minimum, maximum = math.inf, -math.inf
     for entity in entities:
         if entity.get("construction") or entity["kind"] == "point":
             continue
         if entity["kind"] == "circle":
             d = np.dot(np.subtract(entity["center"], a), normal)
-            low, high = d-entity["radius"], d+entity["radius"]
+            radius = entity["radius"] * scale
+            low, high = d-radius, d+radius
         else:
             if entity["kind"] == "arc":
                 angles = [entity["start"], entity["end"]]
@@ -324,10 +334,7 @@ def check_profile_side(entities, a, b, *, off_plane=False):
             values = np.subtract(points, a) @ normal
             low, high = values.min(), values.max()
         minimum, maximum = min(minimum, low), max(maximum, high)
-    if minimum < -DIST_TOL and maximum > DIST_TOL:
-        raise ValueError("The profile must stay on one side of the rotation axis.")
-    if off_plane and minimum <= DIST_TOL and maximum >= -DIST_TOL:
-        raise ValueError("The profile must stay clear of the projected off-plane axis.")
+    return minimum, maximum
 
 
 def resolve_geometry(snapshot, feature, ref, entities):

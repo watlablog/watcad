@@ -9,6 +9,7 @@ import numpy as np
 
 from . import codehistory
 from .dependencies import DependencyGraph
+from .limits import SIDES, issue_slot, planes, set_plane
 from .document import MEASURE_NAMES, PartDocument, evaluate
 from .external import CIRCLE_POINTS
 from .geohistory import group_body
@@ -116,7 +117,13 @@ def _links(graph, owner, snapshot, geometry_owners):
             continue  # An edge or vertex can have multiple generating features.
         seen.add((target, rid))
         frame = fallback = None
-        if rid is not None:
+        if rid in SIDES:
+            kind = rid
+            limit = snapshot.get("resolved_limits", {}).get(target, {}).get(kind)
+            if limit:
+                fallback = {"isolated": limit}
+            rid = None
+        elif rid is not None:
             kind = "projection"
             frame = snapshot.get("frames", {}).get(target)
             solved = snapshot.get("resolved_sketches", {}).get(target, graph.nodes[link.target])
@@ -452,6 +459,9 @@ def _history(draft, source, bodies, *, repair=False, replacing=(), before=None,
         elif "sketch_id" in item:
             sid = item["sketch_id"]
             item["sketch_id"] = profiles[sid] if sid in profiles else ids[sid]
+            for side, plane in planes(item):
+                if (old, side) not in replacing:
+                    reference(plane)
             if (old, None) not in replacing:
                 reference(item.get("direction_ref") or item.get("axis_ref") or {})
     for key, props in source.appearance.items():
@@ -463,7 +473,9 @@ def _history(draft, source, bodies, *, repair=False, replacing=(), before=None,
 
 def _assign(target, issue, ref):
     kind = issue["kind"]
-    if kind == "projection":
+    if kind in SIDES:
+        set_plane(target, kind, deepcopy(ref))
+    elif kind == "projection":
         target["external_refs"][issue["projection"]] = deepcopy(ref)
     elif kind == "geometry":
         target["params"] = deepcopy(ref)
@@ -691,8 +703,7 @@ def repair(draft, body_id, *, replacements=None, auto=False, as_result=False, ev
         source = decode_pending(pending["model"], pending["appearance"])
         # Insert the repaired members at the current end of history, allowing
         # references to geometry created after the failed paste.
-        replacing = {(issue["target"], issue["projection"]) for issue in pending["issues"]
-                     if issue["kind"] != "rebuild"}
+        replacing = {issue_slot(issue) for issue in pending["issues"] if issue["kind"] != "rebuild"}
         # The placeholder root keeps its ID. Its hidden operands have never
         # been live in this document, so allocate new IDs after the undo floor.
         owners = {body_id: body_id}

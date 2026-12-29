@@ -468,12 +468,14 @@ class DimensionController:
             editor.annotations.update()
         return True
 
-    def paint(self, painter, sketch=None, *, reserved=()):
+    def paint(self, painter, sketch=None, *, reserved=(), show_selection=True):
         """Lay out all static labels before drawing any extension or leader."""
         editor = self.editor
         if sketch is None:
             sketch = editor.sketch
         editor.label_hits = []
+        editor.label_bounds = {}
+        selected = set(editor.selection) if show_selection else set()
         metrics = painter.fontMetrics()
         self._gaps = QRegion()
         for rect in reserved:
@@ -489,11 +491,11 @@ class DimensionController:
             if not (editor.show_dimensions if "value" in c else editor.show_constraints):
                 continue
             ref = ("c", c["id"])
-            color = (ERROR if c["id"] in editor.problem else SELECTED if ref in editor.selection
+            color = (ERROR if c["id"] in editor.problem else SELECTED if ref in selected
                      else HOVER if ref == editor.preselection else "#a6f0b4")
             if c.get("reference"):
                 c = dict(c, value=_measure(sketch, c["kind"], c["refs"]))
-                if ref not in editor.selection and ref != editor.preselection:
+                if ref not in selected and ref != editor.preselection:
                     color = ERROR
             manual = "label" in c
             text = _text(c)
@@ -502,6 +504,12 @@ class DimensionController:
             rect = _label_rect(metrics, text, center, None if manual else self._occupied)
             self._occupied |= QRegion(rect.toAlignedRect())
             editor.label_hits.append((rect, c["id"]))
+            # Enclosure tests use only the visible text, excluding both
+            # the larger click target and any dimension lines or leaders.
+            ink = QRectF(metrics.tightBoundingRect(text))
+            ink.translate(rect.center().x() - metrics.horizontalAdvance(text) / 2,
+                          rect.center().y() + (metrics.ascent() - metrics.descent()) / 2)
+            editor.label_bounds[c["id"]] = ink.getCoords()
             self._gaps |= _gap(metrics, rect, text)
             labels.append((rect, text, color, c))
         painter.save()

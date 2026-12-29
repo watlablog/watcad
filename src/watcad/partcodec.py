@@ -13,6 +13,7 @@ from . import materials, sketch as sk
 from .geohistory import KINDS as GEOMETRY_KINDS, validate as validate_geometry
 from .document import BOOLEAN_KINDS, DRESS_UP_KINDS, KINDS, MEASURE_NAMES, PartDocument, _track_material
 from .external import CIRCLE_POINTS
+from .limits import SIDES, issue_slot, planes
 from .graphics import prune_appearance
 from .references import DIST_TOL, LINEAR, PLANES, fixed_frame
 from .storage import check_solids
@@ -330,13 +331,7 @@ def _constraint(sketch, c, refs):
     _require(type(c.get("flip", False)) is bool)
 
 
-def _sketch(sketch):
-    # Legacy single-body definitions use the implicit PartBody (ID 0).
-    base = "id name support entities axis"
-    current = sketch.get("version") == 2
-    _fields(sketch, base + " version points next constraints" if current else base,
-            "body_id external_refs" if current else "body_id")
-    support = sketch["support"]
+def _support(support):
     if "geometry" in support:
         _fields(support, "geometry")
         _integer(support["geometry"])
@@ -350,6 +345,15 @@ def _sketch(sketch):
         _fields(support, "feature role")
         _integer(support["feature"])
         _integer(support["role"])
+
+
+def _sketch(sketch):
+    # Legacy single-body definitions use the implicit PartBody (ID 0).
+    base = "id name support entities axis"
+    current = sketch.get("version") == 2
+    _fields(sketch, base + " version points next constraints" if current else base,
+            "body_id external_refs" if current else "body_id")
+    _support(sketch["support"])
     if sketch["axis"] is not None:
         for point in _array(sketch["axis"], 2):
             _vector(point)
@@ -515,7 +519,16 @@ def _feature(feature, ranks):
         return
     if kind in KINDS:
         ref = "direction_ref" if kind in LINEAR else "axis_ref"
-        _fields(feature, base + "sketch_id length through_all axis_mode", ref)
+        optional = ref + " limit_plane second_limit" if kind in LINEAR else ref
+        _fields(feature, base + "sketch_id length through_all axis_mode", optional)
+        if "second_limit" in feature:
+            second = feature["second_limit"]
+            _fields(second, "length through_all", "limit_plane")
+            _number(second["length"])
+            _require(type(second["through_all"]) is bool)
+        for side, plane in planes(feature):
+            _require(isinstance(plane, dict))
+            _support(plane)
         _integer(feature["sketch_id"])
         _number(feature["length"])
         _require(type(feature["through_all"]) is bool)
@@ -591,8 +604,11 @@ def _issue(issue, sketches, features, owner, geometry):
     kind, fallback = issue["kind"], issue["fallback"]
     if kind != "projection":
         _require(issue["projection"] is None and issue["frame"] is None)
-    if kind == "support":
-        _require(target in sketches)
+    if kind == "support" or kind in SIDES:
+        if kind == "support":
+            _require(target in sketches)
+        else:
+            _require(target in features and kind in dict(planes(features[target])))
         if fallback is not None:
             _fields(fallback, "isolated")
             _frame(fallback["isolated"])
@@ -663,7 +679,7 @@ def _pending(body):
     _require(issues and len({issue["id"] for issue in issues}) == len(issues))
     for issue in issues:
         _issue(issue, sketches, features, owner, geometry)
-    _require(len({(i["target"], i["projection"]) for i in issues}) == len(issues))
+    _require(len({issue_slot(i) for i in issues}) == len(issues))
     metrics = record["metrics"]
     _require((metrics is not None) == any(f["kind"] in (*KINDS, "Solid") for f in features.values()))
     if metrics is not None:

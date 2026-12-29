@@ -143,24 +143,18 @@ Axis resolve_axis(const py::dict& feature, bool linear, const Frame& f,
     throw std::runtime_error("Select a valid direction or axis.");
 }
 
-// The signed speed through the sketch plane changes sign at the projected
-// axis. Test curve extrema there, but sweep about the original 3D line.
-bool check_rotation(const Axis& axis, const Frame& f, const py::list& entities)
+// Exact extrema of the projection, including points in the interior of
+// circular arcs. Used both to test a revolution and to bound a linear cut.
+std::pair<double, double> profile_range(const Frame& f, const py::list& entities,
+                                        Point origin, Point n)
 {
-    const auto side = cross(f.n(), axis.d);
-    if (dot(side, side) <= kAngleTol*kAngleTol)
-        throw std::runtime_error("The rotation axis cannot be normal to the sketch plane.");
-    const auto n = unit(side);
-    const double offset = dot(sub(f.o, axis.o), n);
-    const double u = dot(n, f.u), v = dot(n, f.v);
+    const double offset = dot(sub(f.o, origin), n);
+    const double u = dot(n, f.u), v = dot(n, f.v), scale = std::hypot(u, v);
     auto distance = [&](PlanePoint p) { return offset + p[0]*u + p[1]*v; };
-    const bool off_plane = std::abs(dot(axis.d, f.n())) > kAngleTol ||
-        std::abs(dot(sub(axis.o, f.o), f.n())) > kDistanceTol;
-    bool positive = false, negative = false, touching = false;
+    double low = std::numeric_limits<double>::infinity(), high = -low;
     auto include = [&](double d) {
-        touching |= std::abs(d) <= kDistanceTol;
-        positive |= d > kDistanceTol;
-        negative |= d < -kDistanceTol;
+        low = std::min(low, d);
+        high = std::max(high, d);
     };
     for (auto value : entities)
     {
@@ -172,23 +166,38 @@ bool check_rotation(const Axis& axis, const Frame& f, const py::list& entities)
             const auto radius = e["radius"].cast<double>();
             if (kind == "circle")
             {
-                include(center-radius);
-                include(center+radius);
+                include(center-radius*scale);
+                include(center+radius*scale);
                 continue;
             }
             const double start = e["start"].cast<double>(), end = e["end"].cast<double>();
             const double theta = std::atan2(v, u);
-            for (double t : {start, end}) include(center + radius*std::cos(t-theta));
+            for (double t : {start, end}) include(center + radius*scale*std::cos(t-theta));
             for (double t : {theta, theta+kPi})
                 if (t + 2*kPi*std::ceil((start-t)/(2*kPi)) <= end)
-                    include(center + radius*std::cos(t-theta));
+                    include(center + radius*scale*std::cos(t-theta));
         }
         else
             for (auto p : e["points"].cast<std::vector<PlanePoint>>()) include(distance(p));
     }
-    if (positive && negative)
+    if (!std::isfinite(low) || !std::isfinite(high))
+        throw std::runtime_error("Draw a valid closed profile.");
+    return {low, high};
+}
+
+// The signed speed through the sketch plane changes sign at the projected
+// axis. Test curve extrema there, but sweep about the original 3D line.
+bool check_rotation(const Axis& axis, const Frame& f, const py::list& entities)
+{
+    const auto side = cross(f.n(), axis.d);
+    if (dot(side, side) <= kAngleTol*kAngleTol)
+        throw std::runtime_error("The rotation axis cannot be normal to the sketch plane.");
+    const auto [low, high] = profile_range(f, entities, axis.o, unit(side));
+    const bool off_plane = std::abs(dot(axis.d, f.n())) > kAngleTol ||
+        std::abs(dot(sub(axis.o, f.o), f.n())) > kDistanceTol;
+    if (low < -kDistanceTol && high > kDistanceTol)
         throw std::runtime_error("The profile must stay on one side of the projected rotation axis.");
-    if (off_plane && touching)
+    if (off_plane && low <= kDistanceTol && high >= -kDistanceTol)
         throw std::runtime_error("Keep the profile clear of the projected axis for an out-of-plane revolution.");
     return off_plane;
 }

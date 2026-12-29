@@ -22,7 +22,7 @@ def supported(w):
     p = w.panel
     if isinstance(p, SketchEditor):
         return not (p.closed or p.solving or p.input or p.pending or p.drag_ref or p.drag_label is not None
-                    or p.tool == "constraints" or p.dimensions.active or p.queue)
+                    or p.box_start is not None or p.tool == "constraints" or p.dimensions.active or p.queue)
     return isinstance(p, (FeaturePanel, DressUpPanel))
 
 
@@ -30,6 +30,8 @@ def _fields(p):
     if isinstance(p, FeaturePanel):
         if not p.linear:
             return ("angle", "reverse")
+        if p.first.type.currentText() == "To Plane":
+            return ("reverse",)
         if p.feature["kind"] == "Pocket" and p._allow_through_all:
             return ("length", "reverse", "through_all")
         return ("length", "reverse")
@@ -44,7 +46,8 @@ def context(w):
         return dict(kind="Sketcher", **draft_summary(p.selection_sketch, p.selection),
                     instruction="Edit this open sketch in local UV, without sketch(), end_sketch() or features. "
                                 "s1, s2... are ordered Sketcher picks. The user exits or cancels.")
-    fields = {name: (getattr(p, name).isChecked() if name in ("reverse", "through_all")
+    fields = {name: (p.first.type.currentText() == "Through All" if name == "through_all"
+                     else getattr(p, name).isChecked() if name == "reverse"
                      else getattr(p, name).value()) for name in _fields(p)}
     return dict(kind=p.feature["kind"], fields=fields,
                 instruction="Use set_field actions only on listed fields. The user previews and confirms.")
@@ -54,8 +57,8 @@ def _stamp(p):
     if isinstance(p, SketchEditor):
         return (p.sketch, p.selection)
     if isinstance(p, FeaturePanel):
-        return (p.feature, p.sketch.currentData(), p.reference(), p.length.value(), p.angle.value(),
-                p.reverse.isChecked(), p.through_all.isChecked())
+        limits = tuple((side, f.type.currentText(), f.length.value(), f.support) for side, f in p.active_limits())
+        return (p.feature, p.sketch.currentData(), p.reference(), p.angle.value(), p.reverse.isChecked(), limits)
     return (p.feature,)
 
 
@@ -85,7 +88,7 @@ def prepare(w, code, actions):
         key, value = entry["name"], entry["value"]
         if key not in current or key in changes:
             raise ValueError(f"Choose an available field once: {key}.")
-        widget = getattr(p, key)
+        widget = getattr(p, key, None)
         if type(current[key]) is bool:
             if type(value) is not bool:
                 raise ValueError(f"{key} needs True or False.")
@@ -118,6 +121,9 @@ def apply(w, candidate):
         p.set_tool("Select")
         return
     for key, value in candidate.changes.items():
+        if key == "through_all":
+            p.first.type.setCurrentText("Through All" if value else "Length")
+            continue
         widget = getattr(p, key)
         if type(value) is bool:
             widget.setChecked(value)

@@ -67,7 +67,8 @@ def _pick(doc, snap, item, number):
             record["owner"] = f"f{fid}"
             if f["planar"]:
                 record["frame"] = {k: _rounded(v) for k, v in f["frame"].items()}
-                if (f["role"] == 2 and any(x["id"] == fid and x["kind"] == "Pad" for x in doc.features)
+                if (f["role"] == 2 and any(x["id"] == fid and x["kind"] == "Pad" and "limit_plane" not in x
+                                           for x in doc.features)
                         and abs(np.dot(data["normal"], snap["resolved_refs"][fid]["d"])) > .999999):
                     record["pad_end"] = f"f{fid}"
     return record
@@ -119,7 +120,13 @@ def summary(doc, snap, owner, selection):
             short["sketch"] = f"k{f['sketch_id']}"
             if short["id"] in wanted:
                 wanted.add(short["sketch"])
-        if f.get("through_all"):
+        if "second_limit" in f:
+            second = f["second_limit"]
+            short["second_limit"] = ("To Plane" if "limit_plane" in second else
+                                     "Through All" if second["through_all"] else second["length"])
+        if "limit_plane" in f:
+            short["limit"] = "To Plane"
+        elif f.get("through_all"):
             short["through_all"] = True
         elif f["kind"] in ("Pad", "Pocket"):
             short["length"] = f["length"]
@@ -342,7 +349,10 @@ def _verify_intent(before, draft, snap, owner, intent, report, bindings, selecti
                 check(actual, expected, f"Overall {axis} (mm)")
         pad_length = re.search(r"Pad(?:\.\d+)?(?:の)?\s*(?:長さ|length)" + _VALUE, text, re.I)
         if pad_length and len(affected) == 1 and affected[0]["kind"] == "Pad":
-            check(affected[0]["length"], pad_length[1], "Pad length (mm)")
+            if "limit_plane" in affected[0]:
+                report["unverified"].append("Check the distance to the selected limit plane.")
+            else:
+                check(affected[0]["length"], pad_length[1], "Pad length (mm)")
         for pattern, axis in ((r"(?:板幅|横幅|(?<!縦)幅|width)", 0), (r"(?:縦幅|奥行き|height)", 1)):
             value = re.search(pattern + _VALUE, text, re.I)
             if value and not re.search("ブラケット|bracket|shaft|溝|groove|段付", prompt, re.I):
@@ -408,7 +418,11 @@ def _verify_intent(before, draft, snap, owner, intent, report, bindings, selecti
         if thickness and not re.search("ブラケット|bracket", prompt, re.I) and len(
                 [f for f in draft.features if f["body_id"] == owner and f["kind"] == "Pad"]) == 1:
             pad = next(f for f in draft.features if f["body_id"] == owner and f["kind"] == "Pad")
-            check(pad["length"], thickness[1], "Pad thickness (mm)")
+            second = pad.get("second_limit", {})
+            if "limit_plane" in pad or "limit_plane" in second:
+                report["unverified"].append("Check the thickness at the selected limit plane.")
+            else:
+                check(pad["length"] + second.get("length", 0), thickness[1], "Pad thickness (mm)")
         if index and not _has_evidence(text, evidence, report):
             report["unverified"].append(text)
     if not requirements:

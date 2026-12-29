@@ -281,7 +281,7 @@ def test_empty_tool_receives_sketch_on_pre_operation_target_and_negative_pocket(
     sid = w.history.document.sketches[-1]["id"]
     assert w.selected_key == ("sketch", sid)
     w.start_feature("Pocket")
-    assert not w.panel.through_all.isEnabled()
+    assert all(f.type.findText("Through All") == -1 for f in w.panel.limits.values())
     w.panel.length.setValue(6)
     w.evaluate_feature(True)
     ready(w)

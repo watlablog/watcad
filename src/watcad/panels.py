@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (
     QStyleOptionButton, QStyleOptionComboBox, QVBoxLayout,
 )
 
-from .references import default_axis, feature_reference, object_name, reference_name
+from .limits import SIDES
+from .references import PLANES, default_axis, feature_reference, object_name, reference_name
 
 
 _CHECKED_STYLE = """
@@ -107,6 +108,70 @@ class SelectionField(QComboBox):
         event.ignore()
 
 
+class LimitFields:
+    """Keep an inactive side's inputs local to the open editor."""
+
+    def __init__(self, panel, form, side, initial, earlier):
+        self.side = side
+        self.type = QComboBox()
+        self.type.setAccessibleName(f"{side.title()} Limit Type")
+        self.type.addItems(["Length", "To Plane"])
+        if panel._allow_through_all or initial.get("through_all"):
+            self.type.addItem("Through All")
+        self.length = number(initial.get("length", 10.), True)
+        self.length.setSuffix(" mm")
+        self.plane = SelectionField(panel)
+        self.plane.setAccessibleName(f"{side.title()} Limit Plane")
+        self.plane.addItem("Select a plane…", None)
+        for name in PLANES:
+            self.plane.addItem(name + " plane", {"plane": name})
+        for obj in panel.document.geometry_features:
+            if obj["kind"] == "Plane" and obj["id"] in earlier:
+                self.plane.addItem(obj["name"], {"geometry": obj["id"]})
+        self.support = None
+        if "limit_plane" in initial:
+            self.type.setCurrentText("To Plane")
+            self.set_plane(panel.document, initial["limit_plane"])
+        elif initial.get("through_all"):
+            self.type.setCurrentText("Through All")
+        form.addRow("Type", self.type)
+        form.addRow("Length", self.length)
+        form.addRow("Plane", self.plane)
+        self.type.currentTextChanged.connect(lambda: panel.limit_changed(side))
+        self.length.valueChanged.connect(lambda: panel.limit_changed(side))
+        self.plane.pick_requested.connect(lambda: panel.set_target(side))
+        self.plane.activated.connect(lambda i: panel.select_plane(side, self.plane.itemData(i)))
+
+    def set_plane(self, document, ref):
+        self.support = deepcopy(ref)
+        index = next((i for i in range(self.plane.count()) if self.plane.itemData(i) == ref), -1)
+        if index < 0:
+            if "isolated" in ref:
+                label = "Isolated plane"
+            elif "feature" in ref:
+                label = reference_name(document, dict(ref, kind="face"))
+            else:
+                label = document.geometry(ref["geometry"])["name"]
+            self.plane.addItem(label, ref)
+            index = self.plane.count() - 1
+        self.plane.setCurrentIndex(index)
+        self.plane.setToolTip(self.plane.currentText())
+
+    def sync(self, busy):
+        self.type.setEnabled(not busy)
+        self.length.setEnabled(not busy and self.type.currentText() == "Length")
+        self.plane.setEnabled(not busy and self.type.currentText() == "To Plane")
+
+    def values(self):
+        mode = self.type.currentText()
+        values = dict(length=self.length.value(), through_all=mode == "Through All")
+        if mode == "To Plane":
+            if not self.support:
+                raise ValueError(f"{self.side.title()} Limit: Select a plane or a planar face.")
+            values["limit_plane"] = deepcopy(self.support)
+        return values
+
+
 class FeaturePanel(QDialog):
     evaluate_requested = Signal(bool)
     cancel_requested = Signal()
@@ -128,34 +193,35 @@ class FeaturePanel(QDialog):
         self._disabled_axes = {}
         self._validation_error = ""
         self.validate = None
+        self.check_plane = None
         self.setStyleSheet("""
             QGroupBox {font-weight: 600; padding-top: 8px;}
             QComboBox[armed="true"] {background-color: #2163a9; color: white;
                 border: 1px solid #134780; border-radius: 3px; padding: 3px;}
         """ + _CHECKED_STYLE)
-        layout = QVBoxLayout(self)
-        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        columns = QHBoxLayout(self)
+        columns.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        layout = QVBoxLayout()
+        self.main_column = layout
+        columns.addLayout(layout)
 
-        def group(title):
+        def group(title, column=layout):
             box = QGroupBox(title)
             box.setFixedWidth(308)
-            layout.addWidget(box)
+            column.addWidget(box)
             form = QFormLayout(box)
             form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             return form
 
         limits = group("First Limit" if self.linear else "Limits")
-        self.length = number(feature["length"], True)
-        self.length.setSuffix(" mm")
         self.angle = number(feature["angle"], True, 360)
         self.angle.setSuffix(" deg")
-        self.through_all = QCheckBox("Through All")
         self._allow_through_all = document.can_use_through_all(feature)
-        self.through_all.setChecked(feature["through_all"])
+        earlier = document.predecessors(feature)
+        self.limits = {}
         if self.linear:
-            limits.addRow("Length", self.length)
-            if kind == "Pocket":
-                limits.addRow("", self.through_all)
+            self.first = self.limits["first"] = LimitFields(self, limits, "first", feature, earlier)
+            self.length = self.first.length
         else:
             limits.addRow("Angle", self.angle)
 
@@ -166,7 +232,6 @@ class FeaturePanel(QDialog):
         # The input profile belongs to the target body. Direction and axis
         # picks may use any sketch that existed before this feature.
         body_id = feature.get("body_id", 0)
-        earlier = document.predecessors(feature)
         self._line_sources = [s for s in document.sketches if s["id"] in earlier]
         for sketch in self._line_sources:
             if sketch.get("body_id", 0) == body_id:
@@ -196,11 +261,22 @@ class FeaturePanel(QDialog):
             row.addStretch()
             row.addWidget(self.more)
             layout.addLayout(row)
-            direction = group("Direction")
+            right = QVBoxLayout()
+            columns.addLayout(right)
+            second = group("Second Limit", right)
+            self._second_box = second.parentWidget()
+            self.second_enabled = QCheckBox("Enable Second Limit")
+            self.second_enabled.setChecked("second_limit" in feature)
+            second.addRow(self.second_enabled)
+            self.second = self.limits["second"] = LimitFields(
+                self, second, "second", feature.get("second_limit", {}), earlier)
+            self.second_enabled.toggled.connect(lambda: self.limit_changed())
+            direction = group("Direction", right)
             self.direction = self.axis
             self._direction_box = direction.parentWidget()
             direction.addRow(self.normal)
             direction.addRow("Reference", self.direction)
+            right.addStretch()
             self.more.toggled.connect(self._expand)
         else:
             group("Axis").addRow("Selection", self.axis)
@@ -241,38 +317,80 @@ class FeaturePanel(QDialog):
 
         self._sync_reference()
         if self.linear:
-            self.more.setChecked(not self.normal.isChecked())
+            self.more.setChecked(not self.normal.isChecked() or self.second_enabled.isChecked())
             self._expand(self.more.isChecked())
         self.sketch.currentIndexChanged.connect(self._profile_changed)
         self.sketch.pick_requested.connect(lambda: self.set_target("profile"))
         self.axis.currentIndexChanged.connect(self._axis_changed)
         self.axis.pick_requested.connect(lambda: self.set_target(self._target_name))
         self.normal.toggled.connect(lambda checked: self.set_reference({"kind": "normal"} if checked else None))
-        for widget in (self.length, self.angle):
-            widget.valueChanged.connect(self._changed)
-        for widget in (self.reverse, self.through_all):
-            widget.toggled.connect(self._changed)
+        self.angle.valueChanged.connect(self._changed)
+        self.reverse.toggled.connect(self._changed)
         self._sync_enabled()
         self.set_target(self._next_target())
 
     def _next_target(self):
         if self.sketch.currentData() is None:
             return "profile"
-        return self._target_name if self._reference is None else ""
+        if self._reference is None:
+            return self._target_name
+        for side, fields in self.active_limits():
+            if fields.type.currentText() == "To Plane" and not fields.support:
+                return side
+        return ""
+
+    def active_limits(self):
+        for side, fields in self.limits.items():
+            if side == "first" or self.second_enabled.isChecked():
+                yield side, fields
+
+    @property
+    def picking_reference(self):
+        return self.target in ("direction", "axis", *SIDES)
+
+    def limit_changed(self, side=None):
+        if side == "second":
+            with QSignalBlocker(self.second_enabled):
+                self.second_enabled.setChecked(True)
+        self.set_target(self._next_target())
+        self._changed()
+
+    def select_plane(self, side, support):
+        fields = self.limits[side]
+        if support and self.check_plane:
+            try:
+                flip = self.check_plane(side, support)
+            except ValueError as error:
+                fields.set_plane(self.document, fields.support)
+                self.set_target(side)
+                self.set_validation_error(str(error))
+                return
+            if flip:
+                with QSignalBlocker(self.reverse):
+                    self.reverse.toggle()
+        fields.set_plane(self.document, support)
+        self.limit_changed(side)
 
     def _expand(self, checked):
+        previous = self.width()
         self.more.setText("<< Less" if checked else "More >>")
+        self._second_box.setVisible(checked)
         self._direction_box.setVisible(checked)
-        if not checked and self.target == "direction":
+        if self.isVisible():
+            self.adjustSize()
+            self.move(self.x() + previous - self.width(), self.y())
+        if not checked and self.target in ("direction", "second"):
             self.set_target("")
 
     def set_target(self, name):
         if name == self.target:
             return
-        if name == "direction":
+        if name in ("direction", "second"):
             self.more.setChecked(True)
         self.target = name
-        for widget, field in ((self.sketch, "profile"), (self.axis, self._target_name)):
+        fields = [(self.sketch, "profile"), (self.axis, self._target_name)]
+        fields.extend((limit.plane, side) for side, limit in self.limits.items())
+        for widget, field in fields:
             widget.setProperty("armed", name == field)
             widget.style().unpolish(widget)
             widget.style().polish(widget)
@@ -282,8 +400,10 @@ class FeaturePanel(QDialog):
     def _sync_enabled(self):
         for widget in (self.angle, self.reverse, self.more, self.sketch, self.normal):
             widget.setEnabled(not self._busy)
-        self.through_all.setEnabled(not self._busy and self._allow_through_all)
-        self.length.setEnabled(not self._busy and not self.through_all.isChecked())
+        if self.linear:
+            self.second_enabled.setEnabled(not self._busy)
+            for fields in self.limits.values():
+                fields.sync(self._busy)
         self.axis.setEnabled(not self._busy and not self.normal.isChecked())
         ready = not self._busy and not self._validation_error and not self._next_target()
         self.ok.setEnabled(ready)
@@ -425,9 +545,15 @@ class FeaturePanel(QDialog):
             raise ValueError("Select a sketch for this feature.")
         if self._reference is None:
             raise ValueError(f"Select a valid {self._target_name} for this feature.")
-        values = {**self.feature, "sketch_id": self.sketch.currentData(), "length": self.length.value(),
+        values = {**self.feature, "sketch_id": self.sketch.currentData(),
                   "angle": self.angle.value(), "reverse": self.reverse.isChecked(),
-                  "through_all": self.through_all.isChecked(), self._field_name: self.reference()}
+                  self._field_name: self.reference()}
+        if self.linear:
+            values.pop("limit_plane", None)
+            values.pop("second_limit", None)
+            values.update(self.first.values())
+            if self.second_enabled.isChecked():
+                values["second_limit"] = self.second.values()
         if self._reference["kind"] == "sketch_axis":
             values["axis_mode"] = self._reference["axis"]
         elif not self.linear and self._reference == self._preset("construction"):
@@ -439,7 +565,7 @@ class FeaturePanel(QDialog):
         self.cancel_requested.emit()
 
     def reject(self):
-        if self.target in ("direction", "axis") and not self._busy:
+        if self.picking_reference and not self._busy:
             self.set_target("")
         else:
             self.cancel_requested.emit()

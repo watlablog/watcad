@@ -28,7 +28,8 @@ _FIELDS = {"Pad": {"length": "length"}, "Pocket": {"length": "length"},
 def _edit_field(feature, args):
     name = next(k for k in ("length", "angle", "radius") if args[k] is not None)
     field = _FIELDS.get(feature["kind"], {}).get(name)
-    if not field or feature.get("through_all") or (field == "angle" and feature.get("mode") == "lengths"):
+    if (not field or feature.get("through_all") or "limit_plane" in feature
+            or field == "angle" and feature.get("mode") == "lengths"):
         raise ValueError(f"{name} is not a driving parameter of {feature['name']}.")
     return field, args[name]
 

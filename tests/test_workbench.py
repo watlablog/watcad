@@ -1018,7 +1018,7 @@ def test_pocket_rectangle_across_plate_edge(window, monkeypatch, start, end, are
     assert window.state == "Idle" and window.panel is None
     assert window.history.snapshot["metrics"]["volume"] == pytest.approx(initial - area * 4)
     window.start_feature("Pocket", window.history.document.features[-1]["id"])
-    window.panel.through_all.click()
+    window.panel.first.type.setCurrentText("Through All")
     window.panel.preview.click()
     wait_ready(window)
     assert window.visible_snapshot["metrics"]["volume"] == pytest.approx(initial - area * 10)

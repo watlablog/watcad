@@ -390,7 +390,7 @@ class GeometryLayer:
             g = self.values[i]
             kind = g["kind"]
             if kind == "Plane":
-                if mode in ("all", "face"):
+                if mode in ("all", "face", "plane"):
                     planes[i] = actors[0]
             elif kind in SURFACES:
                 if mode in ("all", "face"):

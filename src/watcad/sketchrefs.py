@@ -149,7 +149,7 @@ class SketchReferences:
             painter.setPen(QPen(QColor("#ffdc60"), 1.5))
             for _, point in self.centers:
                 painter.drawEllipse(QPointF(*view.qt_position(point)), 4, 4)
-        chosen = {ref[1]: canvas.selection_color(ref) for ref in e.selection if ref[0] == "external"}
+        chosen = {ref[1]: canvas.selection_color(ref) for ref in e.displayed_selection if ref[0] == "external"}
         if e.preselection and e.preselection[0] == "external":
             chosen.setdefault(e.preselection[1], HOVER)
         records = e.sketch.get("external_refs", {})

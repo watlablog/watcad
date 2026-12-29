@@ -17,7 +17,7 @@ from .sketchrefs import SketchReferences
 from .dimensions import DIMENSIONS, DimensionController
 from .sketchcanvas import SketchCanvas
 from .sketchdrag import SketchDrag
-from .sketchprojection import SketchProjection
+from .sketchprojection import SelectionWindow, SketchProjection
 from .smartpick import SmartPick, apply_pick
 from .worker import SketchProcess
 
@@ -75,6 +75,7 @@ class SketchEditor(QObject):
         self.spacing = 1.
         self.construction = False
         self.problem, self.label_hits = [], []
+        self.label_bounds = {}
         self.input = None
         self.solving = self.closed = False
         self.worker = SketchProcess()
@@ -109,6 +110,10 @@ class SketchEditor(QObject):
     def selection(self):
         return self.session.selection
 
+    @property
+    def displayed_selection(self):
+        return self.selection_box.selection if self.selection_box else self.selection
+
     drawing = {"line", "rectangle", "circle", "arc", "profile", "axis", "point"}
 
     def screen(self, p):
@@ -129,6 +134,8 @@ class SketchEditor(QObject):
         self.scale = self.projection.scale
         self.annotations.background = None
         self.label_hits = []
+        self.label_bounds = {}
+        self.box_start = self.selection_box = None
         self.picker.reset()
         if self.input:
             self.input.place()
@@ -219,6 +226,8 @@ class SketchEditor(QObject):
             return "Solving sketch constraints…"
         if self.input:
             return "Enter a value. Press Enter to apply or Esc to cancel."
+        if self.selection_box:
+            return "Release to select fully enclosed elements. Esc cancels the selection window."
         if self.hover_error:
             return self.hover_error
         if self.dimensions.active:
@@ -234,7 +243,7 @@ class SketchEditor(QObject):
             text = f"Select the {which} element for {DIMENSIONS[self.tool]}. ({count}/{required})"
         else:
             text = {
-                "Select": "Select one or more (Ctrl/Command), then open Constraints.",
+                "Select": "Click or drag from empty space to select (Ctrl/Command toggles), then open Constraints.",
                 "point": "Click a point position.",
                 "line": "Click the endpoint." if self.pending else "Click the first line point.",
                 "rectangle": "Click the opposite corner or enter Width and Height." if self.pending else "Click the first corner.",
@@ -290,6 +299,8 @@ class SketchEditor(QObject):
         self.pending, self.picks = [], []
         self.profile_ends = None
         self.drag = self.drag_ref = self.drag_label = self.drag_before = None
+        self.box_start = self.selection_box = None
+        self.enclosed_labels = set()
         self.dimensions.cancel()
 
     def set_tool(self, tool, repeat=False):
@@ -356,6 +367,8 @@ class SketchEditor(QObject):
         cursor = Qt.CursorShape.ArrowCursor
         if self.projection.edge_on or self.hover_error or self.dimensions.hover_error:
             cursor = Qt.CursorShape.ForbiddenCursor
+        elif self.selection_box:
+            cursor = Qt.CursorShape.CrossCursor
         elif self.tool == "trim":
             cursor = self.annotations.trim_cursor
         elif self.tool in self.drawing:
@@ -372,7 +385,7 @@ class SketchEditor(QObject):
             else:
                 cursor = Qt.CursorShape.SizeAllCursor if self.preselection[0] == "c" else Qt.CursorShape.OpenHandCursor
         self.view.set_tool_cursor(cursor)
-        label = f"{len(self.selection)} selected"
+        label = f"{len(self.displayed_selection)} selected"
         if self.tool in self.drawing and not self.pending and self.hover is not None and not self.hover_hidden:
             label = f"X {self.hover[0]:.2f}   Y {self.hover[1]:.2f}"
         self.window.selection_label.setText(label)
@@ -397,6 +410,7 @@ class SketchEditor(QObject):
                 self.suspend_hover()
                 self.feedback()
             elif kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.UngrabMouse):
+                self.cancel_selection_box()
                 self.suspend_hover()
                 if self.drag_ref is not None and not self.solving:
                     # An interrupted drag has no matching release. Restore
@@ -658,8 +672,18 @@ class SketchEditor(QObject):
     def select_or_drag(self, stage, raw, dragged, shift, multi=False):
         if stage == "press":
             ref = self.hit(raw)
+            if self.preselection and self.preselection[0] == "c":
+                self.annotations.background = None
             self.clear_hover()
+            if ref is None:
+                # Preserve the selection until release. Esc or losing focus
+                # discards the preview without changing selection or history.
+                self.box_start = (self.screen(raw), multi or shift)
+                self.annotations.update()
+                self.feedback()
+                return
             self._select(ref, multi or shift)
+            self.enclosed_labels.intersection_update(self.selection)
             if multi:
                 # A Ctrl/Command-click changes the set without moving geometry.
                 ref = None
@@ -667,6 +691,31 @@ class SketchEditor(QObject):
             self.drag_ref, self.drag_start, self.drag_label = ref, raw, None
             self.drag_before = self.sketch
             self.draw()
+            return
+        if self.box_start is not None:
+            start, toggle = self.box_start
+            if dragged:
+                if self.selection_box is None:
+                    self.selection_box = SelectionWindow(
+                        start, self.projection, self.annotations.curves.values(),
+                        self.label_bounds.items(), self.selection, toggle)
+                    # Clear any previously selected label colours once. The
+                    # drag overlay itself doesn't invalidate the static cache.
+                    if any(ref[0] == "c" for ref in self.selection):
+                        self.annotations.background = None
+                self.selection_box.move(self.screen(raw))
+            if stage == "release":
+                if self.selection_box is not None:
+                    self.selection[:] = self.selection_box.selection
+                    self.enclosed_labels = {ref for ref in self.selection if ref[0] == "c"}
+                elif not toggle:
+                    self.selection.clear()
+                    self.enclosed_labels.clear()
+                self.box_start = self.selection_box = None
+                self.draw()
+            else:
+                self.annotations.update()
+                self.feedback()
             return
         ref = self.drag_ref
         if stage == "release":
@@ -950,11 +999,20 @@ class SketchEditor(QObject):
         field = "Value (deg)" if c["kind"] == "angle" else "Value (mm)"
         self.open_input([(field, c["value"])], apply, "Edit Dimension")
 
+    def cancel_selection_box(self):
+        if self.box_start is None:
+            return False
+        self.box_start = self.selection_box = None
+        self.view._left_start = None
+        self.draw()
+        return True
+
     def delete(self):
         if self.solving:
             self.defer(self.delete)
             return
-        if not self.selection or self.input or self.dimensions.active or self.tool == "constraints":
+        if (not self.selection or self.input or self.dimensions.active or self.tool == "constraints"
+                or self.box_start is not None):
             return
         candidate = sk.remove_elements(self.sketch, self.selection)
         if candidate != self.sketch:
@@ -977,6 +1035,8 @@ class SketchEditor(QObject):
         self.draw()
 
     def escape(self):
+        if self.cancel_selection_box():
+            return
         if self.input:
             self.close_input()
             return

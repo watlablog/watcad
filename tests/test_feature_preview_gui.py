@@ -14,7 +14,7 @@ def start(w, kind):
         feature = next(f for f in w.history.document.features if f["kind"] == kind)
         w.start_feature(kind, feature["id"])
         if kind == "Pocket":
-            w.panel.through_all.setChecked(False)
+            w.panel.first.type.setCurrentText("Length")
         w.panel.length.setValue(15 if kind == "Pad" else 3)
     elif kind in ("Shaft", "Groove"):
         doc = PartDocument()

@@ -260,17 +260,11 @@ class CADViewport(Viewport):
             self.sim_scene.click(x, y)
             return
         if self.sketch_editor is not None:
-            # An empty Select press can become either a click or an orbit.
-            # Only release without dragging clears the sketch selection.
-            editor = self.sketch_editor
-            if (editor.tool == "Select" and not editor.projection.edge_on and not editor.input
-                    and not self.sketch_modifiers & (Qt.KeyboardModifier.ControlModifier |
-                                                     Qt.KeyboardModifier.MetaModifier |
-                                                     Qt.KeyboardModifier.ShiftModifier)):
-                editor.selection.clear()
-                editor.draw()
+            # Sketch clicks and selection windows belong to the editor.
+            # A navigation gesture must leave that selection alone.
             return
         if self.feature_view is not None:
+            # Limit planes share FeatureView's hover and click hit tests.
             if self.geometry_layer and self.feature_view.owner.panel.target in ("direction", "axis"):
                 if hit := self.geometry_layer.pick(x, y):
                     self.feature_view.owner.choose_reference({"kind": "geometry", "geometry": hit[0]})
@@ -319,9 +313,10 @@ class CADViewport(Viewport):
                 self.setFocus()
                 self.cancel_navigation()
                 xy = self.plane_coordinates(event.position().x(), event.position().y())
-                if (xy is None or event.modifiers() & Qt.KeyboardModifier.AltModifier
-                        or (editor.tool == "Select" and editor.hit(xy) is None)):
+                if event.modifiers() & Qt.KeyboardModifier.AltModifier:
                     return super().eventFilter(obj, event)
+                if xy is None:
+                    return True
                 self._left_start = event.position()
                 self._sketch_button = event.button()
                 self._left_moved = False

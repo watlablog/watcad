@@ -14,6 +14,7 @@ from .cadview import to_world
 from .external import external_candidate, support_frame
 from .partcodec import decode_pending
 from .preselection import support_error
+from .limits import SIDES, planes, set_plane
 from .references import PLANES
 from .sketch import materialize, samples
 
@@ -23,6 +24,9 @@ def isolated_inputs(obj):
     owner, target = obj.get("body_id", 0), obj["id"]
     if "isolated" in obj.get("support", {}):
         yield (owner, "support", target, None), "Isolated Plane.1", obj["support"]
+    for side, ref in planes(obj):
+        if "isolated" in ref:
+            yield (owner, side, target, None), f"Isolated Plane · {side.title()} Limit", ref
     for kind in ("axis", "direction"):
         ref = obj.get(kind + "_ref")
         if ref and ref["kind"] == "isolated":
@@ -63,8 +67,10 @@ def _draw(view, issue, document):
             view.polyline(points, width=3)
     elif "isolated" in value:
         square = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]])
-        sketch = document.sketch(issue["target"])
-        curves = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
+        curves = []
+        if issue["kind"] == "support":
+            sketch = document.sketch(issue["target"])
+            curves = materialize(sketch) if sketch.get("version") == 2 else sketch["entities"]
         center = np.zeros(2)
         if curves:
             points = np.vstack([samples(e) for e in curves])
@@ -106,7 +112,7 @@ class ReferencePicker(QDialog):
             self.options.append(value)
 
         kind = self.issue["kind"]
-        if kind in ("support", "direction"):
+        if kind in ("support", "direction", *SIDES):
             for plane in PLANES:
                 add(plane + " plane", self._plane(plane))
         if kind in ("direction", "axis"):
@@ -133,10 +139,10 @@ class ReferencePicker(QDialog):
             self.assign(self.options[index], self.choices.itemText(index))
 
     def _plane(self, plane):
-        return {"plane": plane} if self.issue["kind"] == "support" else {"kind": "plane", "plane": plane}
+        return {"plane": plane} if self.issue["kind"] in ("support", *SIDES) else {"kind": "plane", "plane": plane}
 
     def pick_plane(self, plane):
-        if self.picking and self.issue["kind"] in ("support", "direction"):
+        if self.picking and self.issue["kind"] in ("support", "direction", *SIDES):
             self.assign(self._plane(plane), plane + " plane")
 
     def _projection_inputs(self):
@@ -168,10 +174,10 @@ class ReferencePicker(QDialog):
             if ref["geometry"]["kind"] != shape:
                 raise ValueError(f"Choose another {shape} projection.")
             return ref
-        if kind == "support" or kind == "direction" and value["kind"] != "Line":
+        if kind in ("support", *SIDES) or kind == "direction" and value["kind"] != "Line":
             support = {"geometry": ident}
             support_frame(snap, support)
-            if kind == "support":
+            if kind in ("support", *SIDES):
                 return support
         elif value["kind"] != "Line":
             raise ValueError("Choose a straight line for the rotation axis.")
@@ -219,7 +225,7 @@ class ReferencePicker(QDialog):
                 frame, shape, center = self._projection_inputs()
                 mode = "point" if shape == "point" and not center else "edge"
             else:
-                mode = {"support": "face", "direction": "all", "axis": "edge"}[kind]
+                mode = {"direction": "all", "axis": "edge"}.get(kind, "face")
             if snap.get("geometries") and (hit := view.geometry_layer.pick(x, y, mode)):
                 if self.pick_geometry(hit[0]):
                     return
@@ -235,7 +241,7 @@ class ReferencePicker(QDialog):
                         raise ValueError("Choose a straight edge with a unique reference.")
                     self.assign(dict(kind="edge", faces=ref["faces"]), f"Edge {edge.index + 1}")
                     return
-            if kind in ("support", "direction"):
+            if kind in ("support", "direction", *SIDES):
                 if plane := view.pick_datum(x, y):
                     self.pick_plane(plane)
                     return
@@ -395,7 +401,7 @@ class RepairDialog(ReferencePicker):
         if not self.picking:
             return "Select a reference to replace or isolate. Preview the result and choose OK."
         return {
-            "support": "Pick a planar face or a reference plane.",
+            **dict.fromkeys(("support", *SIDES), "Pick a planar face or a reference plane."),
             "direction": "Pick a plane, planar face, line or straight edge, or choose an axis.",
             "axis": "Pick a line or straight edge, or choose an axis from the list.",
             "projection": "Pick a compatible point, vertex, curve or edge. For a center, select a circle or arc.",
@@ -512,7 +518,10 @@ class RepairDialog(ReferencePicker):
                 draft.sketch(target)["external_refs"][issue["projection"]] = ref
             else:
                 feature = next(f for f in draft.features if f["id"] == target)
-                feature[kind + "_ref"] = ref
+                if kind in SIDES:
+                    set_plane(feature, kind, ref)
+                else:
+                    feature[kind + "_ref"] = ref
             w.kernel.submit(draft, lambda snapshot, error: completed((draft, snapshot, [self.body_id]), error))
 
 

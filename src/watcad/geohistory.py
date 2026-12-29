@@ -119,7 +119,12 @@ def validate(doc):
             if key not in known or (key[0] not in ("plane", "global", "body") and
                                     (type(key[1]) is not int or ranks[key[1]] >= ranks[item["id"]])):
                 raise ValueError(f'{item["name"]}: Missing reference or dependency cycle. Choose an earlier element.')
+    from .limits import planes
     for item in (*doc.sketches, *doc.features):
+        for side, ref in planes(item):
+            if "geometry" in ref and (("geometry", ref["geometry"]) not in known
+                                      or ranks[ref["geometry"]] >= ranks[item["id"]]):
+                raise ValueError(f'{item["name"]}: {side.title()} Limit requires an earlier plane.')
         for field in ("support", "direction_ref", "axis_ref"):
             ref = item.get(field) or {}
             if "geometry" in ref and (("geometry", ref["geometry"]) not in known
@@ -365,6 +370,13 @@ def replay(doc, export_bodies=(), measure_context=None, exact_geometry=None):
     for ident in doc.step_ids():
         if ident in features:
             f = features[ident]
+            from .limits import planes, set_plane
+            for side, ref in planes(f):
+                if "geometry" in ref:
+                    try:
+                        set_plane(f, side, {"isolated": plane_frame(values, ref)})
+                    except ValueError as error:
+                        raise ValueError(f'{f["name"]}: {side.title()} Limit: {error}') from error
             for field in ("direction_ref", "axis_ref"):
                 ref = f.get(field)
                 if ref and ref.get("kind") == "geometry":

@@ -14,6 +14,7 @@ from .geohistory import SURFACES, references
 from .graphics import TOPOLOGY
 from .partcodec import prune_solids, region_key
 from .references import LINEAR, PLANES, feature_reference
+from .limits import SIDES, planes
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,12 @@ def _inputs(document, source, snapshot, selected):
     for f in source.features:
         if "sketch_id" not in f and "seed_id" not in f:
             continue
+        for side, plane in planes(f):
+            if "feature" in plane or "geometry" in plane:
+                field = "feature" if "feature" in plane else "geometry"
+                frame = snapshot.get("resolved_limits", {}).get(f["id"], {}).get(side)
+                yield dict(target=f["id"], kind=side, original=plane, sources=((field, plane[field]),),
+                           fallback={"isolated": frame} if frame else None)
         ref = feature_reference(document, f)
         if ref["kind"] in ("plane", "normal", "global", "isolated"):
             continue
@@ -322,7 +329,7 @@ def _resolve(plan, clipboard, new, destination, profiles, issues, same_part, iso
         obj = new[old]
         issue["target"] = obj["id"]
         kind = issue["kind"]
-        label = kind.title()
+        label = kind.title() + (" Limit" if kind in SIDES else "")
         if kind == "geometry":
             label = " / ".join(str(i+1) if type(i) is int else i for i in issue["path"])
         elif kind == "measure":
@@ -346,7 +353,7 @@ def _resolve(plan, clipboard, new, destination, profiles, issues, same_part, iso
         elif kind == "projection":
             # Retain the projected shape type for the replacement picker.
             obj["external_refs"][issue["projection"]].update(key=None, isolated=True)
-        elif kind in ("axis", "direction", "support"):
+        elif kind in ("axis", "direction", "support", *SIDES):
             bodycopy._assign(obj, issue, None)
 
 

@@ -95,6 +95,22 @@ Point rotate_vector(Point v, Point axis, double angle)
     return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v)*(1.-c)));
 }
 
+void tag_face(SmBrep* tool, SmFace* face, long feature, long role, long copy_index)
+{
+    // One feature owns all copies. Preserve both the profile role and
+    // the angular ordinal so references survive changes to the count.
+    if (copy_index && role > 0)
+    {
+        if (role > (std::numeric_limits<long>::max() >> 9))
+            throw std::runtime_error("Pattern face identifier out of range.");
+        role = (role << 9) | copy_index;
+    }
+    if(auto* old=face->FindAttribute(SM_AI_TAG)) face->RemoveAttribute(old);
+    face->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
+}
+
+#include "limits.inc"
+
 // Tag semantic cap/edge roles before Boolean operations. SMLib copies tags on
 // topology copy/split. Resolving a split role requires exactly one face.
 void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entities,
@@ -148,16 +164,7 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
         }
         else
             role = curved_wall_role(faces[i], f, entities);
-        // One feature owns all copies. Preserve both the profile role and
-        // the angular ordinal so references survive changes to the count.
-        if (copy_index && role > 0)
-        {
-            if (role > (std::numeric_limits<long>::max() >> 9))
-                throw std::runtime_error("Pattern face identifier out of range.");
-            role = (role << 9) | copy_index;
-        }
-        if(auto* old=faces[i]->FindAttribute(SM_AI_TAG)) faces[i]->RemoveAttribute(old);
-        faces[i]->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
+        tag_face(tool, faces[i], feature, role, copy_index);
     }
 }
 
@@ -429,7 +436,7 @@ public:
         return result;
     }
 
-    void apply(const py::dict& feature, const Frame& f, Axis axis, long copy_index = 0)
+    void apply(const py::dict& feature, Frame f, Axis axis, const LimitPlanes& limits, long copy_index = 0)
     {
         const auto kind=feature["kind"].cast<std::string>();
         const long id=feature["id"].cast<long>();
@@ -442,6 +449,7 @@ public:
         if (subtract && !body) throw std::runtime_error("This tool requires an existing solid.");
         const double sign = feature["reverse"].cast<bool>() ? -1. : 1.;
         double extent = feature[linear ? "length" : "angle"].cast<double>();
+        std::array<LinearSpan, 2> spans;
         bool off_plane = false;
         if (linear)
         {
@@ -450,12 +458,24 @@ public:
                 throw std::runtime_error("The direction cannot be parallel to the sketch plane.");
             const bool flip = (alignment < 0) != cut;
             axis.d = mul(axis.d, flip ? -sign : sign);
-            if (feature["through_all"].cast<bool>())
+            auto* material = cut && subtract ? body.get() : nullptr;
+            for (size_t side = 0; side < 2; ++side)
             {
-                if (!cut || !subtract || !body)
-                    throw std::runtime_error("Through All requires a subtractive Pocket in a solid.");
-                extent = through_length(body.get(), f, axis.d);
+                if (side && !feature.contains("second_limit")) break;
+                const auto data = side ? feature["second_limit"].cast<py::dict>() : feature;
+                try
+                {
+                    spans[side] = linear_span(data, limits[side], material, f, entities,
+                                              side ? mul(axis.d, -1.) : axis.d);
+                }
+                catch (const std::exception& e)
+                {
+                    throw std::runtime_error(std::string(limit_name(side)) + e.what());
+                }
             }
+            // Sweep in one pass to avoid a seam on the original sketch plane.
+            f.o = sub(f.o, mul(axis.d, spans[1].length));
+            extent = spans[0].length + spans[1].length;
         }
         else
         {
@@ -520,6 +540,18 @@ public:
             : SmApiCreateRotationalSweep(curves, pt(axis.o), vec(axis.d), extent, TRUE, raw);
         BrepOwner tool(raw); check(status,"Profile sweep");
         tag_tool(tool.get(), id, f, entities, linear, axis, extent, copy_index);
+        for (size_t side = 0; side < 2; ++side)
+        {
+            if (!spans[side].trim) continue;
+            try
+            {
+                trim_cap(tool.get(), *limits[side], side ? mul(axis.d, -1.) : axis.d, id, side ? 1 : 2, copy_index);
+            }
+            catch (const std::exception& e)
+            {
+                throw std::runtime_error(std::string(limit_name(side)) + e.what());
+            }
+        }
         const double before=body ? last_metrics["volume"].cast<double>():0;
         if(!body) body=std::move(tool);
         else merge_tool(body.get(), tool, subtract);
@@ -702,10 +734,10 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     collect(features, false);
 
     std::map<long, BodyState> bodies;
-    struct PatternSeed { py::dict feature; Frame frame; Axis direction; long owner; };
+    struct PatternSeed { py::dict feature; Frame frame; Axis direction; long owner; LimitPlanes limits; };
     std::map<long, PatternSeed> seeds;
     std::map<long, long> feature_owners, sketch_owners;
-    py::dict frames, resolved_refs, input_bounds, regions, warnings, sources, role_maps, pattern_roles;
+    py::dict frames, resolved_refs, resolved_limits, input_bounds, regions, warnings, sources, role_maps, pattern_roles;
     auto source = [&](long feature) {
         const auto it = feature_owners.find(feature);
         if (it == feature_owners.end())
@@ -828,7 +860,10 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                     const auto place = [&](Point p) { return add(axis.o, rotate(sub(p, axis.o))); };
                     const Frame f{place(seed.frame.o), rotate(seed.frame.u), rotate(seed.frame.v)};
                     const Axis direction{place(seed.direction.o), rotate(seed.direction.d)};
-                    try { target.apply(copy, f, direction, i); }
+                    auto limits = seed.limits;
+                    for (auto& plane : limits)
+                        if (plane) plane = Frame{place(plane->o), rotate(plane->u), rotate(plane->v)};
+                    try { target.apply(copy, f, direction, limits, i); }
                     catch (const std::exception& e)
                     {
                         throw std::runtime_error("Instance " + std::to_string(i+1) + ": " + e.what());
@@ -901,8 +936,11 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             resolved_refs[py::int_(id)] = resolved;
             if (target.solid())
                 input_bounds[py::int_(id)] = target.bounds();
-            target.apply(item, f, axis);
-            if (linear) seeds.emplace(id, PatternSeed{item, f, axis, owner});
+            py::dict planes;
+            const auto limits = linear ? resolve_limits(item, source, planes) : LimitPlanes{};
+            if (!planes.empty()) resolved_limits[py::int_(id)] = planes;
+            target.apply(item, f, axis, limits);
+            if (linear) seeds.emplace(id, PatternSeed{item, f, axis, owner, limits});
             feature_owners.emplace(id, owner);
         }
         catch (FilletFailure& failure)
@@ -939,6 +977,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     result["bodies"] = snapshots;
     result["frames"] = frames;
     result["resolved_refs"] = resolved_refs;
+    result["resolved_limits"] = resolved_limits;
     result["input_bounds"] = input_bounds;
     result["boolean_regions"] = regions;
     result["boolean_warnings"] = warnings;

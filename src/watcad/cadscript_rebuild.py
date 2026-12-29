@@ -163,7 +163,7 @@ def update(engine, old_calls, new_calls, records):
 
         def feature(role, field, value):
             item, _ = roles[role]
-            if field not in item or (field == "length" and item.get("through_all")):
+            if field not in item or (field == "length" and (item.get("through_all") or "limit_plane" in item)):
                 raise ValueError("The original driving feature is unavailable.")
             if item["kind"] == "Chamfer" and field in ("angle", "length2"):
                 if (field == "angle") != (item["mode"] == "angle"):
