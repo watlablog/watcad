@@ -221,23 +221,49 @@ def check_plate(w, thickness):
 
 def tutorial(w, folder, part):
     # Use the GUI suite's waits for the sketch solver, SMLib and file workers.
+    from PySide6.QtCore import QSignalBlocker
+
     sys.path.insert(0, str(ROOT / "tests"))
-    from test_workbench import expand_palette, wait_sketch
+    from test_workbench import click_sketch, expand_palette, wait_sketch
     from test_file_gui import ready
 
     def shot(name, popup=None):
         capture(w, folder / "tutorials" / f"{name}.jpg", popup)
 
-    def enter(values, name=None):
-        QTest.keyClick(w.viewport, Qt.Key.Key_N)
-        editor = w.panel.input
-        assert set(editor.fields) == set(values)
-        for key, value in values.items():
-            editor.fields[key].setValue(value)
+    def frame_sketch():
+        # Leave space for dimension labels above, below and beside the plate.
+        view = w.viewport
+        view.camera.parallel_scale = 55
+        view.redraw()
+        x, y = w.panel.screen([50, 30])
+        view.pan(view.width() / 2 - x, view.height() / 2 - y)
+        QApplication.processEvents()
+
+    def dimension(witness, label, kind, value, name=None):
+        # Place an ordinary driving dimension, then edit its displayed value.
+        editor = w.panel
+        w.sketch_tools.select.click()
+        w.sketch_tools.dimension.click()
+        click_sketch(w, witness)
+        editor.pointer("hover", *label, False)
+        preview = editor.dimensions.preview
+        assert preview and preview["kind"] == kind and not preview.get("reference"), preview
+        assert editor.dimensions.candidate is None
         if name:
             shot(name)
-        editor.accept()
+        click_sketch(w, label)
+        added = editor.sketch["constraints"][-1]
+        assert added["kind"] == kind and not added.get("reference")
+        editor.annotations.repaint()
+        position = next(rect.center().toPoint() for rect, key in editor.label_hits if key == added["id"])
+        QTest.mouseDClick(w.viewport, Qt.MouseButton.LeftButton, pos=position)
+        assert editor.input and "Value (mm)" in editor.input.fields
+        editor.input.fields["Value (mm)"].setValue(value)
+        if name:
+            shot(name + "-edit")
+        editor.input.accept()
         wait_sketch(w)
+        assert math.isclose(editor.sketch["constraints"][-1]["value"], value)
 
     def finish():
         w.finish_sketch()
@@ -269,10 +295,19 @@ def tutorial(w, folder, part):
     expand_palette(palette)
     shot("04-geometry", palette)
     palette.buttons["rectangle"].click()
-    enter({"X (mm)": 0, "Y (mm)": 0}, "05-origin")
-    w.panel.pointer("hover", 35, 22, False)
-    enter({"Width (mm)": 100, "Height (mm)": 60}, "05-size")
-    w.viewport.fit()
+    frame_sketch()
+    w.panel.pointer("hover", 0, 0, False)
+    assert w.panel.pick.kind == "origin"
+    shot("05-origin")
+    click_sketch(w, (0, 0))
+    click_sketch(w, (82, 46))
+    assert w.panel.session.result.dof == 2
+    w.sketch_tools.select.click()
+    shot("05-free")
+    dimension((41, 0), (50, -9), "length", 100, "05-size")
+    assert w.panel.session.result.dof == 1
+    dimension((0, 23), (-9, 30), "length", 60)
+    assert w.panel.session.result.dof == 0
     shot("05-rectangle")
     finish()
     shot("06-exit")
@@ -285,23 +320,43 @@ def tutorial(w, folder, part):
     w.viewport.select(Selection(w.viewport.generation, "face", top["index"]))
     shot("08-face")
     w.sketch_action.trigger()
-    w.viewport.fit()
+    frame_sketch()
     expand_palette(palette)
     palette.buttons["circle"].click()
-    for i, (x, y) in enumerate(((10, 10), (10, 50), (90, 10), (90, 50))):
-        if i:
-            palette.opener.click()
-        w.panel.pointer("hover", x, y, False)
-        enter({"X (mm)": x, "Y (mm)": y}, None if i else "09-center")
-        w.panel.pointer("hover", x + 3, y, False)
-        enter({"Diameter (mm)": 6}, None if i else "09-diameter")
+    # The normal radius checkbox persists across launches. Do not overwrite
+    # the user's preference when reproducing the diameter-based lesson.
+    radius = w.sketch_tools.radius
+    prior = radius.isChecked()
+    # Keep the two copies of each X and Y dimension on separate lanes.
+    holes = (
+        # center     rough center   diameter  X label    Y label
+        ((10, 10), (12, 11), (21, 20), (5, -7), (-8, 5)),
+        ((10, 50), (12, 48), (21, 40), (5, 67), (-16, 25)),
+        ((90, 10), (87, 11), (79, 20), (45, -15), (108, 5)),
+        ((90, 50), (87, 48), (79, 40), (45, 75), (116, 25)),
+    )
+    with QSignalBlocker(radius):
+        radius.setChecked(False)
+        w.panel.dimensions.set_radius(False)
+        for i, ((x, y), (x0, y0), diameter_label, x_label, y_label) in enumerate(holes):
+            if i:
+                palette.opener.click()
+            click_sketch(w, (x0, y0))
+            click_sketch(w, (x0 + 4, y0))
+            assert w.panel.session.result.dof == 3
+            dimension((x0 + 4, y0), diameter_label, "diameter", 6, None if i else "09-diameter")
+            dimension((x0, y0), x_label, "dx", x, None if i else "09-center")
+            dimension((x, y0), y_label, "dy", y, None if i else "09-height")
+            assert w.panel.session.result.dof == 0
+        radius.setChecked(prior)
+    assert not w.panel.sketch.get("external_refs")
     shot("09-circles")
     finish()
     expand_palette(w.feature_palette)
     shot("10-features", w.feature_palette)
     w.feature_palette.buttons["Pocket"].click()
     assert w.panel.sketch.currentText() == "Sketch.2"
-    w.panel.through_all.setChecked(True)
+    w.panel.first.type.setCurrentText("Through All")
     preview("10-pocket")
     check_plate(w, 10)
     for feature in w.history.document.features:

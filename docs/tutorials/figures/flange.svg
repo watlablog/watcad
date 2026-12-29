@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 387" role="img" aria-labelledby="title">
+<title id="title">フランジの右上。半径5の弧の中心はH35、V35。反時計回りに右から上へ描き、2つの接続部を滑らかにする。</title>
+<defs>
+ <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" orient="auto-start-reverse" markerWidth="7" markerHeight="7"><path d="M0 0L8 4L0 8" fill="#b6f2c8"/></marker>
+ <style>
+  text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;font-size:18px;fill:#e5f9fd}
+  .note{font-size:16px;fill:#b2c9d9}
+  .d,.r{fill:none;stroke:#b6f2c8;stroke-width:1.5;marker-end:url(#arrow)}
+  .d{marker-start:url(#arrow)}
+  .axis{stroke:#ffd96a;stroke-width:3;fill:none}
+  .extension{fill:none;stroke:#90bfbb;stroke-width:1.3}
+  .guide{fill:none;stroke:#688da2;stroke-dasharray:9 6;stroke-width:1.3}
+  .sketch{fill:none;stroke:#6beaa7;stroke-width:3}
+  .value,.point,.letter{font-size:21px;text-anchor:middle;fill:#b6f2c8}
+  .point{fill:#ffb552}
+  .letter{fill:#ffd96a;font-weight:bold;font-size:16px}
+ </style>
+</defs>
+<rect width="960" height="387" fill="#152f46"/>
+<text x="32" y="36">Sketch.1 ・ Sketch.4　｜　右上の丸み</text>
+<path d="M412 20V370" stroke="#35546d"/>
+<rect class="sketch" x="82" y="75" width="256" height="256" rx="16"/>
+<path class="guide" d="M210 51V350M61 203H364M322 75V203"/>
+<path class="axis" d="M210 161V203H252"/>
+<text x="227" y="166" class="letter">V</text><text x="252" y="192" class="letter">H</text>
+<path class="d" d="M210 228H322"/><path class="d" d="M373 91V203"/>
+<path class="extension" d="M210 207V239M322 209V239M328 91H382M344 203H382"/>
+<path d="M244 228H288M373 130V164" stroke="#152f46" stroke-width="4"/>
+<text x="266" y="235" class="value">35</text><text x="373" y="155" class="value">35</text>
+<circle cx="322" cy="91" r="5" fill="#68d8ff"/>
+<rect x="297" y="57" width="58" height="60" stroke="#ffb552" stroke-width="2" fill="none"/>
+<text x="627" y="86" class="point">終点</text><text x="857" y="239" class="point">始点</text>
+<path class="sketch" d="M484 110H627A135 135 0 0 1 762 245V352"/>
+<path class="guide" d="M627 110V245H762"/>
+<path class="r" d="M627 245L722.46 149.54"/>
+<text x="659" y="189" class="value">R 5</text>
+<path d="M616 245H638M627 234V256" stroke="#68d8ff" stroke-width="3"/>
+<text x="627" y="286" text-anchor="middle" class="note">中心 (35, 35)</text>
+<circle cx="627" cy="110" r="6" fill="#ffb552"/><circle cx="762" cy="245" r="6" fill="#ffb552"/>
+<text x="465" y="343" class="note">直線と弧に Tangency</text>
+</svg>

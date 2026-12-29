@@ -18,96 +18,50 @@
 
 ## 2. 白紙から底面の基準を作る
 
-1. WATCAD のメニューバーで **File** をクリックします。
-2. **New Part** をクリックします。左上に基準平面と `PartBody` が並びます。
-3. ツリーの **XY plane** をクリックします。
-4. 右端の **Reference Geometry** グループでアイコンの左下の三角をクリックします。初回は青い平面の絵です。
-5. <img src="../assets/icons/plane.png" width="25" alt="Plane"> **Plane** をクリックします。**Type** が **Offset from plane**、**Plane** が **XY plane** であることを確認します。
-6. **Offset** 欄の値を `-0.5` に置き換えます。**Reverse direction** はオフにします。
-7. **Preview** をクリックします。下向きの矢印と `-0.5 mm` が現れます。
+1. **File → New Part** で部品を作り、ツリーの **XY plane** を選びます。
+2. 右側の **Reference Geometry** から <img src="../assets/icons/plane.png" width="25" alt="Plane"> **Plane** を開きます。**Offset from plane** で **Offset** を `-0.5`、**Reverse direction** をオフにします。
+3. **Preview** で下向きの矢印を確認して **OK** を押します。
 
-[![XY plane からマイナス0.5 mmに平面を作る](../assets/tutorials/kirsch-quarter/plane.jpg)](../assets/tutorials/kirsch-quarter/plane.jpg)
+[![XY plane より0.5 mm下に平面を作る](../assets/tutorials/kirsch-quarter/plane.jpg)](../assets/tutorials/kirsch-quarter/plane.jpg)
 
-8. **OK** をクリックします。新しくできた `ShapeSet.1` の下に `Plane.1` が入ります。
-9. ツリーの **PartBody** を右クリックします。
-10. **Define In Work Object** をクリックします。すでに **PartBody** に下線があり項目を押せない場合は、メニューの外をクリックして閉じます。
-11. `ShapeSet.1` が閉じている場合は左の三角をクリックして開きます。
-12. 中の **Plane.1** をクリックします。これからスケッチを置く平面です。
+4. ツリーで `PartBody` に下線がなければ、右クリックして **Define In Work Object** を選びます。
+5. `ShapeSet.1` を展開し、`Plane.1` を選びます。
 
 [![PartBodyを作図先にし、ShapeSet.1内のPlane.1を選択](../assets/tutorials/kirsch-quarter/support.jpg)](../assets/tutorials/kirsch-quarter/support.jpg)
 
 ## 3. 原点を左下にして板を描く
 
-1. 右端の <img src="../assets/icons/sketch.png" width="25" alt="Sketch"> **Sketch** をクリックします。黄色の H の矢印が右、V が上を向きます。
-2. 右側の **Select** の下にある作図アイコンの左下の三角をクリックします。初回の絵は <img src="../assets/icons/line.png" width="25" alt="Line"> **Line** です。
-3. <img src="../assets/icons/rectangle.png" width="25" alt="Rectangle"> **Rectangle** を **1 回**クリックします。
-4. 図の上はクリックせずに **N** キーを押します。右の <img src="../assets/icons/numeric.png" width="25" alt="Numeric Input"> **Numeric Input** でも入力欄を開けます。
-5. **X (mm)** の値を `0` に置き換えます。
-6. **Tab** キーで **Y (mm)** に移り、`0` と入力します。
-7. **Apply** をクリックします。始点が原点に重なります。
-8. 最初の角より**右上**にポインターを動かし、仮の長方形が見えたら、クリックせずに **N** キーを押します。
-9. **Width (mm)** に `100` を入力します。
-10. **Tab** キーで **Height (mm)** に移り、`50` を入力します。
-11. **Apply** をクリックします。
+1. **Sketch** を開き、**Rectangle** で H・V の根元に吸着して原点をクリックします。右上をクリックして横長の矩形を描きます。
+2. 空白で選択を解除します。**Dimension** で下辺を選び、下に出した寸法線をクリックして配置します。数字をダブルクリックし、`100` にします。
+3. 右辺にも同じ方法で `50` を入れます。S03 ではこの 50 を 30 または 75 に変更します。
 
-| 1 回目の N で決める左下の角 | 2 回目の N で決める大きさ |
-|---|---|
-| [![始点は0, 0](../assets/tutorials/kirsch-quarter/origin.jpg)](../assets/tutorials/kirsch-quarter/origin.jpg) | [![Width 100、Height 50](../assets/tutorials/kirsch-quarter/size.jpg)](../assets/tutorials/kirsch-quarter/size.jpg) |
+![原点と左下を一致させ、2本の辺の寸法を指定](figures/quarter.svg)
 
-12. 画面下の <img src="../assets/icons/fit-all.png" width="25" alt="Fit All"> **Fit All** をクリックします。黄色の矢印の根元が長方形の左下にあります。縦の寸法 50 は後で板幅を変えるために使います。
-
-[![確定した矩形の位置と横・縦の寸法](../assets/tutorials/kirsch-quarter/profile.jpg)](../assets/tutorials/kirsch-quarter/profile.jpg)
+空白で選択を解除し、4 辺が緑色で下部に **Fully constrained** と出ることを確認します。白い線が残るときは[位置と大きさ](README.md#自由度を読む)のどちらが動くかを調べます。
 
 ## 4. 1 mm 押し出す
 
-1. 右下の <img src="../assets/icons/exit.png" width="25" alt="Exit Sketcher"> **Exit Sketcher** をクリックします。`Sketch.1` が選択されて立体表示へ戻ります。
-2. 右端の **Sketch** の下にある加工アイコンの左下の三角をクリックします。
-3. <img src="../assets/icons/pad.png" width="25" alt="Pad"> **Pad** をクリックします。**Selection** が `Sketch.1`、**Target body** が `PartBody` になっています。
-4. **Length** に `1` を入力します。**Reverse Direction** はオフのままにします。
-5. **Preview** をクリックします。平面の上に薄い板ができます。
+1. **Exit Sketcher** で立体表示へ戻り、`Sketch.1` を選んで <img src="../assets/icons/pad.png" width="25" alt="Pad"> **Pad** を開きます。
+2. **First Limit → Type** を **Length**、長さを `1`、**Reverse Direction** をオフにします。**Preview** で Z = −0.5 から +0.5 まで厚さが付いたら **OK** を押します。
 
-[![Plane.1を起点にLength 1 mmでPadをプレビュー](../assets/tutorials/kirsch-quarter/pad.jpg)](../assets/tutorials/kirsch-quarter/pad.jpg)
-
-6. **OK** をクリックします。ツリーに `Pad.1` ができます。
-7. 下端の **Fit All** をクリックします。
+[![Plane.1 から上へ1 mm押し出す](../assets/tutorials/kirsch-quarter/pad.jpg)](../assets/tutorials/kirsch-quarter/pad.jpg)
 
 ## 5. 左下の角を中心に円を描く
 
-半径 5 mm の円を丸ごと描きます。板と重なるのは円の 1/4 だけなので、次の Pocket でちょうど 90° の切り欠きになります。
+円の中心は板の左下です。完全な円を描いてから、板に重なる 1/4 だけを **Pocket** で削ります。
 
-1. ツリーの `ShapeSet.1` の中で、先ほどの **Plane.1** をクリックします。板の底面の位置です。
-2. 右端の **Sketch** をクリックします。
-3. 右端の作図アイコンの左下の三角をクリックします。先ほど使った **Rectangle** の絵が目印です。
-4. <img src="../assets/icons/circle.png" width="25" alt="Circle"> **Circle** を **1 回**クリックします。
-5. 図をクリックせず **N** キーを押します。
-6. **X (mm)** に `0` を入力します。
-7. **Tab** キーで **Y (mm)** に移り、`0` を入力します。
-8. **Apply** をクリックし、中心を決めます。
-9. ポインターを中心から右へ少し離し、仮の円が見えたら、クリックせずに **N** キーを押します。
-10. **Diameter (mm)** に `10` を入力します。半径はこの半分の 5 mm です。
-11. **Apply** をクリックします。
+1. `ShapeSet.1` の **Plane.1** を選び **Sketch** を開きます。
+2. <img src="../assets/icons/circle.png" width="25" alt="Circle"> **Circle** で H・V の根元に吸着して中心をクリックし、少し離れたところで円を描きます。
+3. 空白で選択を外し、**Dimension** で円周を選びます。**Radius (R)** をオフにし、円の外に寸法を置いて数字をダブルクリックし、`10` に変更します。
+4. **Ø 10**、緑の円、**Fully constrained** を確認します。中心がまだ動く場合は円の中心と原点に **Coincidence** を付けます。
 
-| 円の中心 | 円の直径 |
-|---|---|
-| [![中心のXとYはいずれも0](../assets/tutorials/kirsch-quarter/center.jpg)](../assets/tutorials/kirsch-quarter/center.jpg) | [![Diameter 10 mmを指定](../assets/tutorials/kirsch-quarter/diameter.jpg)](../assets/tutorials/kirsch-quarter/diameter.jpg) |
-
-12. 下端の **Fit All** をクリックします。円が拡大され、中心と直径寸法を確認できます。
-
-[![板の角を中心にした直径10 mmの円](../assets/tutorials/kirsch-quarter/circle.jpg)](../assets/tutorials/kirsch-quarter/circle.jpg)
+![原点への一致と直径で円を完全拘束にする](figures/bore.svg)
 
 ## 6. 下から上へ貫通させる
 
-1. **Exit Sketcher** をクリックします。`Sketch.2` が選択されています。
-2. 右端で **Pad** の左下の三角をクリックします。
-3. <img src="../assets/icons/pocket.png" width="25" alt="Pocket"> **Pocket** をクリックします。**Selection** が `Sketch.2` かを確認します。
-4. **Through All** にチェックを入れます。**Length** がグレーになります。
-5. **Reverse Direction** を 1 回クリックしてオンにします。今回は板の底から +Z に向かって削ります。
-6. **Preview** をクリックします。板の角が円弧に変わります。
-
-[![Through All と Reverse Direction が両方オンの Pocket](../assets/tutorials/kirsch-quarter/pocket.jpg)](../assets/tutorials/kirsch-quarter/pocket.jpg)
-
-7. **OK** をクリックします。`PartBody` に `Pad.1` と `Pocket.1` が並びます。
-8. 下端の **Fit All** をクリックします。
+1. **Exit Sketcher** で戻り、`Sketch.2` を選んで右側の <img src="../assets/icons/pocket.png" width="25" alt="Pocket"> **Pocket** を開きます。
+2. **First Limit → Type** に **Through All** を選んで **Reverse Direction** をオンにします。底から +Z に向かって切ります。
+3. **Preview** で左下の角だけに 1/4 円の切り欠きができたら **OK** で確定します。ツリーに `Pad.1` と `Pocket.1` が並びます。
 
 ## 7. 引張試験片の材料を設定する
 
@@ -122,11 +76,7 @@
 
 ## 8. 部品を保存する
 
-1. **File** をクリックします。
-2. **Save** をクリックします。
-3. 保存先に作業用フォルダを選びます。
-4. ファイル名を `KirschPlateQuarter.watPart` にします。拡張子が付いている場合は名前の部分だけを変更します。
-5. 保存ダイアログの **Save** をクリックします。タブから未保存の `*` が消えます。
+**File → Save** で `KirschPlateQuarter.watPart` として作業フォルダに保存します。タブから未保存の `*` が消えます。
 
 **完成チェック**　左下の角が滑らかな 1/4 円になり、X = 0 と Y = 0 に平らな側面が残ります。体積は 100 × 50 × 1 − π × 5² × 1 ÷ 4 ≈ **4,980.365 mm³** です。 [計測](../manual/measure.md)でも確認できます。
 

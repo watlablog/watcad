@@ -1,339 +1,178 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](../tutorials/README.md) · [操作マニュアル](../README.md)
+[WATCAD の導入](../../README.md#初回ビルド) · [チュートリアル一覧](../tutorials/README.md) · [操作マニュアル](../README.md)
 
-# はじめての部品作成 ── 4穴プレート
+# P01　はじめての部品作成 ── 4穴プレート
 
-**P01 ｜ 入門 ｜ Part Design**　使うコマンドは **Sketch**、**Rectangle**、**Circle**、**Pad**、**Pocket** です。
+**入門 ｜ Part Design**　白紙から 100 × 60 × 10 mm の板を作り、直径 6 mm の貫通穴を 4 個開けます。まずマウスでおおよその形を描き、**寸法線で大きさと位置を決める**手順を練習します。最後に保存して開き直し、板厚を変えても穴が貫通することを確かめます。
 
-100 × 60 mm の矩形を 10 mm 押し出し、上面に描いた直径 6 mm の円をまとめて貫通させます。
-最後にファイルを開き直し、板厚を変えても穴が貫通することを確認します。
+[![Four-Hole Plate と同じ寸法の完成例](../assets/tutorials/four-hole-plate/complete.jpg)](../assets/tutorials/four-hole-plate/complete.jpg)
 
-[![同梱の Four-Hole Plate と同じ寸法で仕上げた板。上面に4か所の開口が見える](../assets/tutorials/four-hole-plate/complete.jpg)](../assets/tutorials/four-hole-plate/complete.jpg)
+[板を作る](#板を作る) · [穴を開ける](#穴を開ける) · [寸法を確かめる](#寸法を確かめる) · [保存して再編集する](#保存して再編集する) · [困ったとき](#困ったとき)
 
-[![上面図と穴の断面図。穴は板の各端から10 mm、板厚10 mm、直径6 mm](../assets/diagrams/plate.svg)](../assets/diagrams/plate.svg)
+![上面図と断面図。各穴の中心は隣の縁から10 mm、直径6 mm](../assets/diagrams/plate.svg)
 
-**[板を作る](#板を作る)** · **[穴を開ける](#穴を開ける)** · **[寸法を確かめる](#寸法を確かめる)** · **[保存して再編集する](#保存して再編集する)**
-
-<details>
-<summary>同梱の完成例を先に見る場合</summary>
-
-1. 画面上部の **Help** をクリックします。
-2. **Samples** を選びます。
-3. **Parts** の **Four-Hole Plate** をクリックします。
-4. 自作を始めるときは、上部の **File** をクリックします。
-5. **Close** を選んで完成例を閉じます。
-
-</details>
-
-以下は [WATCAD を起動](../../README.md#初回ビルド)した直後の白紙から始めます。長さの単位は mm です。画像はクリックして拡大できます。一部の手順では以前の画面を使っています。アイコンの数や並びが違う場合は、ポインターを置いて名前を確認してください。
-
-組立まで進む方は、作業用のフォルダを1つ用意します。ここで保存する `Plate.watPart` と [P02 のボルト](../tutorials/part-simple-bolt.md) を使って [A01 で組み立てます](../tutorials/product-bolted-plate.md)。
+完成例は **Help → Samples → Parts → Four-Hole Plate** で開けます。ここでは自作した `Plate.watPart` を [A01 のボルト組立](../tutorials/product-bolted-plate.md)にも使います。数値の単位は mm です。
 
 ## 板を作る
 
-### 1. 空の部品を作る
+### 1. 原点から長方形を描く
 
-1. 画面上部のメニューバーで **File** をクリックします。
-2. **New Part**（⌘N）をクリックします。青いモデル空間が開き、左上の **PartBody** に下線が付きます。
-ここに板と穴の加工が入ります。別の部品を開いていると `Part2` などの名前になります。
+1. **File → New Part** を選びます。ツリーの **PartBody** の下線が、これから加工を入れる場所を示します。
+2. ツリーの **XY plane** をクリックし、右側の <img src="../assets/icons/sketch.png" alt="" width="25"> **Sketch** を押します。黄色い **H** が右向き、**V** が上向きです。2 本の矢印の根元が原点です。
 
-[![新規部品のタブと仕様ツリー。PartBodyが下線付きで表示される](../assets/tutorials/01-part.jpg)](../assets/tutorials/01-part.jpg)
-
-### 2. 板の底を置く平面を選ぶ
-
-1. 左上のツリーで **XY plane** をクリックします。中央の四角い枠がオレンジになれば選択できています。
-
-[![ツリーでXY planeを選んだ状態](../assets/tutorials/02-xy.jpg)](../assets/tutorials/02-xy.jpg)
-
-### 3. スケッチを始める
-
-1. 右上の <img src="../assets/icons/sketch.png" alt="Sketch" width="26"> **Sketch** を押します。
-平面に正対し、黄色の矢印が現れます。根元が原点で、右が **H**（X の正方向）、上が **V**（Y の正方向）です。
-
-[![Sketcherに切り替わり、黄色いH軸とV軸が見えている](../assets/tutorials/03-sketch.jpg)](../assets/tutorials/03-sketch.jpg)
-
-### 4. 矩形を選ぶ
-
-1. 右側の上から2番目、初期状態では <img src="../assets/icons/line.png" alt="Line" width="24"> **Line** の**左下の三角**を押します。
-2. 開いた列から <img src="../assets/icons/rectangle.png" alt="Rectangle" width="26"> **Rectangle** を1回クリックします。
-左端には直近のツールが重複して表示されるので、形とホバー時の名前で探します。
-
-[![右側から開いたGeometry。初期状態では左からLine、Line、Profile、Rectangleの順](../assets/tutorials/04-geometry.jpg)](../assets/tutorials/04-geometry.jpg)
-
-### 5. 始点と寸法を数値で指定する
-
-1. まだ図形をクリックせず、**N** または右の <img src="../assets/icons/numeric.png" alt="Numeric Input" width="24"> **Numeric Input** を押します。
-2. **X (mm)** の数値欄をクリックします。
-3. ⌘A で今の値を選択します。
-4. `0` と入力します。
-5. Tab キーで **Y (mm)** に移ります。
-6. ⌘A で今の値を選択します。
-7. `0` と入力します。
-8. **Apply** で最初の角を決めます。
-9. 原点から見て**右上へポインターを移動**します。
-10. 仮の矩形が右上に伸びたら、クリックせずに **N** を押します。
-11. **Width (mm)** の数値欄をクリックします。
-12. ⌘A で今の値を選択します。
-13. `100` と入力します。
-14. Tab キーで **Height (mm)** に移ります。
-15. ⌘A で今の値を選択します。
-16. `60` と入力します。
-17. **Apply** で確定します。
-
-| 最初の N で位置を決める | 2回目の N で大きさを決める |
+| XY plane を選ぶ | Sketcher に入る |
 |---|---|
-| [![矩形の始点にXとYが0の入力欄](../assets/tutorials/05-origin.jpg)](../assets/tutorials/05-origin.jpg) | [![右上に向かう仮の矩形とWidth 100、Height 60の入力欄](../assets/tutorials/05-size.jpg)](../assets/tutorials/05-size.jpg) |
+| ![選択した XY plane がオレンジ色になる](../assets/tutorials/02-xy.jpg) | ![作図面に正対したときの H 軸と V 軸](../assets/tutorials/03-sketch.jpg) |
 
-18. 左下の <img src="../assets/icons/fit-all.png" alt="" width="24"> **Fit All** で矩形全体を表示します。
-原点が左下、横寸法が 100、縦寸法が 60 なら成功です。図形が反対側に伸びたら、⌘Z で矩形を戻して手順4からやり直します。
+3. 右の作図アイコンの左下の三角を押し、<img src="../assets/icons/rectangle.png" alt="" width="25"> **Rectangle** を選びます。前回使ったアイコンが表に出ている場合は、そのまま押せます。
 
-[![矩形の左下が原点と重なり、横100、縦60の寸法が付いた状態](../assets/tutorials/05-rectangle.jpg)](../assets/tutorials/05-rectangle.jpg)
+![Geometry の中から Rectangle を選ぶ](../assets/tutorials/04-geometry.jpg)
 
-### 6. 3D に戻る
+4. ポインターを原点に近づけ、吸着マークが出たらクリックします。右上に動かすと矩形が伸びます。横長になったところでもう一度クリックします。
+5. 空白をクリックして選択を解除します。下図のように角が閉じ、辺に水平・垂直の記号が付きます。左下が原点に一致していれば、動かせるのは幅と高さの 2 つです。
 
-1. 右下の <img src="../assets/icons/exit.png" alt="" width="24"> **Exit Sketcher** を押します。
-ツリーに `Sketch.1` が現れ、オレンジの輪郭が選択されたままになります。
-赤い × の **Cancel Sketch** を押すと今回の作図を破棄するので注意してください。
+<img src="../assets/tutorials/four-hole-plate/rectangle-free.png" alt="矩形の左下が原点に一致し、白い辺が動かせる状態。水平の H、垂直の V と一致の丸印" width="610">
 
-[![3Dに戻りSketch.1の輪郭がオレンジで選択された状態](../assets/tutorials/06-exit.jpg)](../assets/tutorials/06-exit.jpg)
+> [!TIP]
+> **作図中に直接数値を指定したいとき**は **N** キーまたは <img src="../assets/icons/numeric.png" alt="" width="22"> **Numeric Input** を使えます。以下では、描いた図形に寸法を付けて編集します。
 
-### 7. 板厚を付ける
+### 2. 寸法線で幅と高さを決める
 
-1. **Sketch.1** が未選択ならツリーでその行をクリックします。
-2. 右の **Sketch** の下にある加工アイコンの左下の三角を押します。
-3. 開いた列から <img src="../assets/icons/pad.png" alt="" width="24"> **Pad** をクリックします。
-4. **Profile** の **Selection** が `Sketch.1`、**Target body** が `PartBody` であることを確認します。
-5. **Length** の数値欄をクリックします。
-6. ⌘A で今の値を選択します。
-7. `10` と入力します。
-8. **Preview** を押します。
-9. 板の厚さを確認して **OK** を押します。
-10. 左下の **Fit All** を押します。
+1. <img src="../assets/icons/dimension.png" alt="" width="25"> **Dimension** を押し、矩形の下辺の途中をクリックします。端点から離れた位置を選ぶのがコツです。
+2. ポインターを下辺の下に移し、水平な寸法線が見えたら空白をクリックして配置します。
+3. 寸法の**数字**をダブルクリックし、**Edit Dimension** で **Value (mm)** を `100` にして Enter で確定します。原点が動かず、右辺が移動します。
+4. もう一度 **Dimension** を押し、左辺の途中をクリックします。寸法線を左側に置き、同じ方法で `60` にします。
 
-[![Padのプレビュー。Lengthは10 mm、入力はSketch.1、作図先はPartBody](../assets/tutorials/07-pad.jpg)](../assets/tutorials/07-pad.jpg)
+| 幅を 100 にしたところ | 高さを 60 にしたところ |
+|---|---|
+| ![原点と幅が決まり、高さには自由度が1つ残る](../assets/tutorials/four-hole-plate/rectangle-width.png) | ![幅100、高さ60を指定し、4辺すべてが緑色になった矩形](../assets/tutorials/four-hole-plate/rectangle-fixed.png) |
+| **Under-constrained: 1 DOF**　上辺はまだ動きます。 | **Fully constrained**　位置と大きさが決まりました。 |
 
-ここでの体積は **60,000 mm³** です。`Sketch.1` は `Pad.1` の下に収まり、通常は非表示になります。
+> [!IMPORTANT]
+> **完全拘束を確認してから次へ進みます。** 空白をクリックしてポインターを外すと、自由度が残る通常線は白、完全拘束された線は緑になります。オレンジは選択中、水色の補助線や白い端点は別の表示です。スケッチ全体は画面下の **Fully constrained** で確認します。
+>
+> 幅と高さを指定しても、左下が原点に一致していなければ矩形全体が移動できます。そのまま寸法を変更すると、固定したかった側の辺まで動くことがあります。**Under-constrained** が残るときは、どの位置や大きさがまだ自由かを確認します。[拘束を付ける](constraints.md) · [寸法の選び方](dimensions.md)
+
+### 3. Pad で板厚を付ける
+
+1. <img src="../assets/icons/exit.png" alt="" width="24"> **Exit Sketcher** を押します。3D に戻り、ツリーの `Sketch.1` が選択されます。
+2. 右の <img src="../assets/icons/pad.png" alt="" width="25"> **Pad** を押します。別の加工が表に出ていたら左下の三角から選びます。
+3. **Profile** が `Sketch.1`、**First Limit → Type** が **Length** であることを確認し、**Length** に `10` を指定します。**Preview** で板が手前にできたら **OK** を押します。
+
+| 押し出す輪郭 | Pad Definition |
+|---|---|
+| ![Sketch.1 の輪郭が選択された状態](../assets/tutorials/06-exit.jpg) | <img src="../assets/tutorials/four-hole-plate/pad-length.png" alt="First Limit の Length は10 mm、Profile は Sketch.1" width="300"> |
+
+`Pad.1` の下に `Sketch.1` が入り、作図線が自動で隠れます。板の体積は 100 × 60 × 10 = **60,000 mm³** です。
 
 ## 穴を開ける
 
-### 8. 板の上面で新しいスケッチを始める
+### 4. 板の上面に最初の円を描く
 
-1. 下部の **Selection** をクリックします。
-2. **Face** を選びます。辺や基準平面の誤選択を防げます。
-3. 板の広い**上面の内側**をクリックします。
-4. 下図のように上面だけがオレンジになったら右の <img src="../assets/icons/sketch.png" alt="" width="24"> **Sketch** を押します。
-5. 作図面が見切れたら **Fit All** を押します。
+1. 板の広い**上面の内側**をクリックします。下図のように上面だけがオレンジになったら **Sketch** を押します。板厚を変えたとき、スケッチもこの面に付いて移動します。
 
-[![上面だけがオレンジになった板。細い側面は選ばれていない](../assets/tutorials/08-face.jpg)](../assets/tutorials/08-face.jpg)
+![側面や縁から離れた場所をクリックし、上面だけを選ぶ](../assets/tutorials/08-face.jpg)
 
-> この上面を支持面にすることで、板厚を変えたときに穴のスケッチも上面と一緒に移動します。
+> [!TIP]
+> **Selection** は通常 **All** で進められます。狙った面の手前で辺を拾うときだけ **Face** に絞ると選びやすくなります。選び終えたら **All** に戻します。[選択のコツ](selection.md)
 
-### 9. 1枚のスケッチに円を4個描く
+2. 作図アイコンの左下の三角から <img src="../assets/icons/circle.png" alt="" width="25"> **Circle** を選びます。
+3. 左下の角から右に約 10、上に約 10 の**板の内側**でクリックし、中心を置きます。板の角や辺に吸着させないようにします。中心から少し離してもう一度クリックすると円ができます。
 
-**N で中心、もう一度 N で直径**を指定します。次の表の①から④まで、同じスケッチの中に描きます。
+### 5. 円の直径と位置を決める
 
-| 円 | X (mm) | Y (mm) | Diameter (mm) |
+円には、直径・中心の横位置・中心の縦位置という 3 つの自由度があります。1 つずつ寸法を付けましょう。描いた直後の円は自動で選択されるので、まず空白をクリックして選択を解除します。
+
+1. **Dimension** で**円周**を選びます。上部の **Radius (R)** がオフで、寸法に **Ø** が付いていることを確認します。斜め右上の空白に置き、数字をダブルクリックして `6` にします。
+2. **Dimension** で**中心の白い点だけ**を選びます。原点からの距離が候補になります。ポインターを原点より下へ移し、水平な寸法線を置いて `10` にします。
+3. もう一度 **Dimension** で同じ中心を選びます。今度は原点より左へ移し、垂直な寸法線を置いて `10` にします。円が緑になり、下部に **Fully constrained** と表示されます。
+
+| 直径 Ø6 | 横位置 10 | 縦位置 10 |
+|---|---|---|
+| ![白い円に直径6を指定](../assets/tutorials/four-hole-plate/diameter.png) | ![中心を選んで原点の下に水平方向の寸法を置く](../assets/tutorials/four-hole-plate/center-x.png) | ![原点の左に垂直方向の寸法を置くと円が緑になる](../assets/tutorials/four-hole-plate/center-xy.png) |
+
+寸法線が斜めに出たら、まだクリックせずに、上下または左右へさらにポインターを動かします。寸法の文字は後からドラッグして読みやすい位置へ動かせます。
+
+### 6. 残りの円を描いて貫通させる
+
+1. 同じ `Sketch.2` に、左上・右下・右上の順で円を追加します。円を 1 つ描くたびに、手順 5 と同じ方法で **直径、横、縦** の 3 寸法を付けます。すべての位置を共通の原点から測ります。
+
+| 位置 | 直径 Ø | 横 H | 縦 V |
 |---|---:|---:|---:|
-| ① 左下 | 10 | 10 | 6 |
-| ② 左上 | 10 | 50 | 6 |
-| ③ 右下 | 90 | 10 | 6 |
-| ④ 右上 | 90 | 50 | 6 |
+| 左下（作成済み） | 6 | 10 | 10 |
+| 左上 | 6 | 10 | 50 |
+| 右下 | 6 | 90 | 10 |
+| 右上 | 6 | 90 | 50 |
 
-1. 右の作図アイコンの左下の三角をクリックします。
-2. 開いた列から <img src="../assets/icons/circle.png" alt="" width="24"> **Circle** を1回選びます。
-3. **N** または右の <img src="../assets/icons/numeric.png" alt="" width="24"> **Numeric Input** を押します。
-4. **X (mm)** の数値欄をクリックします。
-5. ⌘A で今の値を選択します。
-6. `10` と入力します。
-7. Tab で **Y (mm)** に移ります。
-8. ⌘A で今の値を選択します。
-9. `10` と入力します。
-10. **Apply** を押して中心を決めます。
-11. ポインターを中心から少し右へ動かします。画面はクリックしません。
-12. もう一度 **N** を押します。
-13. **Diameter (mm)** の数値欄をクリックします。
-14. ⌘A で今の値を選択します。
-15. `6` と入力します。
-16. **Apply** をクリックして円を確定します。
+2. 選択を外し、**4 円とも緑色で、寸法は計 12 個**あることを確認します。左右に同じ値があっても、各円は独立して編集できます。
 
-**Diameter** は直径です。半径の 3 を入力すると穴が小さくなります。
+[![4つの円の直径と中心を原点から個別に寸法拘束したスケッチ](../assets/tutorials/four-hole-plate/holes-fixed.png)](../assets/tutorials/four-hole-plate/holes-fixed.png)
 
-| ① 中心の位置 | ① 円の直径 |
+ここでの設計意図は「原点からの位置を保つ」です。たとえば板幅を 110 に増やしても、右の穴の中心は横 90 のままです。右端までの距離は 20 に変わります。端からの距離を保ちたいときは、[端の形状を参照する方法](dimensions.md#3dの角や辺を基準にする)を使います。
+
+3. **Exit Sketcher** で戻ります。`Sketch.2` が選択された状態で **Pad** の左下の三角を開き、<img src="../assets/icons/pocket.png" alt="" width="25"> **Pocket** を選びます。
+4. **First Limit → Type** で **Through All** を選びます。**Preview** で板に 4 つの穴が開いたら **OK** を押します。
+
+| 加工を選ぶ | Pocket Definition |
 |---|---|
-| [![XとYにそれぞれ10 mmを入力](../assets/tutorials/09-center.jpg)](../assets/tutorials/09-center.jpg) | [![Diameterに6 mmを入力](../assets/tutorials/09-diameter.jpg)](../assets/tutorials/09-diameter.jpg) |
-
-17. 右側の **Circle** 本体をクリックします。
-18. ②は X = 10、Y = 50、直径 = 6 で手順3〜16を繰り返します。左上に円ができます。
-19. 右側の **Circle** 本体をクリックします。
-20. ③は X = 90、Y = 10、直径 = 6 で手順3〜16を繰り返します。右下に円ができます。
-21. 右側の **Circle** 本体をクリックします。
-22. ④は X = 90、Y = 50、直径 = 6 で手順3〜16を繰り返します。右上に円ができます。
-23. 4個とも各端から 10 mm 内側にあることを確認します。寸法が重なった場合は下の **Show Dimensions** で一時的に隠せます。
-
-[![4個の直径6 mmの円が1つのスケッチ内で板の四隅に並ぶ](../assets/tutorials/09-circles.jpg)](../assets/tutorials/09-circles.jpg)
-
-### 10. 円をまとめて貫通させる
-
-1. <img src="../assets/icons/exit.png" alt="Exit Sketcher" width="24"> **Exit Sketcher** で戻ります。
-   `Sketch.2` の円が4個ともオレンジになっていることを確認します。
-2. 右側の **Pad** の左下の三角を押します。
-3. 開いた列から <img src="../assets/icons/pocket.png" alt="" width="24"> **Pocket** を選びます。
-4. **Selection** が `Sketch.2` であることを確認します。
-5. **Through All** にチェックを入れます。**Length** がグレーになります。
-6. **Preview** を押して4つの開口を確認します。
-7. **OK** を押します。
-
-| Sketch-Based Features から Pocket を選ぶ | Through All で板を貫く |
-|---|---|
-| [![Sketch.2を選んで開いた加工アイコンの列](../assets/tutorials/10-features.jpg)](../assets/tutorials/10-features.jpg) | [![Through Allにチェックが入ったPocketプレビュー](../assets/tutorials/10-pocket.jpg)](../assets/tutorials/10-pocket.jpg) |
-
-**Through All** は板を厚くしても最後まで削ります。深さを 10 mm に固定した場合との違いは、最後の再編集で確かめられます。
+| ![Sketch.2 を選んで開いた加工アイコンの列](../assets/tutorials/10-features.jpg) | <img src="../assets/tutorials/four-hole-plate/pocket-through.png" alt="Type で Through All を選んだ Pocket Definition" width="300"> |
 
 ## 寸法を確かめる
 
-### 11. 加工履歴と体積を確認する
+1. ツリーの `Pad.1` と `Pocket.1` を展開し、矩形の `Sketch.1` と 4 円の `Sketch.2` がそれぞれの下にあることを確認します。
+2. 画面下の立方体の左上の三角から **Bottom** を選び、裏面にも開口が 4 つあるかを確認します。同じ一覧の **Isometric** で斜めの視点に戻れます。
 
-1. ツリーで `Pad.1` の左の三角をクリックします。矩形の `Sketch.1` が見えます。
-2. `Pocket.1` の左の三角をクリックします。4円の `Sketch.2` が見えます。
-3. 画面左下、**Fit All** の隣の立方体の**左上の三角**をクリックします。
-4. 上に開く **Standard Views** から <img src="../assets/icons/bottom.png" alt="" width="24"> **Bottom** をクリックします。裏面にも開口が4つ見えます。
-5. 同じ三角を押します。
-6. <img src="../assets/icons/isometric.png" alt="" width="24"> **Isometric** で斜めから見る向きに戻します。
-
-[![Bottom で裏面の4穴を確認。右下には基準平面の枠が重なる](../assets/tutorials/four-hole-plate/bottom.jpg)](../assets/tutorials/four-hole-plate/bottom.jpg)
-
-[![完成した4穴プレートとPad.1、Pocket.1の下にある入力スケッチ](../assets/tutorials/11-plate.jpg)](../assets/tutorials/11-plate.jpg)
-
-7. 左上のツリーの **PartBody** をクリックします。
-8. メニューバーの **Edit** をクリックします。
-9. **Properties** を選びます。
-
-表示される ID はファイルごとに異なります。
-
-[<img src="../assets/tutorials/11-properties.jpg" alt="Part Propertiesの体積58,869.026645、重心50、30、5とValid connected solid" width="370">](../assets/tutorials/11-properties.jpg)
-
-| 確認項目 | 期待値 |
+| 裏面 | 加工履歴 |
 |---|---|
-| Volume | 約 **58,869.027 mm³**。板から半径 3 mm、深さ 10 mm の円柱4本分を引いた値 |
-| Centroid | **(50, 30, 5) mm**。穴を対称に配置したため板の中央に残る |
+| ![裏面にも開口が4つある](../assets/tutorials/four-hole-plate/bottom.jpg) | ![Pad と Pocket の下に各スケッチがある](../assets/tutorials/11-plate.jpg) |
+
+3. ツリーの **PartBody** を選び、**Edit → Properties** を開きます。
+
+<img src="../assets/tutorials/11-properties.jpg" alt="体積と重心を表示する Part Properties" width="365">
+
+| 項目 | 期待値 |
+|---|---|
+| Volume | 約 **58,869.027 mm³** |
+| Centroid | **(50, 30, 5) mm** |
 | Bounds | **(0, 0, 0)** から **(100, 60, 10) mm** |
 | Validation | `Valid connected solid` |
 
-体積が違うときは円の個数・直径と **Through All**、重心がずれるときは中心座標を見直します。
-[スケッチをダブルクリックして修正](history.md)できます。
-
-**穴の間隔を測る**
-
-1. プロパティを閉じます。
-2. 3D画面の空白をクリックして選択を解除します。
-3. 下部の **Selection** をクリックします。
-4. **All** を選びます。
-5. 画面下の黄色い定規 <img src="../assets/icons/measure-between.png" alt="" width="24"> [Measure Between](measure.md) をクリックします。**Selection 1** と **Selection 2** は **Any geometry** のままにします。
-6. 上面の左下にある穴の縁をクリックします。
-7. 左上の穴の縁をクリックします。短辺に沿う2穴の中心間の距離は **40 mm** です。
-8. **Selection 1** を開きます。
-9. **Edge only** を選びます。
-10. **Selection 2** を開きます。
-11. **Edge only** を選びます。円周の間隔は **34 mm** です。
-12. Esc で計測を終えます。
+4. プロパティを閉じて空白をクリックし、画面下の定規 <img src="../assets/icons/measure-between.png" alt="" width="24"> [Measure Between](measure.md) を押します。上面の左下の穴の縁、左上の穴の縁を順に選ぶと、**Any geometry** で中心間距離 **40 mm** が出ます。
+5. 両方の計測対象を **Edge only** にすると、円周間の隙間 **34 mm** を測れます。Esc で計測を終えます。
 
 ## 保存して再編集する
 
-### 12. 名前を付けて保存する
+1. **File → Save As…** で作業フォルダに `Plate.watPart` として保存します。ツリーの先頭が `Plate` になり、タブの `*` が消えます。
+2. **File → Close** で閉じ、**File → Open…** から今保存したファイルを開きます。
 
-1. 画面上部の **File** をクリックします。
-2. **Save As…** を選びます。
-3. 保存先に作業フォルダを選びます。
-4. ファイル名の欄をクリックします。
-5. ⌘A で元の名前を選択します。
-6. `Plate.watPart` と入力します。
-7. **Save** をクリックします。
-
-タブがファイル名に変わり、ツリーの先頭は `Plate` になります。未保存を表す `*` が消えます。
-
-[![保存後のPlate.watPartタブとツリーのPlate](../assets/tutorials/12-saved.jpg)](../assets/tutorials/12-saved.jpg)
-
-### 13. いったん閉じ、保存ファイルから開き直す
-
-1. **File** をクリックします。
-2. **Close** を選びます。
-3. **File** をクリックします。
-4. **Open…** を選びます。
-5. 保存した `Plate.watPart` をクリックします。
-6. **Open** を押します。
-
-先に閉じるのは、開いているファイルを再指定した場合はそのタブに切り替わるためです。
-
-| 最後の部品を閉じた画面 | 開き直した画面 |
+| 保存直後 | 開き直した部品 |
 |---|---|
-| [![最後の部品を閉じ、中央に淡いグレーの立方体とWATCADの文字が表示された状態](../assets/tutorials/13-blank.jpg)](../assets/tutorials/13-blank.jpg) | [![Plate.watPartが開き、2つの加工がツリーに復元された状態](../assets/tutorials/13-reopened.jpg)](../assets/tutorials/13-reopened.jpg) |
+| ![ファイル名とツリー名が変わった状態](../assets/tutorials/12-saved.jpg) | ![保存した板と加工履歴](../assets/tutorials/13-reopened.jpg) |
 
-### 14. 板厚を変え、穴の追従を確かめる
+3. ツリーの `Pad.1` をダブルクリックし、**Length** を `12` に変えます。**Preview → OK** で確定します。
+4. **Bottom** で裏面を確認します。**Through All** のため、板が厚くなっても穴が貫通しています。
 
-1. ツリーの **Pad.1** をダブルクリックします。
-2. **Length** の数値欄をクリックします。
-3. ⌘A で今の値を選択します。
-4. `12` と入力します。
-5. **Preview** で厚くなった板を確認します。
-6. **OK** を押します。
-7. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-8. 上に開く一覧で **Bottom** をクリックします。
-9. 4つの穴が貫通していることを確認します。
-10. 左上のツリーの **PartBody** をクリックします。
-11. メニューバーの **Edit** をクリックします。
-12. **Properties** を選びます。
-13. 体積が約 **70,642.832 mm³**、重心が **(50, 30, 6) mm** になっていることを確認します。
-14. プロパティを閉じます。
+![板厚12 mmに変更した4穴プレート](../assets/tutorials/14-thicker.jpg)
 
-| 12 mm で再計算したプレビュー | 確定後の部品 |
-|---|---|
-| [![Pad.1のLengthを12 mmに変更してプレビュー](../assets/tutorials/14-edit.jpg)](../assets/tutorials/14-edit.jpg) | [![板厚12 mmでも4穴が貫通した状態。タブには変更を示す星印が付く](../assets/tutorials/14-thicker.jpg)](../assets/tutorials/14-thicker.jpg) |
-
-**組立に進む場合は、板厚を元に戻します。**
-
-15. **Edit** をクリックします。
-16. **Undo**（⌘Z）で保存時の 10 mm に戻します。
-17. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-18. 上に開く一覧で **Isometric** をクリックします。
+**練習問題**　板厚を 10 から 12 mm にすると、体積は何倍になるでしょうか。**Edit → Properties** で確かめましょう。
 
 <details>
-<summary>板厚 12 mm の部品も保存する場合</summary>
+<summary>答えと考え方</summary>
 
-手順14でプロパティを閉じた直後に、次の操作を行います。元の `Plate.watPart` は板厚 10 mm のままです。
-
-1. 画面上部の **File** をクリックします。
-2. **Save As…** を選びます。
-3. 保存先に作業フォルダを選びます。
-4. ファイル名の欄をクリックします。
-5. ⌘A で元の名前を選択します。
-6. `Plate-12.watPart` と入力します。
-7. **Save** をクリックします。
+**1.2 倍**です。4 つの穴を除いた断面積は `100 × 60 − 4 × π × 3²` mm² で一定なので、約 58,869.027 mm³ から約 70,642.832 mm³ になります。
 
 </details>
+
+5. プロパティを閉じます。組立に進む場合は **Edit → Undo** で 10 mm に戻します。厚さ 12 mm の部品も残す場合は、戻す前に **File → Save As…** で `Plate-12.watPart` として保存し、組立には元の `Plate.watPart` を使います。
 
 ## 困ったとき
 
 | 症状 | 確認と直し方 |
 |---|---|
-| Rectangle や Circle を押したはずが、前回の図形が始まる | Esc で作図を止め、右側の作図アイコン左下の三角から目的の名前を選びます。 |
-| 2回目の **N** でも座標入力が出る | 1回目の入力で **Apply** を押します。矩形なら右上へ、円なら中心から少し外へマウスを移動し、クリックせず **N** を押します。 |
-| 穴が途中で止まった | ツリーの **Pocket.1** をダブルクリックし、**Through All** にチェックを入れて **Preview** → **OK**。裏面から確認します。 |
-| 板の裏面を見たまま戻れない | 左下の立方体の左上の三角 → **Isometric** → **Fit All** を押します。 |
+| 幅と高さを指定しても矩形が白い | 左下と原点の一致を確認します。離れていれば左下の端点と原点を Ctrl／⌘ で複数選択し、**Constraints → Coincidence** を指定します。 |
+| 寸法が赤い括弧付きで編集できない | 既存の拘束で値が決まった参考寸法です。元の寸法を編集します。 |
+| 余分な円を描いた | **Select / Edit** で空白から左ドラッグし、余分な円全体を囲んで Delete を押します。円に依存する寸法も消えます。[範囲選択と削除](trim.md) |
+| 穴の位置や体積が違う | `Sketch.2` をダブルクリックし、中心位置と直径を確認します。止まり穴になったときは `Pocket.1` の **Type** を **Through All** にします。 |
 
-## 練習問題
+[← 視点の操作](navigation.md) · [操作マニュアル](../README.md) · [要素の選択 →](selection.md) · [P02 簡易ボルトへ →](../tutorials/part-simple-bolt.md)
 
-板厚を 10 mm から 12 mm に変更したとき、穴が最後まで貫通していると体積は何倍になりますか。**Edit → Properties** の値からも確かめてください。
-
-<details>
-<summary>答えと考え方</summary>
-
-**1.2 倍**です。4つの穴を除いた断面積は `100 × 60 − 4 × π × 3²` mm² で一定です。これに板厚を掛けると、10 mm で約 58,869.027 mm³、12 mm で約 70,642.832 mm³ です。**Through All** のため、穴の深さも板厚に合わせて伸びます。
-
-</details>
-
-次は [エッジを丸める](fillet-chamfer.md)か、[板厚違いの2部品を並べる](windows.md)操作に進めます。
-
-[← 視点の操作](navigation.md) · [操作マニュアル](../README.md) · [要素の選択 →](selection.md)
-
-[← チュートリアル一覧](../tutorials/README.md) · [P02 簡易ボルトへ →](../tutorials/part-simple-bolt.md)
-
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](../tutorials/README.md) · [操作マニュアル](../README.md)
+[WATCAD の導入](../../README.md#初回ビルド) · [チュートリアル一覧](../tutorials/README.md)

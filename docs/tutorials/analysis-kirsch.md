@@ -16,23 +16,15 @@
 
 ## 解析を始める
 
-P04 を終えて部品のタブを開いている場合は手順 5 から始めます。板は 200 × 100 × 1 mm、穴は直径 10 mm、原点は穴の中心で板厚の中央です。
+板は 200 × 100 × 1 mm、穴は直径 10 mm、原点は穴の中心で板厚の中央です。[P04](part-kirsch-plate.md) で作った矩形と円が完全拘束なら、位置と大きさを定めた状態で条件を設定できます。
 
-1. 白紙画面で **File** をクリックします。
-2. **Open…** をクリックします。
-3. 保存した `KirschPlate.watPart` を選びます。
-4. **Open** をクリックします。
-5. メニューバーで **Start** をクリックします。
-6. **Simulation** をクリックします。同じタブのツリーが **Reference Model** に切り替わります。
+1. 自分の部品を開いていない場合は **File → Open…** で `KirschPlate.watPart` を開きます。
+2. **Start → Simulation** を選びます。同じタブのツリーが **Reference Model** に切り替わります。
 
 [![まだ解析ケースがないSimulationの画面。Reference Modelに自作した板がある](../assets/tutorials/analysis-kirsch/simulation.jpg)](../assets/tutorials/analysis-kirsch/simulation.jpg)
 
-7. **Insert** をクリックします。
-8. **Static Analysis** をクリックします。`Static Analysis.1` と `Mesh.1` ができます。
-9. ツリーの `Static Analysis.1` を右クリックします。
-10. **Rename…** をクリックします。
-11. 名前を `Kirsch · Finite` に置き換えます。
-12. **OK** をクリックします。
+3. **Insert → Static Analysis** で `Static Analysis.1` と `Mesh.1` を作ります。
+4. `Static Analysis.1` を右クリックして **Rename…** を選び、`Kirsch · Finite` に変更します。
 
 [![ケース名をKirsch · Finiteに変更。MaterialとMeshがケースの下にある](../assets/tutorials/analysis-kirsch/study.jpg)](../assets/tutorials/analysis-kirsch/study.jpg)
 
@@ -45,32 +37,23 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 1. 右上の **Setup** の設定が図に重なる場合は、右端の **−** をクリックして折りたたみます。
 2. **画面の右端**にある <img src="../assets/tutorials/simulation-tools/mesh.png" width="25" alt="Mesh"> **Mesh** をクリックします。右上に並ぶ **Setup / Mesh / Results** は表示の切り替えです。ここでは設定用のアイコンを使います。
 3. **Global** の **Element Size** を `6` mm にします。
-4. **Element Order** のリストを開きます。
-5. **Parabolic · TET10** をクリックします。
-6. **Midside Nodes** のリストを開きます。
-7. **Follow CAD surfaces** をクリックします。穴の曲面に中間節点を沿わせます。
+4. **Element Order** は **Parabolic · TET10**、**Midside Nodes** は **Follow CAD surfaces** を選びます。
 
 [![GlobalでElement Size 6 mm、Parabolic TET10、Follow CAD surfacesを設定](../assets/tutorials/analysis-kirsch/global.jpg)](../assets/tutorials/analysis-kirsch/global.jpg)
 
 ### 穴の円周を 32 分割する
 
-1. 同じ設定画面の **Local** タブをクリックします。
-2. **Add** の左にある種類のリストを開きます。
-3. **Hole Distribution** をクリックします。
-4. **Add** をクリックします。`Hole Distribution.1` が現れます。
-5. ポインターを穴の中央に移し、ホイールで拡大します。
-6. **Option**（Windows は **Alt**）を押しながら左ドラッグし、板を少し傾けます。穴の内側に細い帯が見える角度にします。
-7. その帯をクリックします。オレンジに変わるのは**穴の内側の円筒面**です。対象の一覧に面が 1 件だけ入ります。
-8. **Uniform Divisions** に `32` を入力します。**Corner Nodes** も 32 になります。
-9. **Priority** のリストを開きます。
-10. **Keep divisions** をクリックします。
-11. **Axial Size** にチェックを入れます。欄が隠れていたら設定画面の中で下へスクロールします。
-12. 数値を `1` mm にします。**Influence Distance** と **Growth Rate** のチェックは外れたままです。
+1. **Local** タブで **Add** の左から **Hole Distribution** を選び、**Add** で `Hole Distribution.1` を作ります。
+2. ポインターを穴の中央に移し、ホイールで拡大します。
+3. **Option**（Windows は **Alt**）を押しながら左ドラッグし、板を少し傾けます。穴の内側に細い帯が見える角度にします。
+4. その帯をクリックします。オレンジに変わるのは**穴の内側の円筒面**です。対象の一覧に面が 1 件だけ入ります。
+5. **Uniform Divisions** に `32` を入力します。**Corner Nodes** も 32 になります。
+6. **Priority** は **Keep divisions** を選びます。
+7. **Axial Size** をオンにして `1` mm にします。**Influence Distance** と **Growth Rate** はオフのままです。
 
 [![円筒面を選択したLocal設定。Uniform Divisions 32、Keep divisions、Axial Size 1 mm](../assets/tutorials/analysis-kirsch/hole.jpg)](../assets/tutorials/analysis-kirsch/hole.jpg)
 
-13. **OK** をクリックします。メッシュ生成は拘束と荷重を決めてから行います。
-14. 画面下端の <img src="../assets/icons/fit-all.png" width="25" alt="Fit All"> **Fit All** をクリックします。
+8. **OK** をクリックします。メッシュ生成は拘束と荷重を決めてから行います。
 
 ## 底面の3頂点を拘束する
 
@@ -100,16 +83,13 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 
 1. 右端に残った **Vertex Displacement** アイコンの中央をクリックします。
 2. B の頂点 `(100, −50, −0.5)` をクリックします。
-3. **X** のチェックを外します。**Y・Z** はチェックを入れたまま両方 0 mm にします。
-4. **OK** をクリックします。
+3. **X** のチェックだけを外し、Y と Z のみ 0 mm にして **OK** を押します。
 
 ### C は板厚方向だけ止める
 
 1. もう一度 **Vertex Displacement** をクリックします。
 2. C の頂点 `(−100, 50, −0.5)` をクリックします。
-3. **X** のチェックを外します。
-4. **Y** のチェックを外します。**Z** だけがオンで 0 mm です。
-5. **OK** をクリックします。
+3. **X** と **Y** のチェックを外し、Z だけ 0 mm にして **OK** を押します。
 
 | B ｜ X は自由 | C ｜ X・Y は自由 |
 |---|---|
@@ -127,18 +107,14 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 2. **Loads** アイコンの左下の三角をクリックします。
 3. <img src="../assets/tutorials/simulation-tools/force.png" width="25" alt="Distributed Force"> **Distributed Force** をクリックします。
 4. X = 100 mm の端面をクリックします。**Selected faces** の一覧には面積 **100 mm²** の平面が 1 件だけ入ります。
-5. **X** に `1000` を入力します。**Y** は 0 N のままです。
-6. **Z** の初期値 `-100` を `0` に変えます。矢印が +X に向きます。
-7. **OK** をクリックします。
+5. **X** に `1000`、**Y** に `0`、**Z** に `0` N を指定し、矢印が +X を向いたら **OK** を押します。Z の初期値 −100 N が残らないようにします。
 
 ### −X 側の端面
 
 1. **Option**（**Alt**）＋左ドラッグで反対側の細い端面が見えるまで回します。
 2. **Distributed Force** アイコンの中央をクリックします。
 3. X = −100 mm の端面をクリックします。今回も面積 100 mm² の平面が 1 件だけです。
-4. **X** に `-1000` を入力します。**Y** は 0 N のままです。
-5. **Z** を `0` に変えます。
-6. **OK** をクリックします。
+4. **X** は `-1000`、**Y** と **Z** は `0` N で確定します。矢印が −X を向きます。
 
 | +X 端の合計力は +1,000 N | −X 端の合計力は −1,000 N |
 |---|---|
@@ -162,9 +138,7 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 
 [![穴の縁に沿うメッシュを拡大した図](../assets/tutorials/analysis-kirsch/mesh-hole.jpg)](../assets/tutorials/analysis-kirsch/mesh-hole.jpg)
 
-5. 下端の **Fit All** をクリックします。
-6. もう一度 **Compute** をクリックします。
-7. `Kirsch · Finite` にチェックが付いていることを確認し、**Mesh and Run** をクリックします。計算中も視点は変えられます。
+5. **Compute** で `Kirsch · Finite` を選び **Mesh and Run** を押します。計算中も視点は変えられます。
 
 完了すると **Results** が開きます。**Displacement [mm]** は変位の大きさです。赤い側が大きく動いています。頂点 A の X 方向を止めたので、+X 端の変位が大きくなります。画面下の凡例の最大値は、この作例で約 **0.00972 mm** でした。
 
@@ -180,11 +154,10 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 
 1. 右上の設定が閉じている場合は **＋** をクリックして開きます。
 2. <img src="../assets/tutorials/analysis-kirsch/probe.png" width="25" alt="Probe"> **Probe** をクリックします。
-3. **Quantity** のリストを開きます。
-4. **Stress XX [MPa]** をクリックします。引張方向の垂直応力です。
-5. **Point [mm]** に `0, 10, 0` と入力します。穴の上端は Y = 5 mm なので、そこからさらに 5 mm 上です。
-6. **Show annotation in Results** のチェックを外します。あとで複数の経路を重ねた際に文字が重ならず、結果はツリーから開けます。
-7. 下に約 **12.27 MPa** が表示されたら **OK** をクリックします。
+3. **Quantity** に **Stress XX [MPa]** を指定します。引張方向の垂直応力です。
+4. **Point [mm]** に `0, 10, 0` と入力します。穴の上端は Y = 5 mm なので、そこからさらに 5 mm 上です。
+5. **Show annotation in Results** のチェックを外します。あとで複数の経路を重ねた際に文字が重ならず、結果はツリーから開けます。
+6. 下に約 **12.27 MPa** が表示されたら **OK** をクリックします。
 
 [![Probe.1で座標0,10,0のStress XXを読み取る。今回の結果は12.27369 MPa](../assets/tutorials/analysis-kirsch/probe.jpg)](../assets/tutorials/analysis-kirsch/probe.jpg)
 
@@ -192,17 +165,15 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 
 1. 右上の <img src="../assets/tutorials/analysis-kirsch/path.png" width="25" alt="Path"> **Path** をクリックします。
 2. **Name** を `Path A · Hole` にします。
-3. **Path type** のリストを開きます。
-4. **Circle** をクリックします。円周方向の成分を選べるようになります。
-5. **Quantity** のリストを開きます。
-6. **Hoop Stress [MPa]** をクリックします。穴の縁に接する方向の応力です。
-7. **Center [mm]** に `0, 0, 0` と入力します。
-8. **Normal** は `0, 0, 1` のまま、**Radius [mm]** に `5` を入力します。
-9. **Intersect nearby mesh surface** にチェックを付けます。円周に近いメッシュ表面で値を読み取ります。
-10. **Samples** を `361` にします。始点と終点を両方含むため 1° 刻みです。
-11. **Show annotation in Results** のチェックを外します。
-12. グラフ下のスライダーを **90°**（`91/361`）までドラッグします。穴の上端 `(0, 5, 0)` で、今回の計算値は **29.89881 MPa** でした。
-13. **OK** をクリックします。
+3. **Path type** に **Circle** を選ぶと円周方向の成分を選べます。
+4. **Quantity** は **Hoop Stress [MPa]** にします。穴の縁に接する方向の応力です。
+5. **Center [mm]** に `0, 0, 0` と入力します。
+6. **Normal** は `0, 0, 1` のまま、**Radius [mm]** に `5` を入力します。
+7. **Intersect nearby mesh surface** にチェックを付けます。円周に近いメッシュ表面で値を読み取ります。
+8. **Samples** を `361` にします。始点と終点を両方含むため 1° 刻みです。
+9. **Show annotation in Results** のチェックを外します。
+10. グラフ下のスライダーを **90°**（`91/361`）までドラッグします。穴の上端 `(0, 5, 0)` で、今回の計算値は **29.89881 MPa** でした。
+11. **OK** をクリックします。
 
 [![Path Aの円周方向応力。90度と270度付近で山ができる](../assets/tutorials/analysis-kirsch/path-a.jpg)](../assets/tutorials/analysis-kirsch/path-a.jpg)
 
@@ -212,23 +183,21 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 
 1. **Path** をクリックします。
 2. **Name** を `Path B · Y` にします。**Path type** は **Line** のままです。
-3. **Quantity** のリストを開きます。
-4. **Stress XX [MPa]** をクリックします。
-5. **Start [mm]** に `0, 5, 0` を入力します。
-6. **End [mm]** に `0, 50, 0` を入力します。**Samples** は 101 のままにします。
-7. **Show annotation in Results** のチェックを外します。
-8. 最初の点で約 29.90 MPa と表示されることを確認して **OK** をクリックします。
+3. **Quantity** は **Stress XX [MPa]** を選びます。
+4. **Start [mm]** に `0, 5, 0` を入力します。
+5. **End [mm]** に `0, 50, 0` を入力します。**Samples** は 101 のままにします。
+6. **Show annotation in Results** のチェックを外します。
+7. 最初の点で約 29.90 MPa と表示されることを確認して **OK** をクリックします。
 
 ### Path C ｜ 穴の右端から板の右辺へ
 
 1. **Path** をクリックします。
 2. **Name** を `Path C · X` にします。**Path type** は **Line** のままです。
-3. **Quantity** のリストを開きます。
-4. **Stress YY [MPa]** をクリックします。今度は板幅方向の垂直応力を見ます。
-5. **Start [mm]** に `5, 0, 0` を入力します。
-6. **End [mm]** に `100, 0, 0` を入力します。**Samples** は 101 のままにします。
-7. **Show annotation in Results** のチェックを外します。
-8. 最初の点の応力が約 **−9.99 MPa** になったら **OK** をクリックします。負の符号はこの位置で Y 方向が圧縮になることを示します。
+3. **Quantity** は **Stress YY [MPa]** を選びます。今度は板幅方向の垂直応力を見ます。
+4. **Start [mm]** に `5, 0, 0` を入力します。
+5. **End [mm]** に `100, 0, 0` を入力します。**Samples** は 101 のままにします。
+6. **Show annotation in Results** のチェックを外します。
+7. 最初の点の応力が約 **−9.99 MPa** になったら **OK** をクリックします。負の符号はこの位置で Y 方向が圧縮になることを示します。
 
 | Path B ｜ 穴から離れると引張応力が下がる | Path C ｜ 穴の右端では Y 方向が圧縮 |
 |---|---|
@@ -240,31 +209,19 @@ P04 を終えて部品のタブを開いている場合は手順 5 から始め�
 
 [![Resultsの下に保存されたProbeと3本のPath](../assets/tutorials/analysis-kirsch/complete.jpg)](../assets/tutorials/analysis-kirsch/complete.jpg)
 
-2. 右上の設定で **Displacement [mm]** のリストを開きます。
-3. **Von Mises [MPa]** をクリックします。
-4. 穴の中央にポインターを置き、ホイールで拡大します。上下に応力の高い領域が見えます。
+2. 右上の結果項目を **Displacement [mm]** から **Von Mises [MPa]** に切り替えます。
+3. 穴の中央にポインターを置き、ホイールで拡大します。上下に応力の高い領域が見えます。
 [![Autoで変形を拡大表示し、穴の周囲を観察した結果](../assets/tutorials/analysis-kirsch/stress.jpg)](../assets/tutorials/analysis-kirsch/stress.jpg)
 
-5. **Deformation scale** の **1×** をクリックします。**Auto** で拡大していた変形が実際の倍率に戻ります。変形倍率を変えても、先ほど読み取った応力の値は変わりません。
-6. **File** をクリックします。
-7. **Save** をクリックします。
-8. 解析の保存先として `KirschPlate.watPart` と同じフォルダを選びます。
-9. 名前を `Kirsch Tension.watSim` にします。
-10. 保存ダイアログの **Save** をクリックします。
+4. **Deformation scale** の **1×** をクリックします。**Auto** で拡大していた変形が実際の倍率に戻ります。変形倍率を変えても、先ほど読み取った応力の値は変わりません。
+5. **File → Save** で、`KirschPlate.watPart` と同じフォルダに `Kirsch Tension.watSim` として保存します。
 
 [![Kirsch Tension.watSim の保存後、Von Mises の表示で穴の上下に高応力域を確認](../assets/tutorials/analysis-kirsch/saved.jpg)](../assets/tutorials/analysis-kirsch/saved.jpg)
 
 **完成チェック**　作業フォルダに `KirschPlate.watPart` と `Kirsch Tension.watSim` が揃います。部品へのリンクは解析側が持ちます。次の手順で再開できます。
 
-1. 今のタブの **×** をクリックして閉じます。
-2. **File** をクリックします。
-3. **Open…** をクリックします。
-4. `Kirsch Tension.watSim` を選択します。
-5. **Open** をクリックします。
-6. 右上の **Results** をクリックします。
-7. ツリーの **Results** が閉じていれば左の三角をクリックします。
-8. `Path A · Hole` をダブルクリックします。計算をやり直さずに円周のグラフを読めます。
-9. **Cancel** をクリックして閉じます。
+6. タブを閉じ、**File → Open…** で `Kirsch Tension.watSim` を開きます。
+7. 右上の **Results** に切り替え、ツリーの **Results** を展開します。`Path A · Hole` をダブルクリックし、再計算せずに円周のグラフを読めることを確認して **Cancel** で閉じます。
 
 ## うまくいかないとき
 

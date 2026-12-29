@@ -11,7 +11,7 @@
 | 変えたいこと | 開く項目 | 修正箇所 |
 |---|---|---|
 | 板の縦横、穴の中心・直径 | <img src="../assets/icons/sketch.png" alt="Sketch" width="24"> `Sketch.1` や `Sketch.2` | [寸法](dimensions.md)の値をダブルクリック。赤い括弧寸法は読取専用 |
-| 板の厚さ、穴の深さ | <img src="../assets/icons/pad.png" alt="Pad" width="24"> `Pad.1`、<img src="../assets/icons/pocket.png" alt="Pocket" width="24"> `Pocket.1` | [Length / Through All](pad-pocket.md) |
+| 板の厚さ、穴の深さ | <img src="../assets/icons/pad.png" alt="Pad" width="24"> `Pad.1`、<img src="../assets/icons/pocket.png" alt="Pocket" width="24"> `Pocket.1` | [Length / To Plane / Through All と両側の設定](pad-pocket.md#終端と加工する側を決める) |
 | 軸の向き、溝を切る範囲 | <img src="../assets/icons/shaft.png" alt="Shaft" width="24"> `Shaft.1`、<img src="../assets/icons/groove.png" alt="Groove" width="24"> `Groove.1` | [Axis / Angle](shaft-groove.md) |
 | 丸みの半径、面取りの基準側 | <img src="../assets/icons/edgefillet.png" alt="Edge Fillet" width="24"> `EdgeFillet.1`、<img src="../assets/icons/chamfer.png" alt="Chamfer" width="24"> `Chamfer.1` | [Radius / Reverse](fillet-chamfer.md) と対象の辺・面 |
 

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="258" viewBox="0 0 920 258" role="img" aria-labelledby="title desc">
+  <title id="title">Sketcher の範囲選択</title>
+  <desc id="desc">左は線分と単独点が枠内にあり、円は中心だけが入っています。右は寸法値と水平拘束の記号だけを囲んでいます。オレンジの要素が選択対象です。</desc>
+  <rect width="920" height="258" rx="12" fill="#213d58"/>
+  <path stroke="#597994" d="M460 20v218"/>
+  <g font-family="sans-serif" text-anchor="middle" font-size="19" font-weight="bold" fill="#fff">
+    <text x="230" y="36">線分と単独点を選択</text>
+    <text x="690" y="36">寸法値と拘束記号を選択</text>
+  </g>
+  <g stroke="#59dfff" stroke-width="2" fill="#59dfff" fill-opacity=".10">
+    <rect x="45" y="63" width="301" height="157"/>
+    <rect x="625" y="67" width="130" height="106"/>
+  </g>
+  <g fill="none" stroke="#f1f3f5" stroke-width="2.5">
+    <circle cx="320" cy="142" r="62"/>
+    <path d="M83 183 202 99" stroke="#ff9d24" stroke-width="4"/>
+    <circle cx="202" cy="177" r="6" stroke="#ff9d24"/>
+    <path d="M534 209H846"/>
+  </g>
+  <g fill="#f1f3f5">
+    <circle cx="83" cy="183" r="3"/><circle cx="202" cy="99" r="3"/>
+    <circle cx="202" cy="177" r="3"/><circle cx="320" cy="142" r="3"/>
+    <circle cx="534" cy="209" r="3"/><circle cx="846" cy="209" r="3"/>
+  </g>
+  <path fill="none" stroke="#a6f0b4" stroke-width="1.5" d="M534 201V83M846 201V83M534 96H665M715 96H846"/>
+  <path fill="#a6f0b4" d="M534 96l11-4v8zM846 96l-11-4v8z"/>
+  <g fill="none" stroke="#ff9d24" stroke-width="1.8">
+    <rect x="670" y="81" width="40" height="30"/>
+    <rect x="675" y="130" width="30" height="30"/>
+  </g>
+  <g fill="#a6f0b4" font-family="sans-serif" text-anchor="middle" font-size="19">
+    <text x="690" y="103">80</text>
+    <text x="690" y="152">H</text>
+  </g>
+</svg>

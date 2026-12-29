@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 403" role="img" aria-labelledby="title">
+<title id="title">頭の正面。1と4はH軸、2と3の高さは1.5、5と6は−1.5。上辺と下辺を水平にする。</title>
+<defs>
+ <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" orient="auto-start-reverse" markerWidth="7" markerHeight="7"><path d="M0 0L8 4L0 8" fill="#b6f2c8"/></marker>
+ <style>
+  text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;font-size:18px;fill:#e5f9fd}
+  .note{font-size:16px;fill:#b2c9d9}
+  .d,.r{fill:none;stroke:#b6f2c8;stroke-width:1.5;marker-end:url(#arrow)}
+  .d{marker-start:url(#arrow)}
+  .axis{stroke:#ffd96a;stroke-width:3;fill:none}
+  .extension{fill:none;stroke:#90bfbb;stroke-width:1.3}
+  .guide{fill:none;stroke:#688da2;stroke-dasharray:9 6;stroke-width:1.3}
+  .sketch{fill:none;stroke:#6beaa7;stroke-width:3}
+  .value,.point,.letter{font-size:21px;text-anchor:middle;fill:#b6f2c8}
+  .point{fill:#ffb552}
+  .letter{fill:#ffd96a;font-weight:bold;font-size:16px}
+ </style>
+</defs>
+<rect width="960" height="403" fill="#152f46"/>
+<text x="32" y="36">Sketch.2　｜　対辺 3 mm の六角穴</text>
+<text x="928" y="36" class="note" text-anchor="end">Profile　1 → 2 → 3 → 4 → 5 → 6 → 1</text>
+<path class="guide" d="M402 48V383M72 214H886"/>
+<path class="sketch" d="M557.8846 214L479.9423 79H324.0577L246.1154 214L324.0577 349H479.9423Z"/>
+<path class="axis" d="M402 165V214H454"/>
+<text x="422" y="168" class="letter">V</text><text x="467" y="220" class="letter">H</text>
+<path class="extension" d="M483 79H676M483 349H676"/>
+<path class="d" d="M650 79V214"/><path class="d" d="M650 214V349"/>
+<path d="M650 130V163M650 265V298" stroke="#152f46" stroke-width="5"/>
+<text x="650" y="154" class="value">1.5</text><text x="650" y="289" class="value">−1.5</text>
+<g fill="#ffb552">
+ <circle cx="557.8846" cy="214" r="5"/><circle cx="479.9423" cy="79" r="5"/>
+ <circle cx="324.0577" cy="79" r="5"/><circle cx="246.1154" cy="214" r="5"/>
+ <circle cx="324.0577" cy="349" r="5"/><circle cx="479.9423" cy="349" r="5"/>
+</g>
+<text x="584" y="206" class="point">1</text><text x="480" y="66" class="point">2</text>
+<text x="324" y="66" class="point">3</text><text x="220" y="206" class="point">4</text>
+<text x="324" y="378" class="point">5</text><text x="480" y="378" class="point">6</text>
+<text x="112" y="200" class="note">H 軸に一致</text>
+<text x="720" y="208" class="note">原点の高さ</text>
+<text x="402" y="116" text-anchor="middle" class="note">Horizontal</text>
+<text x="402" y="326" text-anchor="middle" class="note">Horizontal</text>
+</svg>

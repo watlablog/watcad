@@ -15,16 +15,7 @@
 
 部品を保存済みなら [組立を始める](#組立を始める) に進みます。完成品を先に試す場合は、同梱サンプルでも [羽根車を回す](#羽根車を回す) 手順を試せます。
 
-<details>
-<summary>同梱の完成例を先に見る場合</summary>
-
-1. 画面上部の **Help** をクリックします。
-2. **Samples** を選びます。
-3. **Products** の **Cooling Fan Unit** をクリックします。
-4. 自作を始めるときは、上部の **File** をクリックします。
-5. **Close** を選んで完成例を閉じます。
-
-</details>
+完成例は **Help → Samples → Products → Cooling Fan Unit** で開けます。
 
 | 作り方 | 保存するファイル | 組立で使う部分 |
 |---|---|---|
@@ -37,38 +28,21 @@
 
 ## 組立を始める
 
-1. メニューバーの **File** をクリックします。
-2. **New Product** をクリックします。ツリーは **Product** の1行から始まります。
-3. 左上のツリーで **Product** をクリックします。
-4. 上部の **Insert** をクリックします。
-5. **Existing Component…** を選びます。
-6. 作業フォルダで `Fan Bracket.watPart` をクリックします。
-7. **Open** を押します。
-8. ツリーに増えた **Fan Bracket.1** の行をクリックします。
-9. 右側の一番上にある碇の <img src="../assets/icons/assembly-fix.png" alt="" width="24"> **Fix** をクリックします。**Constraints** の下に **Fix.1** ができます。
-10. 下部の **Assembly Design** の隣にある渦巻きの <img src="../assets/icons/assembly-update.png" alt="" width="24"> **Update** を押します。固定するのはこのブラケットだけです。
-11. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-12. 上に開く一覧で **Front** をクリックします。
-13. 空白を左ドラッグして、足の長穴が見える程度に傾けます。X が右、Z が上、ブラケットの足が手前になる向きです。
+1. **File → New Product** を選びます。ツリーには **Product** の1行だけが表示されます。
+2. **Product** を選び **Insert → Existing Component…** で `Fan Bracket.watPart` を挿入します。
+3. ツリーに増えた **Fan Bracket.1** の行をクリックします。
+4. 右側の一番上にある碇の <img src="../assets/icons/assembly-fix.png" alt="" width="24"> **Fix** をクリックします。**Constraints** の下に **Fix.1** ができます。
+5. 下部の **Assembly Design** の隣にある渦巻きの <img src="../assets/icons/assembly-update.png" alt="" width="24"> **Update** を押します。固定するのはこのブラケットだけです。
+6. 左下の立方体アイコンの三角から **Front** を選びます。
+7. 空白を左ドラッグして、足の長穴が見える程度に傾けます。X が右、Z が上、ブラケットの足が手前になる向きです。
 
 [![中央の開口と下の長穴が見える向き。Fix.1 を適用したブラケット](../assets/tutorials/cooling-fan/bracket.jpg)](../assets/tutorials/cooling-fan/bracket.jpg)
 
 ## フレームを立てて横に仮置きする
 
-1. 左上のツリーで **Product** をクリックします。
-2. 上部の **Insert** をクリックします。
-3. **Existing Component…** を選びます。
-4. 作業フォルダで `Fan Frame.watPart` をクリックします。
-5. **Open** を押します。
-6. ツリーの **Fan Frame.1** をクリックします。最初はフレームが横に寝て、ブラケットの足と重なります。
-7. 右端の下にある十字矢印の <img src="../assets/icons/assembly-manipulation.png" alt="" width="24"> **Manipulation** を押します。
-8. **Component** が `Fan Frame.1` であることを確認します。**With respect to constraints** はオンのままです。
-9. **Motion** をクリックします。
-10. **Rotate about X** を選びます。
-11. **Angle** の数値欄をクリックします。
-12. ⌘A で今の値を選択します。
-13. `90` と入力します。
-14. Tab を押してプレビューを確認します。
+1. **Product** を選び **Insert → Existing Component…** で `Fan Frame.watPart` を挿入します。最初はフレームがブラケットの足と重なります。
+2. **Fan Frame.1** を選び、右端の十字矢印 <img src="../assets/icons/assembly-manipulation.png" alt="Manipulation" width="24"> **Manipulation** を開きます。**With respect to constraints** はオンです。
+3. **Motion** を **Rotate about X** にして **Angle** を `90` にします。
 
 フレームが立ち、軸が手前に向きます。まだ **OK** は押しません。
 
@@ -76,17 +50,7 @@
 |---|---|
 | [![ブラケットの足に重なるフレーム](../assets/tutorials/cooling-fan/insert-frame.jpg)](../assets/tutorials/cooling-fan/insert-frame.jpg) | [![Rotate about X に90度を入力し、フレームを立てた状態](../assets/tutorials/cooling-fan/rotate-frame.jpg)](../assets/tutorials/cooling-fan/rotate-frame.jpg) |
 
-15. **Motion** をクリックします。
-16. **Translate ZX** を選びます。
-17. **Z** の数値欄をクリックします。
-18. ⌘A で今の値を選択します。
-19. `46` と入力します。
-20. **X** の数値欄をクリックします。
-21. ⌘A で今の値を選択します。
-22. `106` と入力します。
-23. Tab を押してプレビューを確認します。
-24. **OK** を押します。
-25. 左下の <img src="../assets/icons/fit-all.png" alt="" width="24"> **Fit All** を押します。
+4. **Motion** を **Translate ZX** に切り替え、**Z** を `46`、**X** を `106` にします。フレームが右側に離れたら **OK** を押します。
 
 **Translate ZX** の上の欄は Z、下の欄は X です。直前の回転は保持されます。
 
@@ -100,14 +64,11 @@
 
 ここからは面を順に選びます。⌘ キーを押す必要はありません。
 
-1. 画面下部の **Selection** を確認します。画像は **All** です。面が選びやすい場合は手順4へ進みます。
-2. 辺を拾ってしまう場合は **Selection** をクリックします。
-3. **Face** を選びます。
-4. 右の碇のすぐ下の <img src="../assets/icons/assembly-coincidence.png" alt="" width="24"> **Coincidence** をクリックします。
-5. ブラケットの大きな開口で、厚さ 3 mm の板を貫く**円筒状の内壁**をクリックします。**Element 1** が `Fan Bracket.1` になります。
-6. フレームの大きな開口の**奥まで続く内壁**をクリックします。入口の浅い段は Ø76、奥の壁が Ø74 です。
-7. オレンジが奥まで広がり、**Element 2** が `Fan Frame.1` であることを確認します。
-8. **Orientation** は **Automatic** のまま **OK** を押します。フレームはまだ右側にあります。
+1. 右の碇のすぐ下の <img src="../assets/icons/assembly-coincidence.png" alt="" width="24"> **Coincidence** をクリックします。
+2. ブラケットの大きな開口で、厚さ 3 mm の板を貫く**円筒状の内壁**をクリックします。**Element 1** が `Fan Bracket.1` になります。
+3. フレームの大きな開口の**奥まで続く内壁**をクリックします。入口の浅い段は Ø76、奥の壁が Ø74 です。
+4. オレンジが奥まで広がり、**Element 2** が `Fan Frame.1` であることを確認します。
+5. **Orientation** は **Automatic** のまま **OK** を押します。フレームはまだ右側にあります。
 
 [![左右の Ø74 の内壁を選択。フレームの開口の奥までオレンジになっている](../assets/tutorials/cooling-fan/frame-axis.jpg)](../assets/tutorials/cooling-fan/frame-axis.jpg)
 
@@ -125,25 +86,10 @@
 
 ### 四隅の向きを決めて更新する
 
-1. ツリーで **Fan Bracket.1** の左の三角をクリックして展開します。
-2. **Fan Frame.1** の左の三角をクリックして展開します。
-3. 右側の **Manipulation** の1つ上の <img src="../assets/icons/assembly-angle.png" alt="" width="24"> **Angle** をクリックします。
-4. **Fan Bracket.1** の下の **YZ plane** をクリックします。
-5. **Fan Frame.1** の下の **YZ plane** をクリックします。
-6. パネルの **Type** をクリックします。
-7. **Parallel** を選びます。角度の数値欄がグレーになります。**Orientation** は **Automatic** のままです。
-8. **OK** を押します。
-9. ツリーで **Fan Bracket.1** の左の三角をクリックしてたたみます。
-10. **Fan Frame.1** の左の三角をクリックしてたたみます。
-11. 画面下部の **Update** を押します。
-12. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-13. 上に開く一覧で **Front** をクリックします。
-14. 空白を左ドラッグして、少し斜めから見えるようにします。
-15. ツリーの **Fan Frame.1** を右クリックします。
-16. **Properties** をクリックします。
-17. **Position (mm)** が `0, 0, 46` であることを確認します。
-18. **Degrees of freedom** が `0` であることを確認します。
-19. プロパティを閉じます。
+1. ツリーで **Fan Bracket.1** と **Fan Frame.1** を展開します。
+2. 右側の **Angle** を開き、ブラケットの **YZ plane**、フレームの **YZ plane** の順に選びます。
+3. **Type** は **Parallel**、**Orientation** は **Automatic** のまま **OK** を押し、下部の **Update** で 3 つの拘束を反映します。
+4. **Front** から少し傾けて4つの穴が重なることを確認します。**Fan Frame.1** を右クリックし **Properties** で **Position (mm)** が `0, 0, 46`、**Degrees of freedom** が `0` なら閉じます。
 
 | YZ plane を2枚選んで Parallel | Update 後 |
 |---|---|
@@ -153,45 +99,20 @@
 
 ### 裏の穴に軸を通す
 
-1. 左上のツリーで **Product** をクリックします。
-2. 上部の **Insert** をクリックします。
-3. **Existing Component…** を選びます。
-4. 作業フォルダで `Impeller.watPart` をクリックします。
-5. **Open** を押します。
-6. ツリーの **Impeller.1** をクリックします。
-7. 右側の **Manipulation** を開きます。
-8. **Motion** をクリックします。
-9. **Rotate about X** を選びます。
-10. **Angle** の数値欄をクリックします。
-11. ⌘A で今の値を選択します。
-12. `90` と入力します。
-13. Tab を押してプレビューを確認します。
-
-**パネルは開いたままにします。** フレームの右側へ移動します。
-
-14. **Motion** をクリックします。
-15. **Translate ZX** を選びます。
-16. **Z** の数値欄をクリックします。
-17. ⌘A で今の値を選択します。
-18. `46` と入力します。
-19. **X** の数値欄をクリックします。
-20. ⌘A で今の値を選択します。
-21. `106` と入力します。
-22. Tab を押してプレビューを確認します。
-23. **OK** を押します。
-24. 左下の **Fit All** を押します。羽根車の中央のふたが手前、軸穴が奥を向きます。
+1. **Product** を選び、**Insert → Existing Component…** で `Impeller.watPart` を挿入します。
+2. **Impeller.1** を選び **Manipulation** を開きます。**Motion** の **Rotate about X** で **Angle** を `90` にします。
+3. 同じパネルで **Translate ZX** に切り替え、**Z** を `46`、**X** を `106` にして **OK** を押します。羽根車の中央のふたが手前、軸穴が奥を向きます。
 
 [![羽根車がフレームの右側に並んだ状態。Translate ZX は Z が46、X が106](../assets/tutorials/cooling-fan/place-rotor.jpg)](../assets/tutorials/cooling-fan/place-rotor.jpg)
 
-25. 右の **Coincidence** を押します。
-26. フレームの中央をホイールかピンチで拡大します。
-27. 細く突き出た **Ø6 の軸の円筒面**をクリックします。
-28. **Fit All** を押します。
-29. 空白を左ドラッグして裏から見ます。
-30. 羽根車の裏の中心付近を拡大します。
-31. 中心の **Ø6.2 の穴の内壁**をクリックします。
-32. **Element 1** は `Fan Frame.1`、**Element 2** は `Impeller.1` であることを確認します。
-33. **OK** を押します。
+4. 右の **Coincidence** を押します。
+5. フレームの中央をホイールかピンチで拡大します。
+6. 細く突き出た **Ø6 の軸の円筒面**をクリックします。
+7. 空白を左ドラッグして裏から見ます。
+8. 羽根車の裏の中心付近を拡大します。
+9. 中心の **Ø6.2 の穴の内壁**をクリックします。
+10. **Element 1** は `Fan Frame.1`、**Element 2** は `Impeller.1` であることを確認します。
+11. **OK** を押します。
 
 | フレームの正面から | 羽根車の裏から |
 |---|---|
@@ -199,27 +120,20 @@
 
 ### 軸方向の位置を決める
 
-1. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-2. 上に開く一覧で **Front** をクリックします。
-3. 右の **Contact** をクリックします。
-4. フレームの中央で、軸の**根元を囲む輪状の平面**をクリックします。外径 24 mm の台の正面です。
-5. 空白を左ドラッグして裏側に回ります。
-6. 羽根車の軸穴を囲む**平らなリング**をクリックします。穴の底の小さな円は避けます。
-7. **OK** を押します。
-8. 下部の **Update** を押します。羽根車には **Angle** を追加せず、この2件で回転の自由度を残します。
+1. 標準視点の **Front** を選びます。
+2. 右の **Contact** をクリックします。
+3. フレームの中央で、軸の**根元を囲む輪状の平面**をクリックします。外径 24 mm の台の正面です。
+4. 空白を左ドラッグして裏側に回ります。
+5. 羽根車の軸穴を囲む**平らなリング**をクリックします。穴の底の小さな円は避けます。
+6. **OK** を押します。
+7. 下部の **Update** を押します。羽根車には **Angle** を追加せず、この2件で回転の自由度を残します。
 
 | 軸の根元の平面 | 羽根車の裏の平面 |
 |---|---|
 | [![軸の根元にある外径24 mmの段の平面を選択](../assets/tutorials/cooling-fan/shoulder.jpg)](../assets/tutorials/cooling-fan/shoulder.jpg) | [![羽根車の軸穴を囲む外径27 mmの後端を選択](../assets/tutorials/cooling-fan/rotor-seat.jpg)](../assets/tutorials/cooling-fan/rotor-seat.jpg) |
 
-9. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-10. 上に開く一覧で **Front** をクリックします。
-11. 羽根車が枠の中に入ったことを確認します。
-12. ツリーの **Impeller.1** を右クリックします。
-13. **Properties** をクリックします。
-14. **Position (mm)** が `0, -14, 46` であることを確認します。
-15. **Degrees of freedom** が `1` であることを確認します。
-16. プロパティを閉じます。
+8. **Front** で羽根車が枠の中に収まることを確認します。
+9. ツリーの **Impeller.1** から **Properties** を開き、**Position (mm)** が `0, -14, 46`、**Degrees of freedom** が `1` なら閉じます。
 
 [![7枚の羽根がフレームに収まった状態。手前には羽根車のふたが見える](../assets/tutorials/cooling-fan/rotor-mounted.jpg)](../assets/tutorials/cooling-fan/rotor-mounted.jpg)
 
@@ -229,39 +143,10 @@
 
 ### 1本目の向きと仮位置
 
-1. 左上のツリーで **Product** をクリックします。
-2. 上部の **Insert** をクリックします。
-3. **Existing Component…** を選びます。
-4. 作業フォルダで `Socket Screw.watPart` をクリックします。
-5. **Open** を押します。
-6. ツリーの **Socket Screw.1** をクリックします。
-7. 右側の **Manipulation** を開きます。
-8. **Motion** をクリックします。
-9. **Rotate about X** を選びます。
-10. **Angle** の数値欄をクリックします。
-11. ⌘A で今の値を選択します。
-12. `90` と入力します。
-13. Tab を押してプレビューを確認します。
-
-**同じパネルで2回に分けて移動します。** 右へ離した後、手前へ引き出します。
-
-14. **Motion** をクリックします。
-15. **Translate ZX** を選びます。
-16. **Z** の数値欄をクリックします。
-17. ⌘A で今の値を選択します。
-18. `46` と入力します。
-19. **X** の数値欄をクリックします。
-20. ⌘A で今の値を選択します。
-21. `62` と入力します。
-22. Tab を押してプレビューを確認します。
-23. **Motion** をクリックします。
-24. **Translate Y** を選びます。
-25. **Y** の数値欄をクリックします。
-26. ⌘A で今の値を選択します。
-27. `-38` と入力します。
-28. Tab を押してプレビューを確認します。
-29. **OK** をクリックします。
-30. **Fit All** を押します。
+1. **Product** を選び、**Insert → Existing Component…** から `Socket Screw.watPart` を挿入します。
+2. **Socket Screw.1** を選び **Manipulation** を開きます。**Rotate about X** で **Angle** を `90` にします。
+3. 同じパネルで **Translate ZX** を選び **Z** を `46`、**X** を `62` にして右側へ離します。
+4. **Translate Y** で **Y** を `-38` にして手前へ引き出し、**OK** を押します。
 
 [![手前右側に六角穴を手前に向けたねじを仮置き。最後に Translate Y が−38 mm](../assets/tutorials/cooling-fan/place-screw.jpg)](../assets/tutorials/cooling-fan/place-screw.jpg)
 
@@ -270,40 +155,28 @@
 1. 右側の **Coincidence** をクリックします。
 2. 正面から見て左上のフレームの穴を拡大します。
 3. **濃い色のフレーム側の内壁**をクリックします。奥にある銀色のブラケットの穴とは直径が異なります。
-4. **Fit All** を押します。
-5. 右に仮置きしたねじを拡大します。
-6. 細い軸の**長い円筒面**をクリックします。先端の斜面は避けます。
-7. **Element 1** に `Fan Frame.1`、**Element 2** に `Socket Screw.1` が入ったら **OK** を押します。
+4. 右に仮置きしたねじを拡大します。
+5. 細い軸の**長い円筒面**をクリックします。先端の斜面は避けます。
+6. **Element 1** に `Fan Frame.1`、**Element 2** に `Socket Screw.1` が入ったら **OK** を押します。
 
 | フレームの左上の取付穴 | ねじの軸 |
 |---|---|
 | [![フレームの手前側から Ø4.5 の穴の内壁を選択](../assets/tutorials/cooling-fan/hole.jpg)](../assets/tutorials/cooling-fan/hole.jpg) | [![ねじの Ø4 の軸の側面を選択](../assets/tutorials/cooling-fan/screw-axis.jpg)](../assets/tutorials/cooling-fan/screw-axis.jpg) |
 
-8. **Fit All** を押します。
-9. 右側の **Contact** をクリックします。
-10. フレームの手前で、四隅の穴を囲む**平らな角枠**をクリックします。
-11. 空白を左ドラッグしてねじを裏側から見ます。
-12. ねじを拡大します。
-13. 頭の下の**軸を囲む輪状の平面**をクリックします。
-14. **OK** を押します。
+7. 右側の **Contact** をクリックします。
+8. フレームの手前で、四隅の穴を囲む**平らな角枠**をクリックします。
+9. 空白を左ドラッグしてねじを裏側から見ます。
+10. ねじを拡大します。
+11. 頭の下の**軸を囲む輪状の平面**をクリックします。
+12. **OK** を押します。
 
 | フレームの手前の平面 | ねじ頭の座面 |
 |---|---|
 | [![フレーム前面で4穴を囲む面全体を選択](../assets/tutorials/cooling-fan/front-flange.jpg)](../assets/tutorials/cooling-fan/front-flange.jpg) | [![ねじ頭の裏の平面を選択](../assets/tutorials/cooling-fan/screw-seat.jpg)](../assets/tutorials/cooling-fan/screw-seat.jpg) |
 
-15. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-16. 上に開く一覧で **Front** をクリックします。
-17. ツリーで **Fan Frame.1** の左の三角をクリックして展開します。
-18. **Socket Screw.1** の左の三角をクリックして展開します。
-19. 右側の **Manipulation** の1つ上の <img src="../assets/icons/assembly-angle.png" alt="" width="24"> **Angle** をクリックします。
-20. **Fan Frame.1** の下の **YZ plane** をクリックします。
-21. **Socket Screw.1** の下の **YZ plane** をクリックします。
-22. パネルの **Type** をクリックします。
-23. **Parallel** を選びます。角度の数値欄がグレーになります。**Orientation** は **Automatic** のままです。
-24. **OK** を押します。
-25. ツリーで **Fan Frame.1** の左の三角をクリックしてたたみます。
-26. **Socket Screw.1** の左の三角をクリックしてたたみます。
-27. 画面下部の **Update** を押します。
+13. **Front** に戻し、ツリーの **Fan Frame.1** と **Socket Screw.1** を展開します。
+14. 右側の <img src="../assets/icons/assembly-angle.png" alt="Angle" width="24"> **Angle** を開き、フレームの **YZ plane**、ねじの **YZ plane** の順に選びます。
+15. **Type** は **Parallel**、**Orientation** は **Automatic** にして **OK** を押し、**Update** を押します。
 
 左上の穴にねじが付きます。**Parallel** で六角穴の向きがそろいます。
 
@@ -313,19 +186,10 @@
 
 ### 残り3本の位置
 
-1. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-2. 上に開く一覧で **Front** をクリックします。
-3. 下表で次に使う穴を確認します。X は右、Z は上です。左上の次は、右上、右下、左下の順です。3本目以降は、手順中の配置名と穴を下表の該当行に読み替えてください。
-4. [1本目の向きと仮位置](#1本目の向きと仮位置) の手順1〜30を繰り返します。ファイルは同じ `Socket Screw.watPart` です。ツリーの **Socket Screw.2** を使います。
-5. [1本目に3つの拘束を付ける](#1本目に3つの拘束を付ける) の手順1〜7で、**右上**の穴に軸を合わせます。
-6. 同じ節の手順8〜14で **Socket Screw.2** の座面を指定します。
-7. 同じ節の手順15〜27でフレームと **Socket Screw.2** の **YZ plane** を平行にします。
-8. ツリーの **Socket Screw.2** を右クリックします。
-9. **Properties** を選びます。
-10. **Position (mm)** を下表と照らし合わせます。
-11. プロパティを閉じます。
-12. **Socket Screw.3** は右下の穴で、この節の手順1〜11を繰り返します。
-13. **Socket Screw.4** は左下の穴で、この節の手順1〜11を繰り返します。
+1. **Front** で空き穴を確認します。X が右、Z が上です。
+2. `Socket Screw.watPart` をもう一度挿入し、[1本目と同じ向きに仮置き](#1本目の向きと仮位置)します。
+3. **Socket Screw.2** に、今度は **右上** の穴を使って[同じ3つの拘束](#1本目に3つの拘束を付ける)を付けます。**Update** を押し、ねじを右クリックして **Properties** の **Position (mm)** を下表と照合します。
+4. **Socket Screw.3** は右下、**Socket Screw.4** は左下で挿入から確認までを繰り返します。
 
 | 配置名 | Front から見た穴 | Position (mm) の X, Y, Z |
 |---|---|---|
@@ -336,72 +200,28 @@
 
 ## 拘束を確認して保存する
 
-1. 下部の **Selection** をクリックします。
-2. **All** を選びます。
-3. **Update** を押します。
-4. ツリーの **Constraints** が閉じていたら、左の三角をクリックして展開します。
-5. **Fix** 1件、**Coincidence** 6件、**Contact** 6件、**Angle** 5件の計 **18件** があることを確認します。
-6. ツリーの **Impeller.1** をクリックします。画面下に **1 DOF** と出れば羽根車は回転できます。
-7. **Fan Bracket.1** をクリックします。画面下の表示は **0 DOF** です。
-8. **Fan Frame.1** をクリックします。画面下の表示は **0 DOF** です。
-9. **Socket Screw.1** をクリックします。画面下の表示は **0 DOF** です。
-10. **Socket Screw.2** をクリックします。画面下の表示は **0 DOF** です。
-11. **Socket Screw.3** をクリックします。画面下の表示は **0 DOF** です。
-12. **Socket Screw.4** をクリックします。画面下の表示は **0 DOF** です。
+1. **Update** を押して **Constraints** を展開します。**Fix** 1 件、**Coincidence** 6 件、**Contact** 6 件、**Angle** 5 件の計 **18 件** を確認します。
+2. ツリーの部品を1つずつクリックし、画面下の自由度を確認します。**Impeller.1** だけが **1 DOF**、ブラケット、フレーム、ねじ4本はそれぞれ **0 DOF** です。
 
 [![18件の拘束を設定した直後の冷却ファン。各部品に拘束記号が重なって見える](../assets/tutorials/cooling-fan/constraints.jpg)](../assets/tutorials/cooling-fan/constraints.jpg)
 
-13. ツリーの **Constraints** の文字をクリックします。
-14. Space キーを押します。記号がまとめて隠れます。
-15. **Constraints** の左の三角をクリックして一覧をたたみます。
-16. 空白をクリックして選択を解除します。
-17. 画面左下の立方体アイコンの**左上の三角**をクリックします。
-18. 上に開く一覧で **Front** をクリックします。
-19. 空白を左ドラッグして、ブラケットの足とフレームの厚みが見えるように少し上から見下ろします。
-20. 左下の **Fit All** で全体を収めます。
+3. ツリーの **Constraints** を選び、Space で記号をまとめて隠します。
+4. 空白で選択を外し、**Front** から少し上へ回してブラケットの足とフレームの厚さを確認します。
 
 **4部品と同じフォルダに保存します。** 移動するときは組立と部品を合わせた5ファイルを一緒に扱います。
 
-21. 画面上部の **File** をクリックします。
-22. **Save As…** を選びます。
-23. 保存先に作業フォルダを選びます。
-24. ファイル名の欄をクリックします。
-25. ⌘A で元の名前を選択します。
-26. `Cooling Fan Unit.watProduct` と入力します。
-27. **Save** をクリックします。
-28. **File** をクリックします。
-29. **Close** を選びます。
-30. **File** をクリックします。
-31. **Open…** を選びます。
-32. 保存した `Cooling Fan Unit.watProduct` をクリックします。
-33. **Open** を押します。
-34. 7配置と羽根車の向きを確認します。
+5. **File → Save As…** を選び、作業フォルダに `Cooling Fan Unit.watProduct` として保存します。
+6. **File → Close** で閉じ、**File → Open…** で組立を開き直して、7配置と羽根車の向きを確認します。
 
 ## 羽根車を回す
 
-1. 画面下の **Update** を押します。
-2. ツリーの **Impeller.1** をクリックします。
-3. 右側の **Manipulation** を押します。
-4. **With respect to constraints** がオンであることを確認します。
-5. **Motion** をクリックします。
-6. **Rotate about Y** を選びます。
-7. **Angle** の数値欄をクリックします。
-8. ⌘A で今の値を選択します。
-9. `20` と入力します。
-10. Tab を押してプレビューを確認します。
-11. **Cancel** を押して元の角度に戻します。
+1. **Update** を押し、**Impeller.1** を選んで **Manipulation** を開きます。
+2. **With respect to constraints** をオンにし、**Motion** で **Rotate about Y** を選びます。
+3. **Angle** を `20` にしてプレビューを確認します。**Cancel** で元の角度に戻します。
 
 組立では軸が Y 方向に通っています。プレビューで羽根車だけが回り、軸方向の位置とフレームやねじの位置は保たれます。
 
-<details>
-<summary>角度の変更を残す場合</summary>
-
-1. 上の手順1〜10を繰り返します。
-2. **OK** を押します。
-3. **File** をクリックします。
-4. **Save** を選びます。
-
-</details>
+変更を残す場合は **OK** で確定して **File → Save** を選びます。
 
 [![With respect to constraints をオンにして Impeller.1 を Y 軸回りに20度回したプレビュー](../assets/tutorials/cooling-fan/rotate.jpg)](../assets/tutorials/cooling-fan/rotate.jpg)
 

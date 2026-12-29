@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 398" role="img" aria-labelledby="title">
+<title id="title">全板。左下隅から原点までの位置を原点基準の符号付き寸法で決め、横200と縦100で大きさを決める</title>
+<defs>
+ <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" orient="auto-start-reverse" markerWidth="7" markerHeight="7"><path d="M0 0L8 4L0 8" fill="#b6f2c8"/></marker>
+ <style>
+ text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;font-size:18px;fill:#e5f9fd}
+ .d{fill:none;stroke:#b6f2c8;stroke-width:1.5;marker-start:url(#a);marker-end:url(#a)}
+ .axis{font-size:16px;font-weight:bold;fill:#ffd96a}
+ .value{font-size:24px;fill:#b6f2c8;text-anchor:middle}
+ </style>
+</defs>
+<rect width="960" height="398" fill="#152f46"/>
+<text x="32" y="36">Sketch.1　｜　角を選択して位置を指定</text>
+<text x="512" y="36">Dimension　｜　辺を選択して大きさを指定</text>
+<path d="M480 20V376" stroke="#35546d"/>
+<rect x="116" y="99" width="314" height="157" fill="none" stroke="#fff" stroke-width="3"/>
+<rect x="520" y="99" width="314" height="157" fill="none" stroke="#6beaa7" stroke-width="3"/>
+<path d="M116 262V326M273 185V326M264 177.5H38M107 256H38M520 263V326M834 263V326M841 99H927M841 256H927" stroke="#90bfbb" stroke-width="1.3"/>
+<path d="M116 312H273" class="d"/><path d="M56 177.5V256" class="d"/>
+<path d="M520 312H834" class="d"/><path d="M903 99V256" class="d"/>
+<path d="M161 312H228M56 201V233M649 312H705M903 160V195" stroke="#152f46" stroke-width="4"/>
+<text x="194" y="320" class="value">−100</text><text x="56" y="225" class="value">−50</text>
+<text x="677" y="320" class="value">200</text><text x="903" y="185" class="value">100</text>
+<g id="origin">
+ <path d="M273 134V177.5H329" stroke="#ffd96a" stroke-width="3" fill="none"/>
+ <path d="M273 124L267 137H279ZM339 177.5L326 171.5V183.5Z" fill="#ffd96a"/>
+ <text x="347" y="174" class="axis">H</text><text x="288" y="137" class="axis">V</text>
+</g>
+<use href="#origin" x="404"/>
+<circle cx="116" cy="256" r="7" fill="#152f46" stroke="#ffb552" stroke-width="3"/>
+<text x="115" y="370">2 DOF　幅・高さが自由</text>
+<text x="596" y="370" style="fill:#89e9b4">Fully constrained</text>
+</svg>

@@ -11,9 +11,7 @@
 ## 白紙から始める
 
 1. [静解析の導入](../../README.md#静解析を試す任意)を済ませて起動します。
-2. 白紙の画面から [P05　1/4 円孔板を作る](part-kirsch-quarter.md) に沿って作図します。
-3. `KirschPlateQuarter.watPart` を保存します。
-4. 部品を開いたまま、P05 末尾のリンクからこのページに戻ります。
+2. [P05　1/4 円孔板を作る](part-kirsch-quarter.md) で左下を原点に合わせ、矩形と穴の円を完全拘束にします。`KirschPlateQuarter.watPart` を保存し、部品を開いたままここに戻ります。
 
 すでに保存した場合は **File** → **Open** で `KirschPlateQuarter.watPart` を開きます。長さ 100 mm、幅 50 mm、厚さ 1 mm、原点を中心に R5 の切り欠きがある形です。全板での作業と比べたいときは [S02 全板の一様引張](analysis-kirsch.md) を参照してください。
 
@@ -23,17 +21,9 @@
 
 ### 1　モデルと対称面を確認する
 
-1. 作った部品のタブをクリックします。
-2. **Start** をクリックします。
-3. **Simulation** をクリックします。
-4. **Reference Model** の下に `KirschPlateQuarter.watPart` があることを確認します。
-5. **Insert** をクリックします。
-6. **Static Analysis** をクリックします。
-7. `Static Analysis.1` を右クリックします。
-8. **Rename…** をクリックします。
-9. 名前を `Kirsch · Finite` にします。
-10. **OK** をクリックします。
-11. ケースの左の三角を開きます。P05 で指定した材料のヤング率は **210 GPa**、ポアソン比は **0.30** です。
+1. 部品のタブで **Start → Simulation** を選び、ツリーの **Reference Model** の下に `KirschPlateQuarter.watPart` があることを確認します。
+2. **Insert → Static Analysis** で解析ケースを作ります。`Static Analysis.1` を右クリックし **Rename…** で `Kirsch · Finite` に変更します。
+3. ケースの左の三角を開きます。P05 で指定した材料のヤング率は **210 GPa**、ポアソン比は **0.30** です。
 
 [![Simulationに入った直後の参照モデル。左下の円弧が元の穴の4分の1](../assets/tutorials/analysis-kirsch-quarter/start.png)](../assets/tutorials/analysis-kirsch-quarter/start.png)
 
@@ -45,18 +35,9 @@
 
 大きな表面を真上から見ると側面が隠れます。空白を左ドラッグして少し傾けます。必要なら中ボタンクリックで狙う箇所を中央に移し、ホイールを回して拡大します。[マウスとトラックパッドの操作](../manual/navigation.md)
 
-1. 右の <img src="../assets/tutorials/simulation-tools/group.png" alt="group" width="25"> **Face Group** をクリックします。
-2. **Name** に `Faces.1` と入力します。
-3. 図の左、**X = 0** の細長い面をクリックします。R5 を除いた面積が **45 mm²** の平面 1 枚です。
-4. **OK** をクリックします。
-5. **Face Group** をクリックします。
-6. **Name** に `Faces.2` と入力します。
-7. 図の下、**Y = 0** の細長い面をクリックします。面積は **95 mm²** です。
-8. **OK** をクリックします。
-9. **Face Group** をクリックします。
-10. **Name** に `Faces.3` と入力します。
-11. 図の右、**X = 100** の細長い面をクリックします。面積は **50 mm²** です。
-12. **OK** をクリックします。
+1. 右の <img src="../assets/tutorials/simulation-tools/group.png" alt="Face Group" width="25"> **Face Group** を開き、**Name** を `Faces.1` にします。図の左、**X = 0** の側面をクリックし、R5 を除いた面積 **45 mm²** の 1 面だけを **OK** で登録します。
+2. 同じ操作で、図の下、**Y = 0** の側面を `Faces.2` として登録します。面積は **95 mm²** です。
+3. 図の右、**X = 100** の側面を `Faces.3` として登録します。面積は **50 mm²** です。
 
 図の上辺に当たる側面と穴の内壁には何も設定しません。面の番号は作図順で変わります。選択を誤ったら **Clear** を押してから 1 枚だけ選び直します。
 
@@ -64,21 +45,8 @@
 
 1. 右側にある拘束アイコンの左下の三角を押します。
 2. <img src="../assets/tutorials/simulation-tools/displacement.png" alt="displacement" width="25"> **Displacement** をクリックします。
-3. **Support** を開きます。
-4. `Faces.1` をクリックします。
-5. **X** にチェックを入れます。
-6. **Y** のチェックを外します。
-7. **Z** のチェックを外します。
-8. **X** を `0` mm にします。
-9. **OK** をクリックします。
-10. 先ほどの **Displacement** アイコン本体をクリックします。
-11. **Support** を開きます。
-12. `Faces.2` をクリックします。
-13. **X** のチェックを外します。
-14. **Y** にチェックを入れます。
-15. **Z** のチェックを外します。
-16. **Y** を `0` mm にします。
-17. **OK** をクリックします。
+3. **Support** で `Faces.1` を選び、**X** だけにチェックを付けます。X を `0` mm にして **OK** で確定します。Y と Z は自由です。
+4. もう一度 **Displacement** を開き、今度は `Faces.2` を選びます。**Y** だけにチェックを付け、Y を `0` mm にして **OK** を押します。X と Z は自由です。
 
 チェックの外れた欄は自由に動きます。全成分を固定する **Clamp** を使うと、対称面に沿った伸び縮みまで止めてしまいます。
 
@@ -88,11 +56,7 @@
 2. 拘束アイコンの三角を押します。
 3. <img src="../assets/tutorials/simulation-tools/vertex_displacement.png" alt="vertex_displacement" width="25"> **Vertex Displacement** をクリックします。
 4. 穴から最も遠い角のうち、Z が **−0.5** の頂点をクリックします。欄に `(100, 50, -0.5)` が出ます。Z が +0.5 なら裏側の頂点を選び直します。
-5. **X** のチェックを外します。
-6. **Y** のチェックを外します。
-7. **Z** にチェックを入れます。
-8. **Z** を `0` mm にします。
-9. **OK** をクリックします。
+5. **Z** だけにチェックを付け、`0` mm にして **OK** で確定します。X と Y は自由です。
 
 | 左面の X だけを止める | 右上裏の 1 頂点の Z だけを止める |
 |---|---|
@@ -106,15 +70,8 @@
 
 1. 右側の荷重アイコンの三角を押します。
 2. <img src="../assets/tutorials/simulation-tools/force.png" alt="force" width="25"> **Distributed Force** をクリックします。
-3. **Support** を開きます。
-4. `Faces.3` をクリックします。
-5. **X** を `500` N にします。
-6. **Y** を `0` N にします。
-7. **Z** の初期値を消して `0` N にします。
-8. **OK** をクリックします。
-9. 右上の **Setup** をクリックします。
-10. **Show Setup** をオンにします。
-11. **Labels** をオンにします。右端にオレンジ色の矢印が付き、X の正方向を向きます。
+3. **Support** は `Faces.3`、**X** は `500` N、**Y** と **Z** は `0` N にして **OK** を押します。Z の初期値が残っていないことも確認します。
+4. 右上の **Setup** で **Show Setup** と **Labels** をオンにします。右端にオレンジ色の矢印が付き、X の正方向を向きます。
 
 <a href="../assets/tutorials/analysis-kirsch-quarter/force.png"><img alt="Faces.3に合計500 N。初期値のZ方向荷重を消す" width="350" src="../assets/tutorials/analysis-kirsch-quarter/force.png"></a>
 
@@ -139,40 +96,27 @@
 
 ### 2　上下の円弧を各 8 分割する
 
-1. **Local** をクリックします。
-2. 一番上の種類の欄を開きます。
-3. **Edge Distribution** を選びます。
-4. **Add** をクリックします。
-5. チェック横の名前を `Quarter rims` にします。
-6. 選択欄が **Edge** になっていることを確認します。
-7. 上面と穴の壁の境界、図の 1–2 の円弧をクリックします。
-8. 板を回転し、裏の円弧 3–4 をクリックします。リストは 2 行です。
-9. **Uniform Divisions** に `8` と入力します。開いた弧なので **Corner Nodes** は 9 です。
-10. **Priority** で **Keep divisions** を選びます。
+1. **Local** で **Edge Distribution** を選び、**Add** で追加します。
+2. 名前を `Quarter rims` にします。
+3. 上面と穴の壁の境界、図の 1–2 の円弧をクリックします。
+4. 板を回転し、裏の円弧 3–4 をクリックします。リストは 2 行です。
+5. **Uniform Divisions** に `8` と入力します。開いた弧なので **Corner Nodes** は 9 です。
+6. **Priority** で **Keep divisions** を選びます。
 
 ### 3　円弧の端点付近を細かくする
 
-1. **Local** の上段で **Local Refinement** を選びます。
-2. **Add** をクリックします。
-3. 名前を `Rim endpoints` にします。
-4. 対象の選択欄を **Point** にします。
-5. 上面の端点 1 をクリックします。
-6. 同じ面の端点 2 をクリックします。
-7. 板を回し、裏の端点 3 をクリックします。
-8. 裏の端点 4 をクリックします。リストは 4 行です。
-9. **Refinement Level** を `4` にします。
-10. **Influence Distance** を `10` mm にします。
+1. **Local** の上段で **Local Refinement** を選んで **Add** を押し、名前を `Rim endpoints` にします。
+2. このメッシュ条件の対象を **Point** にし、上の端点 1 と 2、次に板を裏返して端点 3 と 4 を選びます。リストは 4 行です。
+3. **Refinement Level** を `4` にします。
+4. **Influence Distance** を `10` mm にします。
 
 ### 4　厚さ方向の短い辺を指定する
 
-1. 上段で **Edge Distribution** を選びます。
-2. **Add** をクリックします。
-3. 名前を `Through thickness` にします。
-4. **Edge** で図の 1–3 を結ぶ長さ 1 mm の直線をクリックします。
-5. 2–4 を結ぶ長さ 1 mm の直線をクリックします。
-6. **Uniform Divisions** に `1` と入力します。
-7. **Priority** で **Keep divisions** を選びます。
-8. **OK** をクリックします。
+1. **Edge Distribution** を追加して `Through thickness` と名付けます。
+2. 図の 1–3 と 2–4 を結ぶ長さ 1 mm の直線を順にクリックします。
+3. **Uniform Divisions** に `1` と入力します。
+4. **Priority** で **Keep divisions** を選びます。
+5. **OK** をクリックします。
 
 | 円弧 2 本 | 頂点 4 個 | 厚さ方向 2 本 |
 |---|---|---|
@@ -196,14 +140,8 @@
 
 [![円弧の両端周辺と対称面にある緑の拘束節点。穴の内壁に拘束はない](../assets/tutorials/analysis-kirsch-quarter/zoom.png)](../assets/tutorials/analysis-kirsch-quarter/zoom.png)
 
-8. 左下の **Fit All** をクリックします。
-9. **Compute** をクリックします。
-10. `Kirsch · Finite` のチェックを確認します。
-11. **Mesh and Run** をクリックします。
-12. **Up to date** になったら **Results** をクリックします。
-13. 項目を **Von Mises [MPa]** にします。
-14. **Deformation scale** を `0` にします。
-15. Enter を押します。変形前の位置に応力分布が描かれます。
+8. **Compute** で `Kirsch · Finite` を選び、**Mesh and Run** を押します。
+9. **Up to date** になったら **Results** を開きます。**Von Mises [MPa]** を選び、**Deformation scale** を `0` にすると、変形前の位置に応力分布が描かれます。
 
 <a href="../assets/tutorials/analysis-kirsch-quarter/compute.png"><img alt="MeshedからMesh and Runで解く" width="350" src="../assets/tutorials/analysis-kirsch-quarter/compute.png"></a>
 
@@ -220,11 +158,10 @@
 ### 1　穴から 5 mm 離れた点を測る
 
 1. **Results** の **Probe** をクリックします。
-2. **Quantity** の一覧を開きます。
-3. **Stress XX [MPa]** をクリックします。
-4. **Point [mm]** に `0, 10, 0` と入力します。原点から 10 mm、穴の縁から 5 mm の点です。
-5. **Show annotation in Results** をオフにします。
-6. 値が約 **12.22 MPa** になったら **OK** をクリックします。
+2. **Quantity** は **Stress XX [MPa]** を選びます。
+3. **Point [mm]** に `0, 10, 0` と入力します。原点から 10 mm、穴の縁から 5 mm の点です。
+4. **Show annotation in Results** をオフにします。
+5. 値が約 **12.22 MPa** になったら **OK** をクリックします。
 
 <a href="../assets/tutorials/analysis-kirsch-quarter/probe.png"><img alt="本例のProbeではX方向の応力が12.22419 MPa" width="370" src="../assets/tutorials/analysis-kirsch-quarter/probe.png"></a>
 
@@ -232,22 +169,16 @@
 
 1. **Path** をクリックします。
 2. **Name** を `Path A · Hole` にします。
-3. **Path type** を開きます。
-4. **Arc** をクリックします。
-5. **Quantity** を開きます。
-6. **Hoop Stress [MPa]** を選びます。
-7. **Center [mm]** を `0, 0, 0` にします。厚さ中央の値を測ります。
-8. **Normal** を `0, 0, 1` にします。
-9. **Radius [mm]** を `5` にします。
-10. **Start [°]** を `0` にします。
-11. **End [°]** を `90` にします。
-12. **Intersect nearby mesh surface** にチェックを入れます。指定した半径の近くにある実際のメッシュ境界を探す設定です。
-13. **Samples** を `91` にします。両端を含めて 1° 間隔です。
-14. **Show annotation in Results** をオフにします。
-15. グラフのスライダーを左端に移します。`1/91` が穴の右端です。約 **−10.22 MPa** で圧縮されています。
-16. スライダーを右端に移します。`91/91` が穴の上端で、約 **30.30 MPa** です。
-17. スライダーを 1 目盛り戻し、`90/91` の **89°** を読みます。今回の 91 点で最も大きい値は **30.46867 MPa** でした。
-18. **OK** をクリックします。
+3. **Path type** は **Arc**、**Quantity** は **Hoop Stress [MPa]** を選びます。
+4. 板厚中央で測るため、**Center [mm]** を `0, 0, 0`、**Normal** を `0, 0, 1` にします。
+5. **Radius [mm]** は `5`、**Start [°]** は `0`、**End [°]** は `90` にします。
+6. **Intersect nearby mesh surface** にチェックを入れます。指定した半径の近くにある実際のメッシュ境界を探す設定です。
+7. **Samples** を `91` にします。両端を含めて 1° 間隔です。
+8. **Show annotation in Results** をオフにします。
+9. グラフのスライダーを左端に移します。`1/91` が穴の右端です。約 **−10.22 MPa** で圧縮されています。
+10. スライダーを右端に移します。`91/91` が穴の上端で、約 **30.30 MPa** です。
+11. スライダーを 1 目盛り戻し、`90/91` の **89°** を読みます。今回の 91 点で最も大きい値は **30.46867 MPa** でした。
+12. **OK** をクリックします。
 
 <a href="../assets/tutorials/analysis-kirsch-quarter/wbase-readout.png"><img alt="Arcの中心、法線、半径、角度、分割を入力した画面。91番目は90°で30.30278 MPa" width="409" src="../assets/tutorials/analysis-kirsch-quarter/wbase-readout.png"></a>
 
@@ -255,26 +186,12 @@
 
 ### 3　Path B と C で穴から離れてみる
 
-1. **Path** をクリックします。
-2. **Name** に `Path B · Y` と入力します。
-3. **Path type** で **Line** を選びます。
-4. **Quantity** で **Stress XX [MPa]** を選びます。
-5. **Start** を `0, 5, 0` にします。
-6. **End** を `0, 50, 0` にします。
-7. **Samples** を `101` にします。
-8. **Show annotation in Results** をオフにします。
-9. スライダーを左から右に動かします。穴の上端から離れると引張応力が下がります。
-10. **OK** をクリックします。
-11. **Path** をクリックします。
-12. **Name** に `Path C · X` と入力します。
-13. **Path type** で **Line** を選びます。
-14. **Quantity** で **Stress YY [MPa]** を選びます。
-15. **Start** を `5, 0, 0` にします。
-16. **End** を `100, 0, 0` にします。
-17. **Samples** を `101` にします。
-18. **Show annotation in Results** をオフにします。
-19. スライダーを左端へ動かします。穴の右端では、Y 方向の応力は負になります。
-20. **OK** をクリックします。
+1. **Path** を開き、**Name** を `Path B · Y`、**Path type** を **Line**、**Quantity** を **Stress XX [MPa]** にします。
+2. **Start** を `0, 5, 0`、**End** を `0, 50, 0`、**Samples** を `101` にして **Show annotation in Results** をオフにします。
+3. スライダーを左から右へ動かし、穴の上端から離れると引張応力が下がることを確認して **OK** で確定します。
+4. もう一度 **Path** で `Path C · X` を作ります。**Line** で **Stress YY [MPa]** を選びます。
+5. **Start** を `5, 0, 0`、**End** を `100, 0, 0`、**Samples** を `101` にして **Show annotation in Results** をオフにします。
+6. スライダーを左端に動かし、穴の右端で Y 方向の応力が負であることを確認して **OK** を押します。
 
 ### 全板の測定値と照らし合わせる
 
@@ -287,20 +204,9 @@
 
 ## 保存して開き直す
 
-1. **File** をクリックします。
-2. **Save** をクリックします。
-3. 部品の保存先を求められたら、`KirschPlateQuarter.watPart` を先に保存します。
-4. 解析の保存先に部品と同じフォルダを選びます。
-5. `Kirsch Tension Quarter.watSim` と入力します。
-6. **Save** をクリックします。
-7. タブの **×** をクリックします。
-8. **File** をクリックします。
-9. **Open** をクリックします。
-10. 保存した `Kirsch Tension Quarter.watSim` を選びます。
-11. **Open** をクリックします。
-12. `Kirsch · Finite` の下の **Results** を開きます。
-13. `Path A · Hole` をダブルクリックし、穴の縁のグラフが戻ることを確認します。
-14. **Cancel** で閉じます。
+1. **File → Save** で部品と同じフォルダに `Kirsch Tension Quarter.watSim` として保存します。部品が未保存なら `KirschPlateQuarter.watPart` を先に保存します。
+2. タブを閉じ、**File → Open** で保存した `Kirsch Tension Quarter.watSim` を開きます。
+3. `Kirsch · Finite` の **Results** で `Path A · Hole` をダブルクリックし、穴の縁のグラフが戻ることを確認して **Cancel** で閉じます。
 
 **基本の作例はここまでです。** この先は板幅の影響を見る追加実習です。基準にした .watPart と .watSim はこのまま残します。
 
@@ -318,28 +224,20 @@
 
 ### 1　比較の基準を作り、メッシュをそろえる
 
-1. 保存した `Kirsch Tension Quarter.watSim` のタブをクリックします。
-2. **File** をクリックします。
-3. **Save As…** をクリックします。
-4. **Part** 側に `W100.watPart` と入力します。
-5. **Save** をクリックします。
-6. **Simulation** 側に `W100.watSim` と入力します。
-7. **Save** をクリックします。`W100` の組に切り替わります。
-8. **Setup** をクリックします。
-9. `Mesh.1` をダブルクリックします。
-10. **Global** の **Element Size** を `4` mm にします。
-11. **Local** をクリックします。
-12. 2 段目の一覧から `Quarter rims` を選びます。
-13. **Uniform Divisions** を `16` にします。円全体で 64 分割相当です。
-14. **OK** をクリックします。端点の細分化レベル 4、影響距離 10 mm、板厚方向 1 分割は維持します。
-15. **Compute** をクリックします。
-16. `Kirsch · Finite` にチェックを付けます。
-17. **Mesh and Run** をクリックします。
-18. **Up to date** になったら **Results** を開きます。
-19. `Path A · Hole` をダブルクリックします。
-20. グラフ下のスライダーを 89° と 90° に動かし、それぞれの値を記録します。
-21. **Cancel** をクリックします。
-22. ⌘S を押します。
+1. `Kirsch Tension Quarter.watSim` を開き、**File → Save As…** で **Part** を `W100.watPart`、**Simulation** を `W100.watSim` として順に保存します。
+2. **Setup** をクリックします。
+3. `Mesh.1` をダブルクリックします。
+4. **Global** の **Element Size** を `4` mm にします。
+5. **Local** をクリックします。
+6. 2 段目の一覧から `Quarter rims` を選びます。
+7. **Uniform Divisions** を `16` にします。円全体で 64 分割相当です。
+8. **OK** をクリックします。端点の細分化レベル 4、影響距離 10 mm、板厚方向 1 分割は維持します。
+9. **Compute** で `Kirsch · Finite` を選び、**Mesh and Run** を押します。
+10. **Up to date** になったら **Results** を開きます。
+11. `Path A · Hole` をダブルクリックします。
+12. グラフ下のスライダーを 89° と 90° に動かし、それぞれの値を記録します。
+13. **Cancel** をクリックします。
+14. ⌘S を押します。
 
 6 mm・8 分割の最初の計算はここで区切ります。幅の比較には **4 mm・16 分割で計算し直した 100 mm 板**を使います。
 
@@ -347,24 +245,10 @@
 
 まず **W60** を作り、次節の再計算と保存まで進めます。次にここへ戻り、同じ操作で **W150** を作ります。2 回とも保存した `W100.watSim` から始めます。
 
-1. **File** をクリックします。
-2. **Open** をクリックします。
-3. `W100.watSim` を選択します。
-4. **Open** をクリックします。
-5. **File** をクリックします。
-6. **Save As…** をクリックします。
-7. 部品名に `W60.watPart`（2 回目は `W150.watPart`）と入力します。
-8. **Save** をクリックします。
-9. 解析名に `W60.watSim`（2 回目は `W150.watSim`）と入力します。
-10. **Save** をクリックします。
-11. **Start** をクリックします。
-12. **Part Design** をクリックします。
-13. `Pad.1` の左の三角を開きます。
-14. `Sketch.1` をダブルクリックします。
-15. 矩形の縦寸法 **50** をダブルクリックします。
-16. **Edit Dimension** に `30`（2 回目は `75`）と入力します。
-17. Enter を押します。右上の角が (100, 30) または (100, 75) に移動します。
-18. **Exit Sketcher** をクリックします。左下の穴の位置と半径は変わりません。
+1. `W100.watSim` を開いて **File → Save As…** を選び、部品を `W60.watPart`、解析を `W60.watSim` として順に保存します。2 回目は元の W100 を開き直し、`W150.watPart` と `W150.watSim` にします。
+2. **Start → Part Design** に戻り、`Pad.1` を展開して `Sketch.1` をダブルクリックします。
+3. 縦寸法 **50** をダブルクリックし、**Edit Dimension** で `30`（2 回目は `75`）に変更します。
+4. 左下が原点に残り、右上が (100, 30) または (100, 75) に移って4辺が緑なら **Exit Sketcher** を押します。左下の穴の位置と半径は変わりません。
 
 | W60 の縦寸法 | W150 の縦寸法 |
 |---|---|
@@ -374,33 +258,23 @@
 
 ### 3　支持・荷重と測定範囲も合わせる
 
-1. **Start** をクリックします。
-2. **Simulation** をクリックします。
-3. **Setup** をクリックします。古い結果が残っていてもここでは読み取りません。
-4. **Face Groups** の `Faces.1` をダブルクリックします。面積は W60 なら **25 mm²**、W150 なら **70 mm²** です。
+1. **Start → Simulation** の **Setup** に戻ります。古い結果が残っていてもまだ値を読み取りません。
+2. **Face Groups** の `Faces.1` をダブルクリックします。面積は W60 なら **25 mm²**、W150 なら **70 mm²** です。
+3. **Cancel** をクリックします。
+4. `Faces.3` をダブルクリックします。面積は **30 または 75 mm²** です。
 5. **Cancel** をクリックします。
-6. `Faces.3` をダブルクリックします。面積は **30 または 75 mm²** です。
-7. **Cancel** をクリックします。
-8. **Restraints** を開きます。
-9. **Vertex Displacement** をダブルクリックします。
-10. 頂点が表の座標に移っているか確認します。違うときは右上裏の角をクリックし直します。
-11. **Z** だけが `0` の状態で **OK** をクリックします。
-12. **Loads** を開きます。
-13. `Distributed Force.1` をダブルクリックします。
-14. **X** に W60 なら `300`、W150 なら `750` N と入力します。Y と Z は 0 のままです。
-15. **OK** をクリックします。
-16. **Compute** をクリックします。
-17. `Kirsch · Finite` にチェックを付けます。
-18. **Mesh and Run** をクリックします。
-19. 計算後に **Results** をクリックします。
-20. **Reaction XYZ [N]** の先頭が **−300 または −750** に変わったことを確認します。
-21. `Path B · Y` をダブルクリックします。
-22. **End** を W60 なら `0, 30, 0`、W150 なら `0, 75, 0` に変更します。
-23. **OK** をクリックします。
-24. `Path A · Hole` をダブルクリックします。半径 5、91 点は共通です。
-25. スライダーで 89° と 90° を読みます。経路上の最大値は **CSV** からも調べられます。
-26. **Cancel** で閉じます。
-27. ⌘S で保存します。
+6. **Restraints** で **Vertex Displacement** をダブルクリックし、頂点が表の座標に移っているか確認します。**Z** だけが `0` の状態で **OK** を押します。
+7. **Loads** の `Distributed Force.1` をダブルクリックし、**X** に W60 なら `300`、W150 なら `750` N を入れて確定します。
+8. **Compute** で `Kirsch · Finite` を選び **Mesh and Run** を押します。
+9. 計算後に **Results** をクリックします。
+10. **Reaction XYZ [N]** の先頭が **−300 または −750** に変わったことを確認します。
+11. `Path B · Y` をダブルクリックします。
+12. **End** を W60 なら `0, 30, 0`、W150 なら `0, 75, 0` に変更します。
+13. **OK** をクリックします。
+14. `Path A · Hole` をダブルクリックします。半径 5、91 点は共通です。
+15. スライダーで 89° と 90° を読みます。経路上の最大値は **CSV** からも調べられます。
+16. **Cancel** で閉じます。
+17. ⌘S で保存します。
 
 面の参照が外れたら、**Face Groups** で該当する行をダブルクリックし、**Clear** を押し、図と同じ側面を選び、**OK** で確定します。メッシュ側の警告が残るときは **Mesh.1 > Local** で該当する条件の辺と頂点を再指定します。
 

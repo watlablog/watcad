@@ -17,142 +17,43 @@
 
 **全長は 20 mm** です。2本目の円柱が1本目の根元を包むため、頭の上に出る細い部分は 16 mm になります。以下は白紙の画面から始めます。画像をクリックすると拡大できます。
 
-<details>
-<summary>同梱の完成例を先に見る場合</summary>
-
-1. 画面上部の **Help** をクリックします。
-2. **Samples** を選びます。
-3. **Parts** の **Simple Bolt** をクリックします。
-4. 自作を始めるときは、上部の **File** をクリックします。
-5. **Close** を選んで完成例を閉じます。
-
-</details>
-
 [軸](#軸を作る) · [頭](#同じ平面から頭を作る) · [寸法と保存](#寸法を確認して保存する) · [困ったとき](#困ったとき)
 
 ## 軸を作る
 
-1. 上部の **File** をクリックします。
-2. **New Part** を選びます。左上のツリーで **PartBody** に下線が付きます。
-3. ツリーの **XY plane** をクリックします。
-4. 右側の <img src="../assets/icons/sketch.png" alt="" width="24"> **Sketch** を押します。黄色の H と V の矢印の根元が中心です。
-5. 右の上から2番目にある作図アイコンの**左下の三角**をクリックします。
-6. 開いた列で <img src="../assets/icons/circle.png" alt="" width="24"> **Circle** を1回クリックします。ポインターを置くと名前が出ます。
+1. **File → New Part** を選び、ツリーの **XY plane** をクリックして **Sketch** を開きます。
+2. 右端の作図アイコンの三角から <img src="../assets/icons/circle.png" width="25" alt="Circle"> **Circle** を選びます。
 
-[![Sketcher の作図アイコンを展開した状態。矩形のすぐ右の丸いアイコンが Circle](../assets/tutorials/simple-bolt/circle.jpg)](../assets/tutorials/simple-bolt/circle.jpg)
+[![作図アイコンを展開した状態。矩形のすぐ右の丸いアイコンが Circle](../assets/tutorials/simple-bolt/circle.jpg)](../assets/tutorials/simple-bolt/circle.jpg)
 
-7. **N** または右の <img src="../assets/icons/numeric.png" alt="" width="24"> **Numeric Input** を押します。
-8. **X (mm)** の数値欄をクリックします。
-9. ⌘A で今の値を選択します。
-10. `0` と入力します。
-11. Tab で **Y (mm)** に移ります。
-12. ⌘A で今の値を選択します。
-13. `0` と入力します。
-14. **Apply** を押して中心を決めます。
-15. ポインターを中心から少し右へ動かします。画面はクリックしません。
-16. もう一度 **N** を押します。
-17. **Diameter (mm)** の数値欄をクリックします。
-18. ⌘A で今の値を選択します。
-19. `5.7` と入力します。
-20. **Apply** をクリックして円を確定します。
+3. 黄色の H・V の根元で原点への吸着を確認して中心をクリックし、少し離れたところをクリックして円を描きます。
+4. 空白をクリックして選択を解除し、<img src="../assets/icons/dimension.png" width="25" alt="Dimension"> **Dimension** で円周を選びます。**Radius (R)** をオフにし、直径寸法を円の外へ置きます。
+5. 数字をダブルクリックして `5.7` に変更します。**Ø 5.7** と表示され、選択を外すと円が緑になることを確認します。白いままなら中心と原点に **Coincidence** を付けます。
 
-| 1回目の N で中心を決める | 2回目の N で直径を決める |
-|---|---|
-| [![X と Y に 0 を入力した中心位置](../assets/tutorials/simple-bolt/center.jpg)](../assets/tutorials/simple-bolt/center.jpg) | [![Diameter に 5.7 mm を指定](../assets/tutorials/simple-bolt/diameter.jpg)](../assets/tutorials/simple-bolt/diameter.jpg) |
+![同じ原点を使う軸の Ø5.7 と頭の Ø10 の寸法線と押し出す長さ](figures/bolt.svg)
 
-21. 画面左下の <img src="../assets/icons/fit-all.png" alt="" width="24"> **Fit All** で円を画面に収めます。
-22. 右側の下にある <img src="../assets/icons/exit.png" alt="" width="24"> **Exit Sketcher** で 3D に戻ります。
-23. **Sketch.1** が未選択ならツリーでその行をクリックします。
-24. 右の **Sketch** の下にある加工アイコンの左下の三角を押します。
-25. 開いた列から <img src="../assets/icons/pad.png" alt="" width="24"> **Pad** をクリックします。
-26. **Profile** の **Selection** が `Sketch.1`、**Target body** が `PartBody` であることを確認します。
-27. **Length** の数値欄をクリックします。
-28. ⌘A で今の値を選択します。
-29. `20` と入力します。
-30. **Preview** を押します。
-31. 伸びる向きが −Z のときだけ **Reverse Direction** を押します。
-32. 円柱が XY 平面から +Z 方向に伸びていれば **OK** を押します。
-33. 左下の **Fit All** を押します。
+6. **Exit Sketcher** を押し、`Sketch.1` を選んで <img src="../assets/icons/pad.png" width="25" alt="Pad"> **Pad** を開きます。**First Limit → Type** は **Length**、長さは `20`、**Reverse Direction** はオフです。
+7. **Preview** で +Z 側の円柱を確認し、**OK** で確定します。
 
-[![Pad で長さ20 mmを入力し、1本目の円柱をプレビュー](../assets/tutorials/simple-bolt/shaft.jpg)](../assets/tutorials/simple-bolt/shaft.jpg)
+[![長さ20 mmの円柱をプレビュー](../assets/tutorials/simple-bolt/shaft.jpg)](../assets/tutorials/simple-bolt/shaft.jpg)
 
 ## 同じ平面から頭を作る
 
-1. 左上のツリーで、もう一度 **XY plane** をクリックします。画面の円柱の下端を通る平面です。円柱の上端を作図面にすると、頭が先端に付き、全長が 24 mm になります。
-2. 右側の **Sketch** をクリックします。
-3. 作図アイコンに残っている **Circle** 本体を1回クリックします。
-4. **N** または右の <img src="../assets/icons/numeric.png" alt="" width="24"> **Numeric Input** を押します。
-5. **X (mm)** の数値欄をクリックします。
-6. ⌘A で今の値を選択します。
-7. `0` と入力します。
-8. Tab で **Y (mm)** に移ります。
-9. ⌘A で今の値を選択します。
-10. `0` と入力します。
-11. **Apply** を押して中心を決めます。
-12. ポインターを中心から少し右へ動かします。画面はクリックしません。
-13. もう一度 **N** を押します。
-14. **Diameter (mm)** の数値欄をクリックします。
-15. ⌘A で今の値を選択します。
-16. `10` と入力します。
-17. **Apply** をクリックして円を確定します。
-18. 左下の **Fit All** を押します。既存の軸の周りに、中心が同じ大きな円が見えます。
+1. ツリーで再び **XY plane** を選んで **Sketch** を開きます。軸の先端より 20 mm 下の平面です。
+2. **Circle** で原点に吸着し、軸より大きな円を描きます。
+3. 円周に **Dimension** で直径を置き、数字をダブルクリックして `10` にします。原点への一致と直径で、中心と大きさが両方決まります。
+4. **Exit Sketcher** から **Pad** を開き、**Length** を `4` にします。**Preview** で根元が +Z 側に太くなったら **OK** を押します。
+5. 空白を左ドラッグして頭を裏から見ます。軸を囲む輪状の平面が、組立で使う**座面**です。
 
-| 作図面はツリーから選ぶ | 頭の直径を指定した後 |
-|---|---|
-| [![Pad.1 の作成後に XY plane を選択した画面](../assets/tutorials/simple-bolt/second-plane.jpg)](../assets/tutorials/simple-bolt/second-plane.jpg) | [![直径5.7 mmの円柱を囲む直径10 mmのスケッチ](../assets/tutorials/simple-bolt/concentric.jpg)](../assets/tutorials/simple-bolt/concentric.jpg) |
-
-19. 右下の **Exit Sketcher** を押します。
-20. **Sketch.2** が未選択ならツリーでその行をクリックします。
-21. 右の **Sketch** の下にある加工アイコンの左下の三角を押します。
-22. 開いた列から <img src="../assets/icons/pad.png" alt="" width="24"> **Pad** をクリックします。
-23. **Profile** の **Selection** が `Sketch.2`、**Target body** が `PartBody` であることを確認します。
-24. **Length** の数値欄をクリックします。
-25. ⌘A で今の値を選択します。
-26. `4` と入力します。
-27. **Preview** を押します。
-28. 根元の 4 mm が +Z 方向に太くなったら **OK** を押します。
-29. 左下の **Fit All** をクリックします。
-30. モデルの外の空いた場所で左ドラッグします。頭の裏に軸を囲む輪状の平面が見えます。この面が組立で使う**座面**です。
-
-[![下から見た Pad.2 のプレビュー。長さは4 mm、円柱の根元が太くなる](../assets/tutorials/simple-bolt/head.jpg)](../assets/tutorials/simple-bolt/head.jpg)
+[![下から見た Pad.2 のプレビュー。根元の4 mmだけが太くなる](../assets/tutorials/simple-bolt/head.jpg)](../assets/tutorials/simple-bolt/head.jpg)
 
 ## 寸法を確認して保存する
 
-1. 左上で **Pad.1** の左の三角をクリックします。**Sketch.1** が見えます。
-2. **Pad.2** の左の三角をクリックします。**Sketch.2** が見えます。
-3. 左上のツリーの **PartBody** をクリックします。
-4. メニューバーの **Edit** をクリックします。
-5. **Properties** を選びます。
-6. 次の値と照らし合わせます。
+1. ツリーで **PartBody** を選んで **Edit → Properties** を開きます。**Bounds** は `(−5, −5, 0)` から `(5, 5, 20)` mm、**Volume** は約 722.441 mm³、**Centroid** は約 `(0, 0, 7.651)` mm です。
+2. プロパティを閉じて **File → Save As…** を選び、[P01](../manual/tutorial.md) の `Plate.watPart` と同じ作業フォルダに `Bolt.watPart` として保存します。
+3. **File → Close** で閉じ、**File → Open…** で保存した部品を開きます。**Pad.2** をダブルクリックして **Length** が `4` なら **Cancel** で戻ります。
 
-   | 項目 | 期待値 |
-   |---|---|
-   | Bounds | `(−5, −5, 0)` から `(5, 5, 20)` mm |
-   | Volume | 約 722.441 mm³ |
-   | Centroid | 約 `(0, 0, 7.651)` mm |
-   | Validation | `Valid connected solid` |
-
-**作業フォルダは [P01](../manual/tutorial.md) の `Plate.watPart` と共通です。** 単独で始めた場合は任意の作業フォルダを使えます。
-
-7. プロパティを閉じます。
-8. 画面上部の **File** をクリックします。
-9. **Save As…** を選びます。
-10. 保存先に作業フォルダを選びます。
-11. ファイル名の欄をクリックします。
-12. ⌘A で元の名前を選択します。
-13. `Bolt.watPart` と入力します。
-14. **Save** をクリックします。
-15. **File** をクリックします。
-16. **Close** を選びます。
-17. **File** をクリックします。
-18. **Open…** を選びます。
-19. 保存した `Bolt.watPart` をクリックします。
-20. **Open** を押します。
-21. **Pad.2** をダブルクリックします。
-22. **Length** が `4` であることを確認します。
-23. **Cancel** を押します。
-
-部品が2つそろったら [A01 の組立を始める](product-bolted-plate.md#組立を始める) に進めます。
+部品が2つそろったら [A01 の組立を始める](product-bolted-plate.md#組立を始める) に進めます。見本は **Help → Samples → Parts → Simple Bolt** にあります。
 
 ## 困ったとき
 
@@ -171,12 +72,8 @@
 
 隙間は `(6 − 5.7) ÷ 2 = 0.15 mm`、座面から先端までは `20 − 5 = 15 mm` です。
 
-1. ツリーの **Pad.2** をダブルクリックします。
-2. **Length** の数値欄をクリックします。
-3. ⌘A で今の値を選択します。
-4. `5` と入力します。
-5. **Preview** で頭が厚くなる向きを確認します。
-6. **Cancel** で 4 mm に戻します。これでそのまま組立に使えます。
+1. ツリーの **Pad.2** をダブルクリックして **Length** を `5` に変更します。
+2. **Preview** で頭が厚くなる向きを確認し、**Cancel** で組立に使う 4 mm に戻します。
 
 </details>
 

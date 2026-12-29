@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 328" role="img" aria-labelledby="title">
+<title id="title">Sketch.2 の穴。中心を原点に合わせたあと、円周から直径寸法を引き出して10に変更する</title>
+<defs>
+ <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" orient="auto-start-reverse" markerWidth="7" markerHeight="7"><path d="M0 0L8 4L0 8" fill="#b6f2c8"/></marker>
+ <style>
+ text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;font-size:18px;fill:#e5f9fd}
+ .axis{font-size:16px;font-weight:bold;fill:#ffd96a}
+ </style>
+</defs>
+<rect width="960" height="328" fill="#152f46"/>
+<text x="32" y="36">Sketch.2　｜　中心を原点に合わせる</text>
+<text x="506" y="36">Dimension　｜　円周を選択して直径を指定</text>
+<path d="M480 20V306" stroke="#35546d"/>
+<circle cx="240" cy="164" r="83" fill="none" stroke="#fff" stroke-width="3"/>
+<circle cx="720" cy="164" r="93" fill="none" stroke="#6beaa7" stroke-width="3"/>
+<g id="origin">
+ <path d="M240 120V164H296" stroke="#ffd96a" stroke-width="3" fill="none"/>
+ <path d="M240 110L234 123H246ZM306 164L293 158V170Z" fill="#ffd96a"/>
+ <text x="310" y="159" class="axis">H</text><text x="255" y="123" class="axis">V</text>
+ <circle cx="240" cy="164" r="7" fill="#152f46" stroke="#64e0f8" stroke-width="3"/>
+</g>
+<use href="#origin" x="480"/>
+<path d="M654.24 229.76L785.76 98.24" fill="none" stroke="#b6f2c8" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/>
+<path d="M785.76 98.24L810 74H833" stroke="#b6f2c8" fill="none" stroke-width="1.5"/>
+<text x="846" y="82" style="font-size:24px;fill:#b6f2c8">Ø 10</text>
+<text x="145" y="299">1 DOF　直径が自由</text>
+<text x="640" y="299" style="fill:#89e9b4">Fully constrained</text>
+</svg>

@@ -11,9 +11,7 @@
 ## 白紙から始める
 
 1. [静解析用のパッケージを導入して起動](../../README.md#静解析を試す任意)します。白紙と WATCAD のロゴが見えます。
-2. [P03 片持ち梁を作る](part-cantilever-beam.md) を開きます。
-3. P03 の最後まで進めて `Cantilever Beam.watPart` を保存します。
-4. P03 末尾の解析へのリンクからこのページへ戻ります。部品のタブは開いたままにします。
+2. [P03 片持ち梁](part-cantilever-beam.md) で原点に合わせた矩形に 200 と 20 の寸法を入れ、4 辺が緑の完全拘束を確認します。厚さ 10 の梁に SS400 を付けて `Cantilever Beam.watPart` を保存し、タブを開いたままここへ戻ります。
 
 **すでに保存した方**は **File** → **Open** で自分の `Cantilever Beam.watPart` を選びます。形状が X = 0～200、Y = 0～20、Z = 0～10 mm で、材料が **SS400** ならここから同じ操作です。
 
@@ -23,17 +21,10 @@
 
 ### 1　部品のタブで解析ケースを作る
 
-1. 梁のタブをクリックします。
-2. メニューバーの **Start** をクリックします。
-3. **Simulation** をクリックします。左上に **Reference Model** が現れます。
-4. ツリーの **Reference Model** の左の三角を開き、部品名を確認します。
-5. **Insert** をクリックします。
-6. **Static Analysis** をクリックします。`Mesh.1` と `Static Analysis.1` ができます。
-7. `Static Analysis.1` を右クリックします。
-8. **Rename…** をクリックします。
-9. 名前欄を `Beam · 100 N` に置き換えます。
-10. **OK** をクリックします。
-11. ケースの左の三角を開きます。**Material** の行に **SS400 (Part)** と出れば、部品のヤング率 205 GPa、ポアソン比 0.30 を引き継いでいます。
+1. 梁のタブで **Start → Simulation** を選び、ツリーの **Reference Model** の下に梁の名前があることを確認します。
+2. **Insert → Static Analysis** を選びます。`Mesh.1` と `Static Analysis.1` ができます。
+3. `Static Analysis.1` を右クリックして **Rename…** を選び、名前を `Beam · 100 N` に変更します。
+4. ケースの左の三角を開きます。**Material** の行に **SS400 (Part)** と出れば、部品のヤング率 205 GPa、ポアソン比 0.30 を引き継いでいます。
 
 [![Simulationに切り替えた直後。Reference Modelの下に梁のPartBodyがある](../assets/tutorials/analysis-cantilever/start.png)](../assets/tutorials/analysis-cantilever/start.png)
 
@@ -43,16 +34,9 @@
 
 [![固定端のX座標は0、荷重端は200。オレンジの矢印は下向きの合計100 N](../assets/simulation/conditions.png)](../assets/simulation/conditions.png)
 
-1. 空白を左ドラッグし、X = 0 側の小さな長方形が見えるまで回します。
-2. 右側の <img src="../assets/tutorials/simulation-tools/group.png" alt="group" width="25"> **Face Group** をクリックします。
-3. **Name** に `Fixed end` と入力します。
-4. X = 0 側の端面の中央をクリックします。リストに面が 1 行だけ現れます。
-5. 面積が **200 mm²** であることを確認して **OK** をクリックします。
-6. 空白を左ドラッグして反対側の小さな端面を手前に向けます。
-7. **Face Group** をクリックします。
-8. **Name** に `Free end` と入力します。
-9. X = 200 側の端面の中央をクリックします。
-10. リストが **200 mm²** の 1 面だけになったら **OK** をクリックします。
+1. 画面の空白を左ドラッグして、X = 0 側の端面が見えるまで梁を回します。
+2. 右の <img src="../assets/tutorials/simulation-tools/group.png" width="25" alt="Face Group"> **Face Group** を開き、**Name** を `Fixed end` にします。X = 0 の端面の中央をクリックし、面積 **200 mm²** の 1 面だけを **OK** で登録します。
+3. 反対側を手前へ回し、同様に **Face Group** で X = 200 の端面を `Free end` として登録します。こちらも面積は **200 mm²** です。
 
 <a href="../assets/tutorials/analysis-cantilever/fixed-end.png"><img alt="Fixed end の入力欄。平面1枚の面積は200平方ミリメートル" width="365" src="../assets/tutorials/analysis-cantilever/fixed-end.png"></a>
 
@@ -61,16 +45,9 @@
 ### 3　左端を完全固定し、右端を押す
 
 1. 右側の <img src="../assets/tutorials/simulation-tools/clamp.png" alt="clamp" width="25"> **Clamp** をクリックします。別の拘束の絵が出ているときは左下の小さな三角を押して **Clamp** を選びます。
-2. **Support** の選択欄を開きます。
-3. `Fixed end` をクリックします。
-4. **OK** をクリックします。固定端に緑の記号が付きます。
-5. 右側の <img src="../assets/tutorials/simulation-tools/force.png" alt="force" width="25"> **Distributed Force** をクリックします。見当たらない場合は荷重アイコンの三角を押して選びます。
-6. **Support** の選択欄を開きます。
-7. `Free end` をクリックします。
-8. **X** を `0` N にします。
-9. **Y** を `0` N にします。
-10. **Z** に負号を付けて `-100` N と入力します。
-11. **OK** をクリックします。
+2. **Support** で `Fixed end` を選び **OK** で確定します。固定端に緑の記号が付きます。
+3. 右側の <img src="../assets/tutorials/simulation-tools/force.png" alt="force" width="25"> **Distributed Force** をクリックします。見当たらない場合は荷重アイコンの三角を押して選びます。
+4. **Support** で `Free end` を選び、**X** を `0`、**Y** を `0`、**Z** を `-100` N にします。負号を確認して **OK** を押します。
 
 | 固定する面 | 力を加える面 |
 |---|---|
@@ -81,30 +58,21 @@
 ### 4　要素サイズを決める
 
 1. ツリーの <img src="../assets/tutorials/simulation-tools/mesh.png" alt="Mesh" width="25"> `Mesh.1` をダブルクリックします。
-2. **Global** をクリックします。
-3. **Element Size** に `5` mm と入力します。
-4. **Element Order** の一覧を開きます。
-5. **Parabolic · TET10** を選びます。四面体の角 4 点と辺の中間 6 点で変位を表します。
-6. **Midside Nodes** を **Follow CAD surfaces** にします。
-7. **Absolute Sag** がオフであることを確認します。
-8. **OK** をクリックします。メッシュの生成はこの後で行います。
+2. **Global** の **Element Size** を `5` mm にします。
+3. **Element Order** を **Parabolic · TET10** にします。四面体の角 4 点と辺の中間 6 点で変位を表します。
+4. **Midside Nodes** を **Follow CAD surfaces** にします。
+5. **Absolute Sag** がオフであることを確認します。
+6. **OK** をクリックします。メッシュの生成はこの後で行います。
 
 <a href="../assets/tutorials/analysis-cantilever/global.png"><img alt="全体の目標サイズ5 mm、2次四面体、曲面追従を指定" width="405" src="../assets/tutorials/analysis-cantilever/global.png"></a>
 
 ### 5　50 N のケースを複製で作る
 
-1. ツリーの `Beam · 100 N` を右クリックします。
-2. **Duplicate** をクリックします。
-3. 増えたケースを右クリックします。
-4. **Rename…** をクリックします。
-5. 名前を `Beam · 50 N` にします。
-6. **OK** をクリックします。
-7. `Beam · 50 N` をダブルクリックします。作業中のケースに下線が付きます。
-8. そのケースの **Loads** の左の三角を開きます。
-9. `Distributed Force.1` をダブルクリックします。
-10. **Z** だけを `-50` N にします。
-11. **OK** をクリックします。
-12. 元の `Beam · 100 N` をダブルクリックします。
+1. `Beam · 100 N` を右クリックし、**Duplicate** で複製します。
+2. 複製したケースを右クリックし、**Rename…** で名前を `Beam · 50 N` にします。
+3. `Beam · 50 N` をダブルクリックします。作業中のケースに下線が付きます。
+4. **Loads** にある `Distributed Force.1` をダブルクリックし、**Z** だけを `-50` N に変更して **OK** を押します。
+5. 元の `Beam · 100 N` をダブルクリックします。
 
 [![100 NのSetup。2ケースが同じMesh.1と面グループを使い、緑の固定とオレンジの荷重が反対の端にある](../assets/tutorials/analysis-cantilever/setup.png)](../assets/tutorials/analysis-cantilever/setup.png)
 
@@ -124,26 +92,20 @@
 
 [![Mesh画面。梁全体を分割し、両端の条件を確認する](../assets/tutorials/analysis-cantilever/mesh.png)](../assets/tutorials/analysis-cantilever/mesh.png)
 
-6. 再び **Compute** をクリックします。
-7. **ALL** にチェックが入っていなければクリックします。
-8. **Mesh and Run** をクリックします。
-9. ツリーで両方が **Up to date** になったら、`Beam · 100 N` をダブルクリックします。
-10. 右上の **Results** をクリックします。
+6. **Compute** で **ALL** がオンになっていることを確認し、**Mesh and Run** を選びます。
+7. ツリーで両方が **Up to date** になったら、`Beam · 100 N` をダブルクリックします。
+8. 右上の **Results** をクリックします。
 
 ## 先端の変位を読む
 
-1. 右上の結果項目の一覧を開きます。
-2. **Uz [mm]** を選びます。Z 方向の変位で、下向きは負です。
-3. **Deformation scale** に `20` を入力します。
-4. Enter を押します。
-5. **Show Undeformed Shape** をオンにします。元の形と曲がった形が重なります。
-6. **Reaction XYZ [N]** の 3 番目の数を読みます。約 `+100` N なら、加えた −100 N とつり合います。
-7. **Probe** をクリックします。
-8. **Quantity** を開きます。
-9. **Displacement Z [mm]** を選びます。
-10. **Point [mm]** に `200, 10, 5` を入力します。これは変形前の右端面の中心です。
-11. **Interpolation** は **Incident element mean** のまま、値が約 **−0.77567 mm** と出ることを確認します。
-12. **OK** をクリックします。ケースの **Results** に `Probe.1` が残ります。
+1. 右上で **Uz [mm]** を選びます。Z 方向の変位で、下向きは負です。
+2. **Deformation scale** に `20` を設定します。
+3. **Show Undeformed Shape** をオンにします。元の形と曲がった形が重なります。
+4. **Reaction XYZ [N]** の 3 番目の数を読みます。約 `+100` N なら、加えた −100 N とつり合います。
+5. **Probe** を開き、**Quantity** から **Displacement Z [mm]** を選びます。
+6. **Point [mm]** に `200, 10, 5` を入力します。これは変形前の右端面の中心です。
+7. **Interpolation** は **Incident element mean** のまま、値が約 **−0.77567 mm** と出ることを確認します。
+8. **OK** をクリックします。ケースの **Results** に `Probe.1` が残ります。
 
 | 先端の 1 点 | 中心線に沿った 101 点 |
 |---|---|
@@ -151,15 +113,11 @@
 
 ### 固定端から先端までのグラフを作る
 
-1. 右上の **Path** をクリックします。
-2. **Path type** で **Line** を選びます。
-3. **Quantity** で **Displacement Z [mm]** を選びます。
-4. **Start** に `0, 10, 5` と入力します。
-5. **End** に `200, 10, 5` と入力します。
-6. **Samples** に `101` と入力します。
-7. スライダーを左端へ動かします。固定端の値はほぼ 0 です。
-8. スライダーを右端へ動かします。先ほどの **Probe** と同じ値です。
-9. **OK** をクリックします。
+1. 右上の **Path** を開き、**Path type** は **Line**、**Quantity** は **Displacement Z [mm]** にします。
+2. **Start** に `0, 10, 5`、**End** に `200, 10, 5` を入れ、**Samples** を `101` にします。
+3. スライダーを左端へ動かします。固定端の値はほぼ 0 です。
+4. スライダーを右端へ動かします。先ほどの **Probe** と同じ値です。
+5. **OK** をクリックします。
 
 ### 2 ケースを同じ色の範囲で見る
 
@@ -189,19 +147,9 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 
 ## 保存して開き直す
 
-1. **File** をクリックします。
-2. **Save** をクリックします。P03 で部品を保存していない場合は先に部品名を指定します。
-3. 解析の保存先に部品と同じフォルダを選びます。
-4. ファイル名を `Cantilever Bending.watSim` にします。
-5. **Save** をクリックします。
-6. タブの **×** をクリックします。
-7. **File** をクリックします。
-8. **Open** をクリックします。
-9. `Cantilever Bending.watSim` を選択します。
-10. **Open** をクリックします。
-11. `Beam · 100 N` の **Results** を開きます。
-12. `Probe.1` をダブルクリックし、先端の値を確認します。
-13. **Cancel** で閉じます。
+1. **File → Save** で部品と同じフォルダに `Cantilever Bending.watSim` として保存します。部品が未保存なら先に部品名を指定します。
+2. タブを閉じ、**File → Open** で `Cantilever Bending.watSim` を開きます。
+3. `Beam · 100 N` の **Results** で `Probe.1` をダブルクリックし、先端の値を確認して **Cancel** で閉じます。
 
 **ここまでで基本の作例は完成です。** `.watSim` が部品を参照します。次回、解析を続けるときも `.watSim` を開きます。下の実習は自分の作業フォルダに追加する比較用のコピーを使います。
 
@@ -213,47 +161,31 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 
 ### 1　比較用のファイルを作る
 
-1. 基準の `Cantilever Bending.watSim` のタブを開きます。
-2. **File** をクリックします。
-3. **Save As…** をクリックします。
-4. **Part** の保存画面で `Short.watPart` と入力します。
-5. **Save** をクリックします。
-6. **Simulation** の保存画面で `Short.watSim` と入力します。
-7. **Save** をクリックします。これでコピーの部品と解析が互いに関連付けられます。
+1. 基準の `Cantilever Bending.watSim` で **File → Save As…** を選びます。
+2. **Part** を `Short.watPart`、**Simulation** を `Short.watSim` として順に保存します。複製した解析は新しい部品を参照します。
 
 形状は同じタブの全ケースで共通です。荷重だけを変えるときに使った **Duplicate** では、両ケースの長さが一緒に変わります。
 
 ### 2　長さだけを 100 mm にする
 
-1. **Start** をクリックします。
-2. **Part Design** をクリックします。
-3. ツリーの `Pad.1` の左の三角を開きます。
-4. `Sketch.1` をダブルクリックします。
-5. 長辺に付いた **200** の寸法文字をダブルクリックします。
-6. **Edit Dimension** に `100` を入力します。
-7. Enter を押します。原点側が動かず、長辺が半分になったことを確認します。
-8. **Exit Sketcher** をクリックします。
-9. **Start** をクリックします。
-10. **Simulation** をクリックします。
-11. 右上の **Setup** をクリックします。
-12. `Beam · 100 N` をダブルクリックします。
+1. **Start → Part Design** に戻り、`Pad.1` を展開して `Sketch.1` をダブルクリックします。
+2. 長辺の寸法 **200** をダブルクリックし、**Edit Dimension** で `100` に変更します。原点側が動かず長辺が半分になり、幅 20 のまま4辺が緑か確認します。
+3. **Exit Sketcher** を押して **Start → Simulation** に戻り、右上の **Setup** を開きます。`Beam · 100 N` をダブルクリックします。
 
 [![スケッチの長辺に100を入力。短辺の20はそのまま](../assets/tutorials/analysis-cantilever/short-edit.png)](../assets/tutorials/analysis-cantilever/short-edit.png)
 
 ### 3　再計算し、測る場所を新しい先端へ移す
 
 1. **Face Groups** を開きます。固定側が X = 0、荷重側が X = 100 の端面であることを確認します。参照が切れたら該当グループをダブルクリックし、**Clear** → 新しい端面 → **OK** の順に選び直します。
-2. **Compute** をクリックします。
-3. `Beam · 100 N` にだけチェックを付けます。
-4. **Mesh and Run** をクリックします。
-5. **Up to date** を確認して **Results** をクリックします。
-6. ツリーの `Probe.1` をダブルクリックします。元の X = 200 は梁の外にあり、**Out of Domain** になることがあります。
-7. **Point [mm]** を `100, 10, 5` に変更します。
-8. 約 **−0.09673 mm** と読めたら **OK** を押します。
-9. 中心線の `Path.1` をダブルクリックします。
-10. **End** を `100, 10, 5` に変更します。
-11. **OK** をクリックします。
-12. ⌘S で比較用の組を保存します。
+2. **Compute** で `Beam · 100 N` だけを選び、**Mesh and Run** を押します。
+3. **Up to date** を確認して **Results** をクリックします。
+4. ツリーの `Probe.1` をダブルクリックします。元の X = 200 は梁の外にあり、**Out of Domain** になることがあります。
+5. **Point [mm]** を `100, 10, 5` に変更します。
+6. 約 **−0.09673 mm** と読めたら **OK** を押します。
+7. 中心線の `Path.1` をダブルクリックします。
+8. **End** を `100, 10, 5` に変更します。
+9. **OK** をクリックします。
+10. ⌘S で比較用の組を保存します。
 
 | 長さ 100 mm の変形 | 新しい先端の測定 |
 |---|---|
@@ -261,36 +193,18 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 
 ### 4　基準に戻り、高さだけを 20 mm にする
 
-1. **File** をクリックします。
-2. **Open** をクリックします。
-3. 元の `Cantilever Bending.watSim` を選びます。
-4. **Open** をクリックします。
-5. **File** をクリックします。
-6. **Save As…** をクリックします。
-7. 部品の名前を `Tall.watPart` にします。
-8. **Save** をクリックします。
-9. 解析の名前を `Tall.watSim` にします。
-10. **Save** をクリックします。
-11. **Start** を開きます。
-12. **Part Design** をクリックします。
-13. `Pad.1` をダブルクリックします。
-14. **Length** に `20` mm を入力します。
-15. **Preview** をクリックし、長さが 200 mm のまま断面が正方形になったことを確認します。
-16. **OK** をクリックします。
-17. **Start** を開きます。
-18. **Simulation** をクリックします。
-19. **Setup** で両端を確認します。今度の端面は **400 mm²** です。
-20. **Compute** をクリックします。
-21. `Beam · 100 N` だけにチェックを付けます。
-22. **Mesh and Run** をクリックします。
-23. 計算後、100 N のケースの `Probe.1` をダブルクリックします。
-24. **Point [mm]** を `200, 10, 10` にします。高さが倍なので中央の Z 座標も倍です。
-25. 約 **−0.09754 mm** と読めたら **OK** をクリックします。
-26. `Path.1` をダブルクリックします。
-27. **Start** を `0, 10, 10` にします。
-28. **End** を `200, 10, 10` にします。
-29. **OK** をクリックします。
-30. ⌘S で保存します。
+1. **File → Open** で元の `Cantilever Bending.watSim` を開きます。**File → Save As…** で部品を `Tall.watPart`、解析を `Tall.watSim` として保存します。
+2. **Start → Part Design** に切り替え、`Pad.1` をダブルクリックし **Length** を `20` mm にします。
+3. **Preview** で長さが 200 mm のまま断面が正方形になったことを確認して **OK** で確定します。
+4. **Start → Simulation** に戻り、**Setup** で両端の条件を確認します。**Compute** で `Beam · 100 N` だけを選び **Mesh and Run** を押します。
+5. 計算後、100 N のケースの `Probe.1` をダブルクリックします。
+6. **Point [mm]** を `200, 10, 10` にします。高さが倍なので中央の Z 座標も倍です。
+7. 約 **−0.09754 mm** と読めたら **OK** をクリックします。
+8. `Path.1` をダブルクリックします。
+9. **Start** を `0, 10, 10` にします。
+10. **End** を `200, 10, 10` にします。
+11. **OK** をクリックします。
+12. ⌘S で保存します。
 
 | 押し出し高さ | 高さ 20 mm の変形 | 測定位置 |
 |---|---|---|
@@ -312,24 +226,14 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 さらに調べる場合は元の 200 × 20 × 10 mm の梁を使います。形状や荷重はそのままにして、要素サイズだけを変えます。
 
 1. `Cantilever Bending.watSim` を開き直します。
-2. `Beam · 100 N` を右クリックします。
-3. **Duplicate** をクリックします。
-4. 増えたケースを右クリックします。
-5. **Rename…** をクリックします。
-6. 名前を `Beam · 10 mm mesh` にします。
-7. **OK** をクリックします。
-8. 今作ったケース配下の **Mesh** の行をダブルクリックします。
-9. **Global** の **Element Size** を `10` にします。
-10. 共有先の選択欄で **Duplicate for Beam · 10 mm mesh only** を選びます。
-11. **OK** をクリックします。元のケースは `Mesh.1` のままです。
-12. **Compute** をクリックします。
-13. 新しいケースだけにチェックを付けます。
-14. **Mesh and Run** をクリックします。
-15. そのケースの **Results** で **Probe** をクリックします。
-16. **Quantity** を **Displacement Z [mm]** にします。
-17. **Point [mm]** に `200, 10, 5` を入力します。
-18. 値を記録して **Cancel** をクリックします。
-19. 手順 2～18 を元の `Beam · 100 N` からもう一度行います。新しい名前は `Beam · 2.5 mm mesh`、サイズは `2.5`、複製先はそのケースだけにします。
+2. `Beam · 100 N` を右クリックして **Duplicate** で複製し、複製先を右クリックして **Rename…** で `Beam · 10 mm mesh` にします。
+3. 今作ったケース配下の **Mesh** の行をダブルクリックします。
+4. **Global** の **Element Size** を `10` にします。
+5. 共有先の選択欄で **Duplicate for Beam · 10 mm mesh only** を選びます。
+6. **OK** をクリックします。元のケースは `Mesh.1` のままです。
+7. **Compute** で新しいケースだけを選び **Mesh and Run** を押します。
+8. **Results** で **Probe** を開き、**Quantity** を **Displacement Z [mm]**、**Point [mm]** を `200, 10, 5` にします。値を記録して **Cancel** で閉じます。
+9. 元の `Beam · 100 N` からもう一度複製します。名前は `Beam · 2.5 mm mesh`、サイズは `2.5`、複製先はそのケースだけにして、同じ位置で変位を記録します。
 
 | 要素サイズ | 自由度 | 先端中央 Uz (mm) | 実画面 |
 |---|---:|---:|---|

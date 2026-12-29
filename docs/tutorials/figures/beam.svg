@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 266" role="img" aria-labelledby="title">
+<title id="title">片持ち梁のスケッチ。原点から下辺200、右辺20の順に寸法を入れると自由度が0になる</title>
+<defs>
+ <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" orient="auto-start-reverse" markerWidth="7" markerHeight="7"><path d="M0 0L8 4L0 8" fill="#b6f2c8"/></marker>
+ <style>
+ text{font-family:Arial,'Hiragino Sans','Yu Gothic',sans-serif;font-size:18px;fill:#e5f9fd}
+ .d{fill:none;stroke:#b6f2c8;stroke-width:1.5;marker-start:url(#a);marker-end:url(#a)}
+ .axis{font-size:16px;font-weight:bold;fill:#ffd96a}
+ .value{font-size:24px;fill:#b6f2c8;text-anchor:middle}
+ </style>
+</defs>
+<rect width="960" height="266" fill="#152f46"/>
+<text x="32" y="36">Sketch.1　｜　原点に吸着 → 下辺 → 右辺</text>
+<text x="928" y="36" text-anchor="end" style="fill:#89e9b4">Fully constrained</text>
+<rect x="93" y="84" width="730" height="73" fill="none" stroke="#6beaa7" stroke-width="3"/>
+<path d="M93 164V232M823 164V232M830 84H909M830 157H909" stroke="#90bfbb" stroke-width="1.3"/>
+<path class="d" d="M93 215H823"/><path class="d" d="M882 84V157"/>
+<path d="M430 215H486M882 103V138" stroke="#152f46" stroke-width="4"/>
+<text x="458" y="223" class="value">200</text><text x="882" y="129" class="value">20</text>
+<path d="M93 113V157H149" stroke="#ffd96a" stroke-width="3" fill="none"/>
+<path d="M93 103L87 116H99ZM159 157L146 151V163Z" fill="#ffd96a"/>
+<text x="167" y="151" class="axis">H</text><text x="108" y="118" class="axis">V</text>
+<circle cx="93" cy="157" r="7" fill="#152f46" stroke="#64e0f8" stroke-width="3"/>
+<text x="22" y="182">原点</text>
+</svg>
