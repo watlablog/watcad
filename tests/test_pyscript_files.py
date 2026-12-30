@@ -15,6 +15,7 @@ from watcad.partfile import load_history, save_candidate
 from watcad.product import ProductHistory
 from watcad.productlinks import Catalog, history_key
 from watcad.pyscript.binding import Binding
+from watcad.pyscript.tabs import ScriptTabs
 from watcad.pyscript.controller import ScriptController
 from watcad.saveplan import DocumentGraph, SavePlan
 from watcad.session import mark_saved
@@ -48,7 +49,11 @@ def workspace(tmp_path):
     w.history = ws.history
     editor = w.script_editor = Mock(pending=True, binding=Binding(ws.history, None, ("body", 0), "Plot"))
     controller = w.scripts = ScriptController.__new__(ScriptController)
-    controller.w, controller.flushing, controller.applying = w, False, False
+    ScriptTabs.__init__(controller, w)
+    controller.flushing = controller.applying = False
+    controller.pages[-1] = editor
+    controller._label = controller._refresh_owner = Mock()
+    editor.runner.running = False
 
     def apply():
         assert controller.flushing
@@ -108,6 +113,40 @@ def test_individual_save_excludes_unselected_draft_then_save_all_includes_it(wor
     assert not ws.dirty
 
 
+def test_multiple_buffers_in_one_paired_tab_save_by_owner(workspace, tmp_path):
+    ws, w = workspace, workspace.window
+    sim = ws.simulation.doc
+    second = Mock(pending=True, binding=Binding(sim, None, ("root", None), "Check"))
+    w.scripts.pages[-2] = second
+
+    def apply():
+        assert w.scripts.flushing
+        lib = sim.scripts.copy()
+        folder = lib.add_folder(second.binding.parent)
+        lib.add_script(folder, second.binding.name, "print(2)")
+        second.pending = False
+        return sim.commit_scripts(lib)
+
+    second.apply.side_effect = apply
+    assert ws.pending_scripts == (ws.history, sim)
+    p = plan(ws)
+    part = history_key(ws.history)
+    analysis, = p.graph.parents[part]
+    assert p.entries[part].pending_script and p.entries[analysis].pending_script
+    p.save(part)
+    w.files._execute(p)
+    assert load_history(ws.history.session.path)[0].document.scripts
+    assert ws.pending_scripts == (sim,) and not sim.scripts
+    p = plan(ws)
+    # An unsaved simulation gets a new provisional key in each save plan.
+    analysis, = p.graph.parents[history_key(ws.history)]
+    p.save(analysis, tmp_path / "Paired.watSim")
+    w.files._execute(p)
+    assert not ws.pending_scripts
+    assert open_sim(sim.path)[0].scripts == sim.scripts and sim.scripts
+    assert second.apply.call_count == w.script_editor.apply.call_count == 1
+
+
 def test_product_draft_marks_open_product_only(workspace):
     ws, w = workspace, workspace.window
     ws.history, ws.simulation, ws.catalog = ProductHistory(), None, Catalog()
@@ -156,6 +195,7 @@ def test_switch_analysis_confirms_draft_then_detaches_only_old_script(workspace,
     ws, w = workspace, workspace.window
     old = ws.simulation
     w.script_editor.binding = Binding(old.doc, None, ("root", None), "Trial")
+    w.script_editor.runner.running = True
     replacement = SimulationDocument(ws.history)
     monkeypatch.setattr(sim_files, "_load", lambda _: ((replacement, ws.history.session.path), None))
     monkeypatch.setattr(sim_files, "SimulationTab", lambda tab, doc, missing: Mock(doc=doc, missing=missing))
@@ -190,5 +230,5 @@ def test_relink_existing_part_keeps_editor_identity(workspace, tmp_path, monkeyp
 
     w.remove_documents.side_effect = remove
     sim_files.relink(tab)
-    assert target.simulation.doc is tab.doc and target.pending_script is tab.doc
+    assert target.simulation.doc is tab.doc and target.pending_scripts == (tab.doc,)
     assert not w.script_editor.detach.called

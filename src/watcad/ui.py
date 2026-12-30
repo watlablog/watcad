@@ -270,23 +270,29 @@ class ViewerWindow(QMainWindow):
         self.workspace = MdiWorkspace(self, menus["Window"])
         self.setCentralWidget(self.workspace)
         self.workspace.activated.connect(self.activate_document)
-        self.workspace.close_requested.connect(self.files.close_document)
+        self.workspace.close_requested.connect(self.close_page)
         self.workspace.blocked.connect(self._switch_blocked)
         self.new_action = self._action("New Part", self.new_part, QKeySequence.StandardKey.New)
         self.new_product_action = self._action("New Product", self.new_product)
         self.open_action = self._action("Open…", self.files.open, QKeySequence.StandardKey.Open)
         self.samples_action = self._action("Samples", self.show_samples)
-        self.save_action = self._action("Save", self.files.save, QKeySequence.StandardKey.Save)
+        self.save_action = self._action("Save", self.save_page, QKeySequence.StandardKey.Save)
         self.save_as_action = self._action("Save As…", lambda: self.files.save(save_as=True),
                                            QKeySequence.StandardKey.SaveAs)
         self.save_all_action = self._action("Save All", lambda: self.files.save_all())
         self.save_management_action = self._action("Save Management…", lambda: self.files.manage())
         menus["File"].addActions([self.new_action, self.new_product_action, self.open_action])
         menus["File"].addSeparator()
-        self.close_action = self._action("Close", lambda: self.files.close_document(self.active_key),
+        self.close_action = self._action("Close", lambda: self.close_page(self.workspace.current),
                                          QKeySequence.StandardKey.Close)
         self.close_all_action = self._action("Close All", self.files.close_all)
         menus["File"].addActions([self.close_action, self.close_all_action])
+        self.script_new_action = self._action("New Python Script", self.show_script_editor)
+        self.script_import_action = self._action("Import Python File…",
+                                                 lambda: self.scripts.active_editor.import_script())
+        for action in (self.script_new_action, self.script_import_action):
+            action.setVisible(False)
+            menus["File"].insertAction(self.new_action, action)
         menus["File"].addSeparator()
         menus["File"].addActions([self.save_action, self.save_as_action,
                                   self.save_all_action, self.save_management_action])
@@ -353,7 +359,7 @@ class ViewerWindow(QMainWindow):
         """)
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, view)
         self.normal_action = self._action("Normal View", lambda: self.viewport.normal_view(), icon="Normal View")
-        self.fit_action = self._action("Fit All", lambda: self.viewport.fit(), icon="Fit All")
+        self.fit_action = self._action("Fit All", self._fit_all, icon="Fit All")
         actions = [self.fit_action, self.normal_action]
         menus["View"].addSeparator()
         menus["View"].addActions(actions)
@@ -572,6 +578,14 @@ class ViewerWindow(QMainWindow):
             for kind, button in palette.buttons.items():
                 button.defaultAction().setEnabled(available and (idle or kind == current))
 
+    def _fit_all(self):
+        editor = self.scripts.active_editor
+        if editor is not None:
+            if editor.in_output:
+                editor.plots.fit_figure()
+        elif self.viewport is not None:
+            self.viewport.fit()
+
     def _set_busy(self, busy):
         self.busy = busy
         product = self.active_product
@@ -587,8 +601,9 @@ class ViewerWindow(QMainWindow):
             self.style_palette.sync()
             self.standard_palette.sync()
         self.units.setVisible(has_document)
-        for bar in (self.appearance.toolbar, self.part_toolbar, self.view_toolbar):
+        for bar in (self.appearance.toolbar, self.part_toolbar):
             bar.setEnabled(has_document)
+        self.view_toolbar.setEnabled(has_document or self.scripts.active_editor is not None)
         self.appearance.refresh()
         if busy and self.history:
             self.preselection.clear()
@@ -631,8 +646,8 @@ class ViewerWindow(QMainWindow):
         self.undo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.undo_stack)))
         self.redo_action.setEnabled(available and (isinstance(self.panel, SketchEditor) or idle and bool(self.history.redo_stack)))
         self.simulation_tools.refresh()
-        if getattr(self, "script_editor", None):
-            self.script_editor.refresh_folder()
+        if scripts := vars(self).get("scripts"):
+            scripts.sync_actions()
         if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel, GeometryPanel)):
             self.panel.set_busy(busy)
 
@@ -753,7 +768,22 @@ class ViewerWindow(QMainWindow):
         self._sync_standard_view(self.viewport.standard_view)
         return part.key
 
+    def save_page(self):
+        editor = self.scripts.active_editor
+        if editor:
+            editor.save()
+        else:
+            self.files.save()
+
+    def close_page(self, key):
+        if key in self.scripts.pages:
+            self.scripts.close_page(key)
+        else:
+            self.files.close_document(key)
+
     def activate_document(self, key):
+        if key in self.scripts.pages:
+            return self.scripts.activate_page(key)
         if key not in self.documents:
             return False
         if not self.can_switch() and self.files.action != "Open":
@@ -784,9 +814,15 @@ class ViewerWindow(QMainWindow):
     def remove_documents(self, keys):
         if self.panel is not None:
             self._end_panel()
+        active_editor = self.scripts.active_editor
         next_key = self.manager.remove(keys)
-        if next_key is not None:
+        self.scripts.sync()
+        if active_editor and active_editor in self.scripts.editors():
+            self.scripts.activate_page(active_editor.page_key)
+        elif next_key is not None:
             self.activate_document(next_key)
+        elif self.scripts.pages:
+            self.scripts.activate_page(next(reversed(self.scripts.pages)))
         else:
             self._hint = None
             self.selection_label.clear()
@@ -918,38 +954,23 @@ class ViewerWindow(QMainWindow):
 
     def update_title(self):
         self.manager.update_titles()
-        if self.script_editor:
-            self.scripts.sync()
-            self.script_editor.refresh_folder()
+        self.scripts.sync()
 
     def show_script_editor(self):
-        if editor := self.ensure_script_editor():
-            editor.present()
-
-    def ensure_script_editor(self):
-        if self.script_editor is None:
-            from .pyscript.editor import ScriptEditor
-            try:
-                self.script_editor = ScriptEditor(self)
-                self.script_editor.pendingChanged.connect(self.manager.update_titles)
-            except OSError as error:
-                QMessageBox.warning(self, "Python Script Editor", str(error))
-                return
-        return self.script_editor
+        editor = self.scripts.active_editor
+        owner = self.scripts.context(editor) if editor else self.manager.active_document
+        return self.scripts.new_temporary(owner)
 
     def confirm_script_exit(self, *, discard_bound=False):
-        if self.script_editor:
-            if not self.script_editor.confirm_exit(discard_bound=discard_bound):
-                return False
-            self.script_editor.deleteLater()
-            self.script_editor = None
-        return True
+        return self.scripts.confirm_exit(discard_bound=discard_bound)
 
     def _prompt(self):
         self.appearance.refresh()
         if self.busy:
             return
-        if not self.history:
+        if self.scripts.active_editor:
+            text = "Python Script"
+        elif not self.history:
             text = "Ready"
         elif self.active_simulation:
             text = self.active_simulation.prompt()
@@ -1215,8 +1236,8 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
-        if kind in ("script_output", "script_plots", "script_values"):
-            return self.scripts.open(identifier, kind.removeprefix("script_"))
+        if kind == "script_output":
+            return self.scripts.open(identifier, "output")
         if kind == "script":
             self.scripts.open(identifier)
         elif kind == "geometry":
@@ -1683,6 +1704,8 @@ class ViewerWindow(QMainWindow):
                 self.part_selection.restore(original)
 
     def escape(self):
+        if editor := self.scripts.active_editor:
+            return editor._escape()
         if self.model_bridge.task:
             self.model_bridge.request_stop()
             return
@@ -2050,7 +2073,8 @@ class ViewerWindow(QMainWindow):
     def closeEvent(self, event):
         # Stop first. A retry after the worker exits must not repeat a CAD
         # prompt or discard a pending edit if the user chooses Keep Running.
-        if self.script_editor and not self.script_editor.stop_for_exit():
+        running = self.scripts.running_editor
+        if running and not running.stop_for_exit():
             event.ignore()
             return
         if self.active_simulation and self.active_simulation.editor:

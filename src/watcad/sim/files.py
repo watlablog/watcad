@@ -43,7 +43,7 @@ def open_analysis(files, path, next_file, errors):
                     offline()
                     return
                 if old:
-                    if old.doc.dirty or ws.pending_script is old.doc:
+                    if old.doc.dirty or any(owner is old.doc for owner in ws.pending_scripts):
                         choice = QMessageBox.question(w, "Switch Simulation",
                             f"Save changes to {old.name} before opening {path.name}?",
                             BUTTON.Save | BUTTON.Discard | BUTTON.Cancel, BUTTON.Save)
@@ -68,8 +68,7 @@ def open_analysis(files, path, next_file, errors):
                         old.leave()
                     old.dispose()
                 ws.simulation = SimulationTab(ws, doc, missing=missing)
-                # A replaced analysis leaves the editor running as a temporary
-                # script, even when the new analysis references the same Part.
+                # Only an active worker survives replacement, detached from the old analysis.
                 if old and (scripts := vars(w).get("scripts")):
                     scripts.sync()
                 if missing:

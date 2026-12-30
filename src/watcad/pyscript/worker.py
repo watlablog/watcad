@@ -8,7 +8,6 @@ import traceback
 from types import ModuleType
 
 from .api import ScriptAPI
-from .figures import install_capture
 from .security import MAX_SOURCE_BYTES
 
 
@@ -26,14 +25,12 @@ def _run(source, folder):
     sys.argv[:] = [_SCRIPT]
     builtins.input = _no_input
     linecache.cache[_SCRIPT] = (len(source), None, source.splitlines(keepends=True), _SCRIPT)
-    finish = install_capture(folder)
-    api = main.wcad = ScriptAPI(folder)
+    api = main.wcad = ScriptAPI(folder, capture_plots=True)
     try:
         exec(compile(source, _SCRIPT, "exec"), main.__dict__)
     except SystemExit as exc:
         if exc.code not in (0, None):
             raise
-    finish()
     api._finish()
 
 

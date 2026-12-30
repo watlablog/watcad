@@ -224,13 +224,13 @@ class MdiWorkspace(QWidget):
                 window.hide()
             self._sync_menu()
 
-    def set_title(self, key, label, tooltip, *, related_dirty=False):
+    def set_title(self, key, label, tooltip, *, related_dirty=False, page_icon=None):
         index = list(self.windows).index(key)
         self.windows[key].setWindowTitle(label)
         escaped = label.replace("&", "&&")
         self.tabs.setTabText(index, escaped)
         self.tabs.setTabToolTip(index, tooltip)
-        badge = self._modified_badge if related_dirty else QIcon()
+        badge = page_icon or (self._modified_badge if related_dirty else QIcon())
         self.tabs.setTabIcon(index, badge)
         self.windows[key].setWindowIcon(badge)
         self.documents[key].setIcon(badge)

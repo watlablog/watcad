@@ -7,14 +7,13 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("pyvistaqt")
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMessageBox, QMenu
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMessageBox, QMenu, QWidget
 
 from watcad import ui
 from watcad.chrome import SpecificationTree
 from watcad.parttree import PartTree
 from watcad.product import ProductHistory
 from watcad.producttree import ProductTree
-from watcad.pyscript.editor import ScriptEditor
 from watcad.pyscript.library import ROOT
 from watcad.pyscript.tree import MetadataDialog, places
 from watcad.sim.workspace import SimulationTab
@@ -36,10 +35,20 @@ class Workspace(SimpleNamespace):
 
 
 def activate(w, ws):
-    w.manager.active = ws
+    w.manager.activate(ws.key)
     w.benches.set_active()
     w.body_commands.refresh()
     w.update_title()
+    return True
+
+
+def _add_workspace(w, ws):
+    """Use real Qt tabs with a plain QWidget in place of an OpenGL viewport."""
+    ws.suspend = Mock()
+    w.documents[ws.key] = ws
+    w.manager._recent.append(ws.key)
+    w.workspace.add_document(ws.key, QWidget(), "Test", "")
+    w.manager.activate(ws.key)
 
 
 def add_part(w):
@@ -48,8 +57,7 @@ def add_part(w):
                    viewport=w, active_info=SimpleNamespace(path=None), simulation=None, display_hidden=set(),
                    items={}, layout_tree=Mock(), part_selection=Mock(), selected_key=None,
                    sketch_display=Mock(visible={}), measure_layer=Mock())
-    w.documents[ws.key] = ws
-    w.manager.active = ws
+    _add_workspace(w, ws)
     ws.part_tree = PartTree(w)
     ws.part_tree.sync_selection = Mock()
     ws.part_tree.rebuild()
@@ -66,15 +74,14 @@ def add_product(w):
                    viewport=w, active_info=SimpleNamespace(path=None), simulation=None, items={},
                    resolved=SimpleNamespace(labels={(node["id"], ()): node}, sources={}),
                    stale={}, errors={}, warnings={}, set_selection=Mock())
-    w.documents[ws.key] = ws
+    _add_workspace(w, ws)
     ws.tree.bind(ws)
     ws.tree.rebuild()
     activate(w, ws)
     return ws
 
 
-@pytest.fixture
-def window(app, monkeypatch):
+def make_window(monkeypatch):
     w = ui.ViewerWindow.__new__(ui.ViewerWindow)
     QMainWindow.__init__(w)
     w.setAttribute(Qt.WA_DontShowOnScreen)
@@ -88,24 +95,35 @@ def window(app, monkeypatch):
     w.panel = w.geometry_command = w.measure_command = w.material_dialog = None
     w.script_editor = None
     w.work_object = QLabel()
+    w.selection_label = QLabel()
+    activate_document = w.activate_document
+    w.activate_document = lambda key: (activate(w, w.documents[key]) if key in w.documents
+                                       else activate_document(key))
     w._make_chrome()
     w.appearance = Mock()
     w.benches = Workbenches(w, w.menus)
     w._set_busy = Mock(side_effect=lambda _: w.body_commands.refresh())
-    monkeypatch.setattr(ScriptEditor, "present", ScriptEditor.refresh_folder)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **kw: pytest.fail(str(a)))
     monkeypatch.setattr(QMessageBox, "exec", lambda *a: pytest.fail("Unexpected prompt"))
     monkeypatch.setattr(MetadataDialog, "exec", lambda dialog: 1)
+    return w
+
+
+@pytest.fixture
+def window(app, monkeypatch):
+    w = make_window(monkeypatch)
     yield w
     assert not w.isVisible()
-    if w.script_editor:
-        assert not w.script_editor.isVisible()
-        w.script_editor.folders.cleanup()
+    for editor in w.scripts.editors():
+        assert not editor.isVisible()
+        editor.dispose()
+    for folders in w.scripts._folders:
+        folders.cleanup()
     w.deleteLater()
     app.processEvents()
 
 
-def test_insert_draft_apply_edit_move_delete_undo(window, monkeypatch):
+def test_insert_empty_apply_edit_move_delete_undo(window, monkeypatch):
     w = window
     folders, script = w.scripts.actions
     assert not script.isEnabled()
@@ -113,15 +131,17 @@ def test_insert_draft_apply_edit_move_delete_undo(window, monkeypatch):
     ws.tree.setCurrentItem(ws.items["body", 0])
     script.trigger()
     editor = w.script_editor
-    assert editor.binding.parent == ("body", 0)
-    assert not editor.pending and not ws.history.document.scripts
-    editor.code.insertPlainText("x = 43")
-    assert w.scripts.pending_owner() is ws.history
-    assert editor.apply()
+    assert editor is w.scripts.active_editor and not editor.in_output
     uid = editor.binding.uid
     fid = editor.binding.parent[1]
+    assert not editor.pending and ws.history.document.scripts.items[uid].source == ""
+    assert ws.history.document.scripts.items[fid].parent == ("body", 0)
+    editor.code.insertPlainText("x = 43")
+    assert editor.pending and editor.binding.owner is ws.history
+    assert editor.apply()
     assert ws.items["script", uid].parent().parent() is ws.items["body", 0]
     assert not editor.pending
+    activate(w, ws)
     ws.part_tree.rebuild()
     assert ws.items["script", uid].text(0) == editor.binding.name
     ws.tree.setCurrentItem(ws.items["folder", fid])
@@ -131,9 +151,9 @@ def test_insert_draft_apply_edit_move_delete_undo(window, monkeypatch):
     assert w.scripts.move([("script", uid)], inner)
     assert editor.binding.parent == inner
     editor.code.setPlainText("x = 123")
-    assert editor.apply() and editor.binding.revision == 2
+    assert editor.apply() and editor.binding.revision == 3
     w.undo()
-    assert editor.code.toPlainText() == "x = 43" and editor.binding.revision == 1
+    assert editor.code.toPlainText() == "x = 43" and editor.binding.revision == 2
     w.redo()
     assert editor.code.toPlainText() == "x = 123"
     ws.tree.setCurrentItem(ws.items["folder", fid])
@@ -141,7 +161,7 @@ def test_insert_draft_apply_edit_move_delete_undo(window, monkeypatch):
         button for button in box.buttons() if button.text() == "Delete").click())
     w.delete_selected()
     assert not ws.history.document.scripts
-    assert editor.binding is None and editor.code.toPlainText() == "x = 123"
+    assert editor not in w.scripts.editors()
     w.undo()
     assert ws.items["script", uid].parent() is ws.items[inner]
 
@@ -151,7 +171,8 @@ def test_add_to_tree_during_insert_keeps_the_registered_script_on_run(window, mo
     window.show_script_editor()
     editor = window.script_editor
     editor.code.insertPlainText("print(1)")
-    folder, script = window.scripts.actions
+    activate(window, ws)
+    folder, _ = window.scripts.actions
     folder.trigger()
     parent, = window.scripts.keys()
     dialogs = []
@@ -161,14 +182,11 @@ def test_add_to_tree_during_insert_keeps_the_registered_script_on_run(window, mo
         dialog.name.setText("Check")
         return 1
 
-    def register(box):
-        assert box.defaultButton().text().startswith("Add to Tree")
-        box.defaultButton().click()
-
     monkeypatch.setattr(MetadataDialog, "exec", name_script)
-    monkeypatch.setattr(QMessageBox, "exec", register)
-    script.trigger()
+    window.scripts.show(editor)
+    assert editor.add_to_tree()
     assert dialogs == ["Python Script"]
+    assert window.scripts.active_editor is editor and len(window.workspace.windows) == 2
     uid = editor.binding.uid
     assert uid and editor.binding.parent == parent
     assert editor.code.toPlainText() == "print(1)" and not editor.pending
@@ -195,6 +213,8 @@ def test_cross_document_copy_paste_tree_open_and_script_owner(window, monkeypatc
     e.code.insertPlainText("print(42)")
     assert e.add_to_tree()
     original = e.binding.uid
+    activate(w, part)
+    part.tree.setCurrentItem(part.items["script", original])
     w.body_commands.copy()
     product = add_product(w)
     assert w.menus["Insert"].actions()[-2:] == w.scripts.actions
@@ -207,6 +227,8 @@ def test_cross_document_copy_paste_tree_open_and_script_owner(window, monkeypatc
     assert copy[0] == "script" and copy[1] != original
     assert product.items[copy].parent().parent() is product.items["node", node]
     product.tree._edit(product.items[copy], 0)
+    original_tab, e = e, w.scripts.active_editor
+    assert original_tab is not e and original_tab.binding.owner is part.history
     assert e.binding.owner is product.history
     assert e.policy.external and e.code.toPlainText() == "print(42)"
     e.code.insertPlainText("#")
@@ -217,14 +239,12 @@ def test_cross_document_copy_paste_tree_open_and_script_owner(window, monkeypatc
     w.busy = False
     assert product.history.document.scripts.items[copy[1]].source == "#print(42)"
     assert part.history.document.scripts.items[original].source == "print(42)"
-    w.activate_document = lambda k: activate(w, w.documents[k])
     e.save()
-    w.files.save.assert_called_once()
-    assert w.manager.active is product
-    activate(w, part)
+    w.files.save.assert_called_once_with(workspace=product)
+    assert w.manager.active is part
     del w.documents[product.key]
     w.scripts.sync()
-    assert e.binding is None and e.policy.external
+    assert e not in w.scripts.editors() and original_tab in w.scripts.editors()
 
 
 def test_simulation_results_and_relink(window):
@@ -241,10 +261,11 @@ def test_simulation_results_and_relink(window):
     activate(w, part)
     w.scripts.actions[-1].trigger()
     e = w.script_editor
-    assert e.binding.owner is tab.doc and e.binding.parent == anchor
+    assert e.binding.owner is tab.doc and tab.doc.scripts.items[e.binding.parent[1]].parent == anchor
     e.code.insertPlainText("x = 2")
     assert w.scripts.flush(tab.doc)
     uid = e.binding.uid
+    activate(w, part)
     tab.tree.rebuild()
     row = tab.tree.rows["script", uid, None]
     assert row.parent().parent().text(0) == "Results"
@@ -263,7 +284,7 @@ def test_simulation_results_and_relink(window):
     assert not part.history.document.scripts and e.binding.owner is tab.doc
 
 
-def test_draft_save_then_properties_and_cancelled_switch(window, monkeypatch):
+def test_save_then_properties_and_independent_script_tabs(window, monkeypatch):
     w = window
     part = add_part(w)
     w.scripts.new_script()
@@ -273,6 +294,7 @@ def test_draft_save_then_properties_and_cancelled_switch(window, monkeypatch):
     assert w.scripts.flush(part.history)
     w.busy = False
     uid = editor.binding.uid
+    activate(w, part)
     part.tree.setCurrentItem(part.items["script", uid])
     def edit(dialog):
         dialog.name.setText("Check")
@@ -281,11 +303,18 @@ def test_draft_save_then_properties_and_cancelled_switch(window, monkeypatch):
     monkeypatch.setattr(MetadataDialog, "exec", edit)
     w.properties()
     assert editor.binding.name == "Check" and editor.binding.description == "Design notes"
-    assert editor.binding.revision == 1
+    assert editor.binding.revision == 2
     editor.code.insertPlainText("!")
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: box.button(QMessageBox.Cancel).click())
     w.scripts.new_script()
+    other = w.scripts.active_editor
+    assert other is not editor and other.binding.uid != uid
     assert editor.pending and editor.binding.uid == uid
+    other.code.insertPlainText("print('other')")
+    assert w.scripts.flush(part.history)
+    assert not editor.pending and not other.pending
+    scripts = part.history.document.scripts.items
+    assert scripts[other.binding.uid].source == "print('other')"
+    assert scripts[uid].source == "print('hello')!"
 
 
 def test_simulation_empty_solid_does_not_block_saving_draft(window):
@@ -304,6 +333,8 @@ def test_simulation_empty_solid_does_not_block_saving_draft(window):
     w.update_title()
     assert w.scripts.flush(tab.doc) and not e.pending
     assert tab.doc.scripts.items[e.binding.uid].source == "print(2)"
+    activate(w, part)
+    assert w.scripts.history_step(False) and tab.doc.scripts.items[e.binding.uid].source == ""
     assert w.scripts.history_step(False) and not tab.doc.scripts
 
 
@@ -343,12 +374,15 @@ def test_reopened_tree_code_is_inert_and_requires_run_once(window, tmp_path, mon
     assert not editor.policy.external
     path = tmp_path / "Program.watPart"
     save_candidate(ws.history, path, VIEW, None)
+    activate(window, ws)
     ws.history, _ = load_history(path)
     ws.part_tree.rebuild()
     window.scripts.sync()
-    assert editor.binding is None
+    assert editor not in window.scripts.editors()
     monkeypatch.setattr(QMessageBox, "exec", lambda box: box.button(QMessageBox.Discard).click())
     window._edit_item(ws.items["script", uid])
+    editor = window.scripts.active_editor
+    monkeypatch.setattr(editor.runner, "start", start)
     assert editor.binding.owner is ws.history and editor.folder == tmp_path
     assert editor.code.toPlainText() == "print(123)" and editor.policy.external
     confirm = Mock(return_value=False)
@@ -360,12 +394,13 @@ def test_reopened_tree_code_is_inert_and_requires_run_once(window, tmp_path, mon
 
 
 def test_resolving_pending_changes_on_undo_keeps_the_new_step(window, monkeypatch):
-    add_part(window)
+    ws = add_part(window)
     window.scripts.new_script()
     editor = window.script_editor
     editor.code.insertPlainText("x = 1")
     assert editor.apply()
     editor.code.insertPlainText("0")
+    activate(window, ws)
     monkeypatch.setattr(QMessageBox, "exec", lambda box: box.button(QMessageBox.Apply).click())
     window.undo()
     assert not editor.pending and editor.binding.source == "x = 10"

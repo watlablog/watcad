@@ -6,7 +6,7 @@
 
 [![完成例。青い梁が変形後、薄いグレーが元の形。表示倍率20倍で右端が下がる](../assets/tutorials/analysis-cantilever/beam.png)](../assets/tutorials/analysis-cantilever/beam.png)
 
-**応用**　[Python で梁のたわみを比較する](python-cantilever.md) では、2 ケースの中心線の変位と理論曲線を重ねます。完成例は **Help → Samples → Analysis → Cantilever Bending** の **Python Scripts** から開けます。
+**応用**　[Python で梁のたわみを比較する](python-cantilever.md) では、2 ケースの中心線の変位と理論曲線を重ねます。完成例は **Help → Samples → Analysis → Cantilever Bending** を開き、ツリーの **Python Scripts → Beam Deflection Comparison → Python Output** をダブルクリックします。
 
 [準備](#白紙から始める) · [条件設定](#解析を始める) · [計算](#メッシュと計算) · [先端の計測](#先端の変位を読む) · [理論値](#梁理論と比べる) · [保存](#保存して開き直す) · [寸法を変える](#長さと高さを変える) · [メッシュの比較](#メッシュを細かくするとどうなるか)
 

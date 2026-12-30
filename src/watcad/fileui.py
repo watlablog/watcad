@@ -179,34 +179,33 @@ class PartFiles:
             w.escape()
         return self._close(list(w.documents), exiting=exiting)
 
-    def _pending_script(self, keys):
-        """Identify the exact draft covered by a close decision, including hidden editors."""
+    def _pending_scripts(self, keys):
+        """Snapshot every draft covered by the user's close decision."""
         w = self.window
         scripts = vars(w).get("scripts")
-        owner = scripts.pending_owner() if scripts else None
-        if owner is None:
-            return None
+        if not scripts:
+            return {}
+        drafts = {}
         for key in keys:
             ws = w.documents[key]
-            if owner is ws.history or (ws.simulation and owner is ws.simulation.doc):
-                editor = w.script_editor
-                binding = editor.binding
-                # Activating a background tab can refresh the displayed path
-                # without changing the draft covered by the close decision.
-                return key, owner, binding.uid, binding.parent, binding.name, editor.code.toPlainText()
-        return None
+            owners = (ws.history, ws.simulation.doc) if ws.simulation else (ws.history,)
+            for editor in scripts.pending(*owners):
+                b = editor.binding
+                drafts[key, id(b.owner), b.uid] = (editor.code.toPlainText(), editor.references.items,
+                                                   editor.keep.isChecked())
+        return drafts
 
     def _close(self, keys, *, exiting):
         """Do not remove any view until every requested save has succeeded."""
         w = self.window
-        reviewed = self._pending_script(keys)
+        reviewed = self._pending_scripts(keys)
         to_save = []
 
         def remove(closed):
             # Resolve the editor after any asynchronous saves but before
             # losing tabs. File > Close All never touches temporary scripts.
-            pending = self._pending_script(closed)
-            if pending and (pending != reviewed or pending[0] in to_save):
+            pending = self._pending_scripts(closed)
+            if any(uid[0] in to_save or draft != reviewed.get(uid) for uid, draft in pending.items()):
                 w.statusBar().showMessage("Python script changed while saving. Review it before closing.", 6000)
                 return False
             if exiting:
@@ -592,16 +591,17 @@ class PartFiles:
             plan.redirect(sim, key)
         return True
 
-    def save(self, *, save_as=False, after=None, suggested_name=None, done=None):
+    def save(self, *, save_as=False, after=None, suggested_name=None, done=None, workspace=None):
         w = self.window
-        if w.active_key is None or not w.can_switch():
+        target = workspace if workspace is not None else w.manager.active
+        if target is None or not w.can_switch():
             if done:
                 done(False)
             return
         self._script_done = done
         try:
             plan = self._plan()
-            if not self._choose_save(plan, w.manager.active, save_as, suggested_name, done is not None):
+            if not self._choose_save(plan, target, save_as, suggested_name, done is not None):
                 self._finish()
                 return
         except (ValueError, OSError) as exc:

@@ -462,8 +462,8 @@ class SimulationTab:
         if self.w.active_simulation is not self or not self.w.can_switch():
             return
         kind, uid, owner = key or self.tree.key()
-        if kind in ("script_output", "script_plots", "script_values"):
-            return self.w.scripts.open(uid, kind.removeprefix("script_"))
+        if kind == "script_output":
+            return self.w.scripts.open(uid, "output")
         if kind == "script":
             return self.w.scripts.open(uid)
         if kind in ("spec", "global", "locals", "local", "quality"):

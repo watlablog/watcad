@@ -112,8 +112,8 @@ class ScriptCode(NumberedEditor):
         source = event.source()
         commands = getattr(source, "script_commands", None)
         if (not self.isReadOnly() and event.mimeData().hasFormat(mime) and commands
-                and commands.owner and commands.editor is self.window()
-                and commands.widgets(commands.owner)[0] is source):
+                and commands.owner and commands.widgets(commands.owner)[0] is source
+                and any(e.code is self and not e.in_output for e in commands.candidates(commands.owner))):
             event.setDropAction(Qt.CopyAction)
             event.accept()
             return bytes(event.mimeData().data(mime)).decode()

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import json
 from numbers import Real
 
+from .figures import ImageWriter, install_capture
 from .records import encode, validate_values
 
 
@@ -59,8 +60,11 @@ class _References(Mapping):
 class ScriptAPI:
     """One run of wcad. Record actual reads, including dynamic indexing."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, *, capture_plots=False):
         self._folder = folder
+        self._images = ImageWriter(folder)
+        self._finish_images = (install_capture(folder, self._images) if capture_plots
+                               else self._images.finish)
         path = folder / "inputs.json"
         payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         self._records = payload.get("records", {})
@@ -139,7 +143,12 @@ class ScriptAPI:
             raise ValueError("Use a unique name for each of at most 4096 values.")
         self._values[name] = row
 
+    def publish_image(self, image):
+        """Append a NumPy RGB(A) image, uint8 or floating point in [0, 1]."""
+        self._images.publish_image(image)
+
     def _finish(self):
+        self._finish_images()
         report = dict(values=list(self._values.values()), reads=sorted(self._reads, key=repr))
         with (self._folder / "published.json").open("x", encoding="utf-8") as stream:
             stream.write(encode(report))

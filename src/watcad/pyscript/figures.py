@@ -1,4 +1,4 @@
-"""Agg snapshots for the script worker. Only the parent imports Qt.
+"""Agg snapshots and NumPy images for the script worker. Only the parent imports Qt.
 
 The private file contains (width, height, RGBA) records and a zero-size
 terminator. The reader treats all bytes from the worker as untrusted.
@@ -36,15 +36,53 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
-def install_capture(folder: Path):
-    """Install a nonblocking pyplot backend in a fresh worker only."""
-    global show
-    os.environ["MPLBACKEND"] = f"module://{__name__}"
-    stream = None
-    count = total = 0
+class ImageWriter:
+    """Use one ordered stream and one pixel budget for all image sources."""
 
-    def show(*, block=None):
-        nonlocal stream, count, total
+    def __init__(self, folder):
+        self.path = folder / _FILE
+        self.stream = None
+        self.count = self.total = 0
+
+    def _write(self, width, height, pixels):
+        size = _checked_bytes(width, height, self.total, self.count)
+        if pixels.nbytes != size:
+            raise ValueError("The figure changed size during rendering.")
+        if self.stream is None:
+            self.stream = self.path.open("xb")
+        self.stream.write(_SIZE.pack(width, height))
+        self.stream.write(pixels)
+        self.total += size
+        self.count += 1
+
+    def publish_image(self, image):
+        import numpy as np
+
+        if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[-1] not in (3, 4):
+            raise ValueError("Expected a NumPy RGB or RGBA array of shape (height, width, 3 or 4).")
+        height, width, channels = image.shape
+        _checked_bytes(width, height, self.total, self.count)
+        image = np.asarray(image)
+        if image.dtype == np.uint8 and channels == 4:
+            rgba = np.ascontiguousarray(image)
+        else:
+            if image.dtype != np.uint8 and image.dtype.kind != "f":
+                raise ValueError("Expected uint8 or floating-point pixel values.")
+            rgba = np.empty((height, width, 4), dtype=np.uint8)
+            if channels == 3:
+                rgba[..., 3] = 255
+            if image.dtype == np.uint8:
+                rgba[..., :3] = image
+            else:
+                # Limit temporary allocations even for large, strided float64 images.
+                for row in range(0, height, 64):
+                    block = image[row:row + 64]
+                    if not (block.min() >= 0 and block.max() <= 1):
+                        raise ValueError("Floating-point pixels must be finite and between 0 and 1.")
+                    rgba[row:row + 64, :, :channels] = np.rint(block.astype(np.float64, copy=False) * 255)
+        self._write(width, height, rgba)
+
+    def show(self, *, block=None):
         plt = sys.modules.get("matplotlib.pyplot")
         if plt is None:
             return
@@ -57,26 +95,29 @@ def install_capture(folder: Path):
                 fig.set_dpi(max(dpi, 180))
                 canvas = fig.canvas
                 width, height = canvas.get_width_height()
-                size = _checked_bytes(width, height, total, count)
+                _checked_bytes(width, height, self.total, self.count)
                 canvas.draw()
-                pixels = canvas.buffer_rgba()
-                if pixels.nbytes != size:
-                    raise ValueError("The figure changed size during rendering.")
-                if stream is None:
-                    stream = (folder / _FILE).open("xb")
-                stream.write(_SIZE.pack(width, height))
-                stream.write(pixels)
-                total += size
-                count += 1
+                self._write(width, height, canvas.buffer_rgba())
             finally:
                 fig.set_dpi(dpi)
             plt.close(fig)
 
+    def finish(self):
+        if self.stream is not None:
+            self.stream.write(_SIZE.pack(0, 0))
+            self.stream.close()
+
+
+def install_capture(folder: Path, writer=None):
+    """Install a nonblocking pyplot backend in a fresh worker only."""
+    global show
+    os.environ["MPLBACKEND"] = f"module://{__name__}"
+    writer = writer or ImageWriter(folder)
+    show = writer.show
+
     def finish():
-        show()
-        if stream is not None:
-            stream.write(_SIZE.pack(0, 0))
-            stream.close()
+        writer.show()
+        writer.finish()
 
     return finish
 

@@ -76,14 +76,14 @@ Macの `⌘` はCommand、`⌃` はControl、`⌥` はOption、`⇧` はShiftで
 
 ## Python Script Editor
 
-[Tools > Python Script Editor](python-scripts.md) のコード欄で使います。**⌘S の保存先は登録状態で変わります。** 表の `⌘` は macOS 以外では `Ctrl` に読み替えてください。
+[Tools > Python Script Editor](python-scripts.md) のコード欄で使います。**⌘S の保存先は登録状態で変わります。** 閲覧専用の **Output** では通常の保存は無効です。図の書き出しには **Save PNG** を使います。 表の `⌘` は macOS 以外では `Ctrl` に読み替えてください。
 
 | キー | 操作 |
 |---|---|
 | ⌘N ／ ⌘O | New ／ Import…　新しい一時コードを作成、または UTF-8 の `.py` を読込 |
 | ⌘S（一時コード） | Export…　保存先を選んで `.py` に書出し |
 | ⌘S（登録先あり） | 全文を反映し、[登録先の文書](python-scripts.md#文書のツリーに保存する)を保存。Part と Simulation が同じタブにある場合は両方 |
-| ⌘W | エディタを隠す。入力中のコードと実行中の計算は維持 |
+| ⌘W | スクリプトのタブを閉じる。実行中は停止を確認 |
 | F5 ／ ⌘Enter | Run　登録先があれば全文を反映してから、新しい Python プロセスで実行 |
 | ⇧Enter | Run Selection　文書への反映を保留し、選択部分だけを新しいプロセスで実行 |
 | ⌘F | Find　検索・置換を開く |

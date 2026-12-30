@@ -120,6 +120,7 @@ def test_run_selection_highlights_original_line_and_restores_controls(editor):
     editor.code.setTextCursor(editor.code.document().find("    raise RuntimeError('bad')"))
     editor.selection.click()
     assert editor.runner.running and editor.code.isReadOnly() and not editor.new.isEnabled()
+    assert not editor.clear.isEnabled()
     assert not editor.indicator.isHidden() and editor.main_stop.isEnabled()
     until(lambda: not editor.runner.running)
     assert editor.state == "Failed" and editor.indicator.isHidden()
@@ -127,26 +128,46 @@ def test_run_selection_highlights_original_line_and_restores_controls(editor):
     assert "RuntimeError: bad" in editor.output.toPlainText()
     assert editor.code.extraSelections()[0].cursor.blockNumber() == 2
     assert editor.new.isEnabled() and not editor.code.isReadOnly()
+    assert editor.clear.isEnabled()
     assert editor.code.document().isModified()
 
 
-def test_real_working_folder_stays_pinned_across_switch_and_hide(editor, tmp_path, monkeypatch):
-    editor.policy.explained = True
+def test_real_working_folder_stays_pinned_across_tab_changes(editor, tmp_path, monkeypatch):
     manager = editor.window_owner.manager
-    manager.active = SimpleNamespace(active_info=SimpleNamespace(path=tmp_path / "active.watSim"))
+    owner = _Document(tmp_path / "active.watSim")
+    other = _Document(tmp_path / "other" / "active.watSim")
+    editor.window_owner.documents = {1: SimpleNamespace(history=owner), 2: SimpleNamespace(history=other)}
+    editor.refresh_documents()
+    assert editor.documents.count() == 3 and editor.temp_owner is None
+    assert editor.documents.itemText(1) != editor.documents.itemText(2)
+    editor.documents.setCurrentIndex(1)
+    assert editor.temp_owner is owner and editor.folder == tmp_path
+    editor.policy.explained = True
     editor.code.insertPlainText("from pathlib import Path\nPath('v.csv').write_text('new')\nprint(42)")
     editor.run_button.click()
-    manager.active = None
+    manager.active = SimpleNamespace(active_info=SimpleNamespace(path=other.path))
+    editor.refresh_documents()
     editor.refresh_folder()
-    assert editor.folder == tmp_path
-    editor.close()
+    assert editor.folder == tmp_path and not editor.documents.isEnabled()
+    editor.hide()
     assert editor.runner.running
     until(lambda: not editor.runner.running)
-    assert editor.folder == editor.folders.temporary
+    assert editor.folder == tmp_path and editor.documents.isEnabled()
     assert (tmp_path / "v.csv").read_text() == "new"
     assert editor.output.toPlainText() == "42\n"
     assert editor.code.toPlainText().endswith("print(42)")
     assert editor.state == "Completed"
+    assert editor.transferable() is editor.last_success
+    editor.documents.setCurrentIndex(0)
+    assert editor.folder == editor.folders.temporary and not editor.policy.explained
+    assert editor.transferable() is None and editor.freshness.text() == "Update Required"
+    editor.documents.setCurrentIndex(1)
+    assert editor.transferable() is editor.last_success
+    del editor.window_owner.documents[1]
+    editor.refresh_documents()
+    editor.refresh_folder()
+    assert editor.temp_owner is None and editor.folder == editor.folders.temporary
+    assert editor.transferable() is None
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
     editor.browse.click()
     assert not editor.auto.isChecked() and editor.folder == tmp_path
@@ -154,12 +175,32 @@ def test_real_working_folder_stays_pinned_across_switch_and_hide(editor, tmp_pat
     assert editor.folder == editor.folders.temporary
 
 
+def test_run_approval_does_not_transfer_to_a_different_document(editor, tmp_path, monkeypatch):
+    owner = _Document(tmp_path / "Part.watPart")
+    editor.window_owner.documents = {1: SimpleNamespace(history=owner)}
+    editor.set_temp_owner(owner)
+    editor.code.insertPlainText("print('sensitive')")
+    start = Mock()
+    monkeypatch.setattr(editor.runner, "start", start)
+
+    def close_document_during_prompt(*args):
+        editor.window_owner.documents.clear()
+        editor.refresh_documents()
+        editor.refresh_folder()
+        return True
+
+    monkeypatch.setattr(ui, "_choice", close_document_during_prompt)
+    editor.run()
+    start.assert_not_called()
+    assert editor.temp_owner is None and editor.policy.needs_confirmation
+
+
 def test_stop_hidden_script_and_quit_retry(editor, monkeypatch):
     editor.policy.explained = True
     editor.code.insertPlainText("import time\nwhile True: time.sleep(.05)")
     editor.run()
     until(lambda: editor.state == "Running")
-    editor.close()
+    editor.hide()
     editor.main_stop.click()
     until(lambda: not editor.runner.running)
     assert editor.state == "Cancelled"
@@ -190,39 +231,31 @@ def test_cancel_then_copy_temporary_outputs_before_exit(editor, tmp_path, monkey
 def test_tools_close_all_and_cancel_exit_after_saving_cad(app, tmp_path, monkeypatch):
     pytest.importorskip("pyvistaqt")
     from watcad import ui as cad
+    from test_pyscript_controller import add_part, make_window
 
     # Construct only the real menus and file controller, without any viewport.
-    window = cad.ViewerWindow.__new__(cad.ViewerWindow)
-    QMainWindow.__init__(window)
-    window.setAttribute(Qt.WA_DontShowOnScreen)
-    window.menuBar().setNativeMenuBar(False)
-    window.manager = SimpleNamespace(active=None, update_titles=Mock())
-    window.model_bridge = Mock()
+    window = make_window(monkeypatch)
     window.files = cad.PartFiles(window)
-    window.assembly = SimpleNamespace(busy=False)
-    window.busy, window.state = False, "Idle"
-    window.panel = window.geometry_command = window.measure_command = window.material_dialog = None
-    window.script_editor = None
-    window._make_chrome()
-    monkeypatch.setattr(ui.ScriptEditor, "present", ui.ScriptEditor.refresh_folder)
     window.script_action.trigger()
     panel = window.script_editor
     try:
         assert panel.folder == panel.folders.temporary
         panel.code.insertPlainText("print('keep me')")
         window.script_action.trigger()
-        assert window.script_editor is panel
-        ws = SimpleNamespace(key=1, active_info=SimpleNamespace(path=tmp_path / "part.watPart"),
-                             dirty=False, history=Mock())
-        window.manager.active = ws
-        window.documents = {ws.key: ws}
+        second = window.script_editor
+        assert second is not panel and not second.code.toPlainText()
+        ws = add_part(window)
+        ws.dirty = False
+        ws.history.session.path = tmp_path / "part.watPart"
         window.update_title()
-        assert panel.folder == tmp_path
+        assert panel.folder == panel.folders.temporary
+        second.set_temp_owner(ws.history)
+        assert second.folder == tmp_path
         window.remove_documents = Mock()
         confirm = Mock(side_effect=[QMessageBox.Cancel, QMessageBox.Discard])
         monkeypatch.setattr(QMessageBox, "question", confirm)
         assert window.files.close_all()
-        assert not confirm.called and window.script_editor is panel
+        assert not confirm.called and set(window.scripts.editors()) == {panel, second}
         window.remove_documents.assert_called_once_with([1])
         window.remove_documents.reset_mock()
         ws.dirty = True
@@ -232,16 +265,59 @@ def test_tools_close_all_and_cancel_exit_after_saving_cad(app, tmp_path, monkeyp
         assert not confirm.called
         ws.dirty = False
         window.files.save.call_args.kwargs["after"]()
-        assert not window.remove_documents.called and window.script_editor is panel
+        assert not window.remove_documents.called and set(window.scripts.editors()) == {panel, second}
         assert panel.code.toPlainText() == "print('keep me')"
         assert window.files.close_all(exiting=True)
         window.remove_documents.assert_called_once_with([1])
-        assert window.script_editor is None
+        assert not window.scripts.editors()
     finally:
         assert not window.isVisible() and not panel.isVisible()
         panel.folders.cleanup()
+        for remaining in window.scripts.editors():
+            remaining.folders.cleanup()
         window.files.pool.shutdown(wait=False)
         window.deleteLater()
+
+
+def test_import_in_a_new_tab_preserves_document_and_previous_code(app, tmp_path, monkeypatch):
+    pytest.importorskip("pyvistaqt")
+    from test_pyscript_controller import add_part, make_window
+
+    window = make_window(monkeypatch)
+    owner = add_part(window).history
+    original = window.show_script_editor()
+    try:
+        original.code.insertPlainText("print('keep me')")
+        source = tmp_path / "example.py"
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+        warning = Mock()
+        monkeypatch.setattr(QMessageBox, "warning", warning)
+        original.import_script()
+        warning.assert_called_once()
+        assert window.scripts.editors() == (original,)
+        source.write_text("print('fresh')")
+        original.import_script()
+        imported = window.scripts.active_editor
+        assert imported is not original and imported.temp_owner is original.temp_owner is owner
+        assert original.code.toPlainText() == "print('keep me')" and original.code.document().isModified()
+        assert imported.script_name == source.name and imported.code.toPlainText() == source.read_text()
+        assert imported.policy.external and not imported.runner.running
+
+        # A different tab's folder is temporary even when its page has gone away.
+        unsafe = imported.folders.temporary / "lost.py"
+        window.scripts.close_page(imported.page_key)
+        assert window.scripts.editors() == (original,)
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(unsafe), ""))
+        assert not original.export_script() and not unsafe.exists()
+        assert "temporary working folder" in warning.call_args.args[2]
+        assert original.code.document().isModified()
+    finally:
+        for panel in window.scripts.editors():
+            panel.dispose()
+        for folders in window.scripts.script_directories:
+            folders.cleanup()
+        window.deleteLater()
+        app.processEvents()
 
 
 def test_only_successful_plots_replace_the_last_set(editor):
@@ -261,9 +337,56 @@ def test_only_successful_plots_replace_the_last_set(editor):
     until(lambda: not editor.runner.running, timeout=45)
     assert editor.state == "Completed", editor.output.toPlainText()
     assert "3.559 Hz" in editor.output.toPlainText()
-    assert editor.tabs.currentWidget() is editor.plots
+    assert editor.tabs.currentWidget() is editor.editor_page
+    editor.show_output()
+    assert editor.in_output and editor.tabs.currentWidget() is editor.output_view
     assert len(editor.plots.images) == 1 and editor.plots.images[0].width() > 500
     assert editor.plots.previous_run.isHidden()
+
+
+def test_editor_console_collapses_and_errors_reopen_it(editor, monkeypatch):
+    assert not editor.isWindow()
+    assert [editor.tabs.tabText(i) for i in range(editor.tabs.count())] == ["Editor", "Output"]
+    assert editor.environment.isHidden()
+    editor.env_button.click()
+    assert not editor.environment.isHidden() and "Python" in editor.environment.toPlainText()
+    editor.console_toggle.click()
+    assert editor.output.isHidden()
+    editor.policy.explained = True
+    editor.code.insertPlainText("print(3)\nraise ValueError('bad')")
+    editor.run()
+    until(lambda: not editor.runner.running)
+    assert editor.state == "Failed" and not editor.in_output
+    assert not editor.output.isHidden() and editor.console_toggle.isChecked()
+    assert "ValueError: bad" in editor.output.toPlainText()
+    assert editor.output_view.console.toPlainText() == editor.output.toPlainText()
+    editor.tabs.setCurrentWidget(editor.output_view)
+    export = Mock()
+    monkeypatch.setattr(editor, "export_script", export)
+    assert editor.save() is False
+    export.assert_not_called()
+    editor.show_editor()
+    editor.save()
+    export.assert_called_once()
+
+
+def test_temp_result_does_not_replace_whole_script(editor):
+    editor.policy.explained = True
+    editor.code.insertPlainText("print('first')\nprint('second')")
+    editor.run()
+    until(lambda: not editor.runner.running)
+    full = editor.last_success
+    editor.code.setTextCursor(editor.code.document().find("print('first')"))
+    editor.run(selected=True)
+    until(lambda: not editor.runner.running)
+    assert not editor.in_output and editor.output_view.choice.currentIndex() == 1
+    assert editor.output_view.console.toPlainText() == "first\n"
+    assert editor.last_success is full
+    editor.show_output()
+    assert editor.output_view.choice.currentIndex() == 0
+    assert editor.output_view.console.toPlainText() == "first\nsecond\n"
+    editor.output_view.choice.setCurrentIndex(1)
+    assert editor.output_view.console.toPlainText() == "first\n"
 
 
 def test_output_keeps_bounded_unicode_tail_and_literal_text(editor):

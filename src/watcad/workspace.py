@@ -94,18 +94,17 @@ class DocumentWorkspace(QObject):
         return path.name if path else self.history.document.name
 
     @property
-    def pending_script(self):
-        """The editor is shared, but a draft belongs to only one live document."""
+    def pending_scripts(self):
         scripts = vars(self.window).get("scripts")
-        owner = scripts.pending_owner() if scripts else None
-        if owner is self.history or (self.simulation and owner is self.simulation.doc):
-            return owner
-        return None
+        if not scripts:
+            return ()
+        owners = (self.history, self.simulation.doc) if self.simulation else (self.history,)
+        return tuple(e.binding.owner for e in scripts.pending(*owners))
 
     @property
     def dirty(self):
         return (self.history.dirty or bool(self.simulation and self.simulation.doc.dirty)
-                or self.pending_script is not None)
+                or bool(self.pending_scripts))
 
     @property
     def active_document(self):
@@ -115,7 +114,7 @@ class DocumentWorkspace(QObject):
 
     @property
     def active_info(self):
-        pending = self.pending_script is self.active_document
+        pending = any(owner is self.active_document for owner in self.pending_scripts)
         if self.active_document is self.history:
             return DocumentInfo.design(self.history, pending=pending)
         doc = self.simulation.doc

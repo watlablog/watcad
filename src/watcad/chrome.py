@@ -656,8 +656,9 @@ class SpecificationTree(QTreeWidget):
                             and self._key(row.parent()) == ("part", None)))
 
     def _python_target(self, row):
-        editor = getattr(self.script_commands, "editor", None)
-        if editor and editor.isVisible() and not editor.code.isReadOnly() and self.script_commands.can_edit():
+        scripts = self.script_commands
+        if (scripts and scripts.can_edit() and any(
+                e.isVisible() and not e.in_output for e in scripts.candidates(scripts.owner))):
             from .pyscript.references import record_key
             return record_key(self._key(row))
 

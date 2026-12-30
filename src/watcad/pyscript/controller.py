@@ -11,6 +11,7 @@ from .library import ROOT, owners
 from .records import remap
 from .references import record_key
 from .snapshot import Snapshot
+from .tabs import ScriptTabs
 from .tree import TABS, KINDS, ROLE, MetadataDialog, anchor_from_key, icon, places, redraw
 
 
@@ -18,9 +19,9 @@ def _document(owner):
     return getattr(owner, "document", owner)
 
 
-class ScriptController:
+class ScriptController(ScriptTabs):
     def __init__(self, window):
-        self.w = window
+        super().__init__(window)
         self.flushing = False
         self.applying = False
         self.actions = []
@@ -39,6 +40,8 @@ class ScriptController:
         return getattr(self.w, "script_editor", None)
 
     def workspace(self, owner):
+        if owner is None:
+            return None
         for ws in self.w.documents.values():
             if owner is ws.history or (ws.simulation and owner is ws.simulation.doc):
                 return ws
@@ -59,20 +62,19 @@ class ScriptController:
     def can_edit(self):
         return bool(self.owner and self.w.can_switch() and self._editable(self.owner))
 
-    def can_add(self):
-        return self.can_edit()
+    def can_add(self, editor=None):
+        owner = self.context(editor) if editor else self.owner
+        return bool(owner and self._editable(owner) and self.w.can_switch())
 
-    def pending_owner(self):
-        editor = self.editor
-        return editor.binding.owner if editor and editor.binding and editor.pending else None
+    def pending(self, *owners):
+        return tuple(e for e in self.editors() if e.binding and e.pending
+                     and any(owner is e.binding.owner for owner in owners))
 
     def flush(self, *owners):
-        target = self.pending_owner()
-        if target is None or not any(owner is target for owner in owners):
-            return True
+        # A document may have many buffers. Apply only the confirmed save set.
         self.flushing = True
         try:
-            return self.editor.apply()
+            return all(editor.apply() for editor in self.pending(*owners))
         finally:
             self.flushing = False
 
@@ -86,14 +88,20 @@ class ScriptController:
             # The registered editor also runs while a linked Part's tab is active.
             # Observe newer generations without performing an assembly Update.
             catalog.watch(self.w.documents.values())
-        return Snapshot.capture(owner, references, history=history, catalog=catalog, numerical=numerical)
+        cache = getattr(self, "_snapshots", None)
+        if cache is None or numerical:
+            return Snapshot.capture(owner, references, history=history, catalog=catalog, numerical=numerical)
+        if id(owner) not in cache:
+            cache[id(owner)] = Snapshot.capture(owner, (), history=history, catalog=catalog, numerical=False)
+        return replace(cache[id(owner)], references=references)
 
     def saved_links(self, owner):
         """Only the successful Save transaction may redirect a live editor's references."""
-        editor = self.editor
-        binding = editor and editor.binding
-        if not binding or binding.owner is not owner or not binding.uid:
-            return
+        for editor in self.editors_for(owner):
+            self._redirect_editor(editor, owner)
+
+    def _redirect_editor(self, editor, owner):
+        binding = editor.binding
         entry = _document(owner).scripts.items.get(binding.uid)
         if (entry and entry.source == binding.source and entry.revision == binding.revision
                 and entry.references != binding.references and editor.references.items == binding.references):
@@ -118,38 +126,40 @@ class ScriptController:
                        keep_results=entry.keep_results, result=entry.result)
 
     def sync(self):
-        """Observe CAD edits, undo, Save As, replacement of a Sim and tab closure."""
-        editor = self.editor
-        if not editor or self.applying:
+        """Refresh all page bindings and unopened tree results after CAD changes."""
+        if self.applying or self._syncing_pages:
             return
-        if not (b := editor.binding):
-            if editor.references._owner and not self.workspace(editor.references._owner):
-                editor.references.release_owner()
-            if editor._last_owner and not self.workspace(editor._last_owner):
-                editor._last_owner = None
-            editor.refresh_inputs()
-            return
-        ws = self.workspace(b.owner)
-        if not ws:
-            editor.detach()
-            return
-        doc = _document(b.owner)
-        if b.uid:
-            if b.uid not in doc.scripts.items:
-                editor.detach()
+        self._syncing_pages = True
+        try:
+            self._snapshots = {}
+            for editor in self.editors():
+                self._sync_page(editor)
+            for ws in self.w.documents.values():
+                self._refresh_owner(ws.history, draft_only=False)
+                if ws.simulation:
+                    self._refresh_owner(ws.simulation.doc, draft_only=False)
+            for editor in self.editors():
+                self._label(editor)
+        finally:
+            self._snapshots = None
+            self._syncing_pages = False
+
+    def _sync_page(self, editor):
+        b = editor.binding
+        if b:
+            removed = not self.workspace(b.owner)
+            if removed or b.uid not in _document(b.owner).scripts.items:
+                if editor.runner.running or (not removed and editor.pending):
+                    editor.detach()
+                else:
+                    self._remove_page(editor, restore=False)
+                    return
             else:
                 editor.sync_binding(self._binding(b.owner, b.uid))
-            return
-        locations = dict(places(self.widgets(b.owner)[1]))
-        parent = b.parent
-        if parent not in owners(doc) and not (parent[0] == "folder" and parent[1] in doc.scripts.items):
-            parent = ROOT
-        folder = None if parent[0] == "folder" else b.folder_name or "Python Scripts"
-        location = locations.get(parent, "")
-        if folder:
-            location += " / " + folder
-        editor.sync_binding(replace(b, parent=parent, editable=self._editable(b.owner),
-                                    location=location, folder_name=folder))
+        editor.refresh_documents()
+        if not editor.binding:
+            editor.refresh_inputs()
+        editor.refresh_folder()
 
     def _changed(self, owner, select=()):
         ws = self.workspace(owner)
@@ -241,10 +251,7 @@ class ScriptController:
         if not ws or not self.w.can_switch():
             self._warn("Finish the current CAD command before saving the registered document.")
             return
-        if ws is not self.w.manager.active:
-            self.w.activate_document(ws.key)
-        if ws is self.w.manager.active:
-            self.w.files.save()
+        self.w.files.save(workspace=ws)
 
     def history_step(self, redo):
         owner = self.owner
@@ -252,9 +259,9 @@ class ScriptController:
             return False
         if not self._editable(owner):
             return True
-        if self.pending_owner() is owner:
+        if pending := self.pending(owner):
             before = _document(owner).scripts
-            if not self.editor.resolve_changes():
+            if not all(editor.resolve_changes() for editor in pending):
                 return True
             # Applying the pending buffer is a new history step. Don't undo it
             # (or consume a different redo target) in the same action.
@@ -264,21 +271,23 @@ class ScriptController:
             self._changed(owner)
         return True
 
-    def keys(self):
-        if self.owner:
-            return [row.data(0, ROLE) for row in self.widgets(self.owner)[0].selectedItems()]
+    def keys(self, owner=None):
+        owner = owner if owner is not None else self.owner
+        if owner:
+            return [row.data(0, ROLE) for row in self.widgets(owner)[0].selectedItems()]
         return []
 
     def selected(self):
         return any(k[0] in KINDS for k in self.keys())
 
-    def _target(self):
-        keys = self.keys()
+    def _target(self, owner=None):
+        owner = owner if owner is not None else self.owner
+        keys = self.keys(owner)
         if len(keys) != 1:
             return ROOT if not keys else None
         parent = anchor_from_key(keys[0])
         if parent and parent[0] == "script":
-            return _document(self.owner).scripts.items[parent[1]].parent
+            return _document(owner).scripts.items[parent[1]].parent
         return parent
 
     def _folder(self, library, parent):
@@ -293,18 +302,18 @@ class ScriptController:
         name, ok = QInputDialog.getItem(self.w, "Python Scripts", "Choose a folder", list(choices), 0, False)
         return ("folder", choices[name]) if ok else None
 
-    def _new(self, kind):
-        if not self.can_edit():
+    def _new(self, kind, editor=None):
+        if not self.can_add(editor):
             return
-        owner = self.owner
+        owner = self.context(editor) if editor else self.owner
         library = _document(owner).scripts
-        parent = self._target() or ROOT
+        parent = self._target(owner) or ROOT
         locations = list(places(self.widgets(owner)[1]))
         default = "Python Scripts" if kind == "folder" else "Script"
         dialog = MetadataDialog(self.w, kind, library.unique(parent, default), locations=locations, parent=parent)
         accepted = dialog.exec()
         dialog.deleteLater()
-        if not accepted or self.owner is not owner or not self.can_edit():
+        if not accepted or not self.can_add(editor) or (self.context(editor) if editor else self.owner) is not owner:
             return
         parent = dialog.location.currentData()
         name = dialog.name.text().strip()
@@ -331,35 +340,59 @@ class ScriptController:
     def new_folder(self):
         self._new("folder")
 
-    def destination(self):
-        return self._new("script")
+    def destination(self, editor=None):
+        return self._new("script", editor)
 
     def new_script(self):
-        editor = self.w.ensure_script_editor()
-        if not editor or editor.runner.running:
-            self._warn("Finish or stop the current calculation before starting a script.")
+        if not (b := self.destination()):
             return
-        if (binding := self.destination()) and editor.open_binding(binding):
-            editor.present()
+        library = _document(b.owner).scripts.copy()
+        try:
+            folder = b.parent[1] if b.parent[0] == "folder" else library.add_folder(b.parent, b.folder_name)
+            uid = library.add_script(folder, b.name, "", b.description)
+        except ValueError as error:
+            self._warn(error)
+            return
+        if self._commit(library, [uid]):
+            return self.open(uid, created=True)
 
-    def open(self, uid, tab=None):
-        if self.owner and self.w.can_switch():
-            editor = self.w.ensure_script_editor()
-            if editor and editor.open_binding(self._binding(self.owner, uid)):
-                if tab and not editor.runner.running:
-                    editor.display_saved(editor.binding.result)
-                    editor.tabs.setCurrentWidget(getattr(editor, tab))
-                editor.present()
+    def open(self, uid, tab=None, *, created=False):
+        owner = self.owner or (self.active_editor and self.context(self.active_editor))
+        if not owner or not self.w.can_switch() or uid not in _document(owner).scripts.items:
+            return
+        editor = next((e for e in self.editors_for(owner) if e.binding.uid == uid), None)
+        if editor is None:
+            editor = self._make_editor()
+            if not editor:
+                return
+            binding = self._binding(owner, uid)
+            if created:
+                editor.policy.registered(binding)
+            editor.open_binding(binding)
+            self.adopt(editor)
+        self.show(editor, output=tab == "output")
+        return editor
 
-    def insert_reference(self, key, action="reference"):
-        editor = self.w.ensure_script_editor()
-        if not editor or editor.runner.running or editor.code.isReadOnly():
+    def candidates(self, owner):
+        return [e for e in self.editors() if self.context(e) is owner and not e.code.isReadOnly()
+                and not e.runner.running]
+
+    def insert_reference(self, key, action="reference", *, editor=None):
+        owner = self.context(editor) if editor else self.owner
+        if not owner or not self.w.can_switch():
             return
-        if editor.binding and editor.binding.owner is not self.owner:
-            self._warn("Choose an element from the script's document in References.")
-            return
-        editor.present()
-        editor.references.choose(key, action=action)
+        candidates = self.candidates(owner)
+        if editor is None and len(candidates) > 1:
+            names = [self.w.workspace.windows[e.page_key].windowTitle() for e in candidates]
+            name, ok = QInputDialog.getItem(self.w, "Python Reference", "Insert into", names, 0, False)
+            if not ok:
+                return
+            editor = candidates[names.index(name)]
+        if editor is None:
+            editor = candidates[0] if candidates else self.new_temporary(owner)
+        if editor and editor in self.candidates(owner):
+            self.show(editor)
+            editor.references.choose(key, action=action)
 
     def _commit(self, library, select=()):
         try:
@@ -393,10 +426,10 @@ class ScriptController:
         ids = [k[1] for k in keys]
         library = _document(self.owner).scripts
         entries = list(library.branch(ids))
-        if self.pending_owner() is self.owner:
-            b = self.editor.binding
+        for editor in self.pending(self.owner):
+            b = editor.binding
             if any(e.uid in (b.uid, b.parent[1]) for e in entries):
-                if not self.editor.resolve_changes():
+                if not editor.resolve_changes():
                     return
                 library = _document(self.owner).scripts
                 entries = list(library.branch(ids))

@@ -50,8 +50,10 @@ def tree(request):
         library.move([key[1] for key in keys], parent, before)
         library.validate({ROOT, anchor})
 
-    commands = SimpleNamespace(can_edit=lambda: True, move=move)
-    refresh_rows(SimpleNamespace(scripts=commands), view, view.rows, SimpleNamespace(scripts=library))
+    doc = SimpleNamespace(scripts=library)
+    commands = SimpleNamespace(can_edit=lambda: True, move=move, owner=doc,
+                               editors=lambda: (), candidates=lambda owner: ())
+    refresh_rows(SimpleNamespace(scripts=commands), view, view.rows, doc)
     view.expandAll()
     view.show()
     app.processEvents()

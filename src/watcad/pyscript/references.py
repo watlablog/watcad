@@ -127,8 +127,7 @@ class References(QWidget):
 
     def context(self):
         editor = self.editor
-        return editor.binding.owner if editor.binding else getattr(
-            editor.window_owner.manager, "active_document", None)
+        return editor.binding.owner if editor.binding else editor.temp_owner
 
     def refresh(self, records=None):
         """Pin temporary references to their originating document across tab changes."""

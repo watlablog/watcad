@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QMenu, QToolBar, QToolButton, QWidget, QSizePolicy
 from .assemblyicons import icon
 from .assemblyui import AssemblyControls
 from .product import ProductHistory
+from .pyscript.tree import icon as script_icon
 from .sim.controls import SimulationTools, sim_icon
 
 
@@ -54,26 +55,30 @@ class Workbenches:
         document = w.manager.active_document
         product = isinstance(document, ProductHistory)
         simulation = document is not None and document is not w.history
-        active = "Simulation" if simulation else "Assembly Design" if product else "Part Design"
+        scripting = w.scripts.active_editor is not None
+        active = ("Python Script" if scripting else "Simulation" if simulation
+                  else "Assembly Design" if product else "Part Design")
         part = active == "Part Design"
         if self.current != active:
             self.current = active
             for action in self.insert.actions():
                 self.insert.removeAction(action)
-            self.insert.addActions([self.add_child, self.insert_component] if product
-                                   else w.simulation_tools.insert if simulation else self.part_actions)
-            self.insert.addActions(w.scripts.actions)
+            self.insert.menuAction().setVisible(not scripting)
+            if not scripting:
+                self.insert.addActions([self.add_child, self.insert_component] if product
+                                       else w.simulation_tools.insert if simulation else self.part_actions)
+                self.insert.addActions(w.scripts.actions)
             w.simulation_tools.set_visible(bool(simulation))
             w.part_toolbar.setVisible(part)
             w.appearance.toolbar.setVisible(part)
             w.assembly.set_active(product)
             self.update_action.setVisible(product)
-            w.material_action.setVisible(part)
+            w.material_action.setVisible(part or scripting)
             for action in w.measure_actions.values():
-                action.setVisible(part)
+                action.setVisible(part or scripting)
         if w.state != "Sketcher":
             w.workbench.setText(f"  {active}  ")
-        self.button.setIcon(sim_icon(active) if simulation else icon(active))
+        self.button.setIcon(script_icon("script") if scripting else sim_icon(active) if simulation else icon(active))
         self.button.setToolTip(active)
         self.button.setAccessibleName(active)
         for kind, action in self.actions.items():

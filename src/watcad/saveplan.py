@@ -103,21 +103,21 @@ class DocumentGraph:
         queue = []
         for ws in documents:
             tab = ws.simulation
-            pending = getattr(ws, "pending_script", None)
+            pending = getattr(ws, "pending_scripts", ())
             if tab and tab.missing:
                 source = tab.doc.source
                 key = (source["document_id"], str(tab.missing_path))
                 graph.entries.setdefault(key, Document(key, "Part", source["name"], None))
                 sim = graph.add_sim(tab.doc, key, tab=ws.key)
                 graph.entries[sim].requires_relink = True
-                graph.entries[sim].pending_script = pending is tab.doc
+                graph.entries[sim].pending_script = any(owner is tab.doc for owner in pending)
                 continue
             view = camera(ws)
             key = graph.add(ws.history, view, ws.key)
-            graph.entries[key].pending_script = pending is ws.history
+            graph.entries[key].pending_script = any(owner is ws.history for owner in pending)
             if tab:
                 sim = graph.add_sim(tab.doc, key, view, ws.key)
-                graph.entries[sim].pending_script = pending is tab.doc
+                graph.entries[sim].pending_script = any(owner is tab.doc for owner in pending)
             if hasattr(ws, "catalog"):
                 queue.append(key)
                 catalogs[key] = ws.catalog

@@ -198,8 +198,8 @@ class ProductTree(SpecificationTree):
         if not self.ws.window.can_switch():
             return
         kind, ident = self._key(row)
-        if kind in ("script_output", "script_plots", "script_values"):
-            return self.ws.window.scripts.open(ident, kind.removeprefix("script_"))
+        if kind == "script_output":
+            return self.ws.window.scripts.open(ident, "output")
         if kind == "script":
             self.ws.window.scripts.open(ident)
         elif kind == "folder":

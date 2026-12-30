@@ -14,9 +14,11 @@
 
 1. WATCAD を起動し、**Help → Samples** を開きます。
 2. **Analysis** の **Cantilever Bending** をクリックします。サンプルの独立したコピーが開きます。
-3. Simulation ツリーの **Python Scripts → Beam Deflection Comparison** 配下にある **Plots** をダブルクリックします。エディタに保存済みの図が開きます。
-4. エディタの **Values** タブをクリックします。各ケースに理論値、FEM 値、差の 3 行があります。
-5. **Output** で力の向きとヤング率を確認します。SS400 の例ではヤング率が 205,000 MPa、荷重は Z 軸の負方向です。
+3. Simulation ツリーの **Python Scripts → Beam Deflection Comparison** の下にある **Python Output** をダブルクリックします。本体にスクリプトのタブが開き、**Output** の上段に保存済みのグラフが表示されます。
+4. 下段の **Values** を確認します。各ケースに理論値、FEM 値、差の 3 行があります。グラフを広く見るには、下段の右上にある **Collapse** を押します。ヘッダーだけが残り、同じ位置の **Show** で表に戻れます。
+5. 下段の **Console** をクリックし、力の向きとヤング率を確認します。SS400 の例ではヤング率が 205,000 MPa、荷重は Z 軸の負方向です。
+
+グラフの端が見切れたら、画面下部の <img src="../assets/icons/fit-all.png" alt="Fit All" width="24"> **Fit All** を押すと、軸や凡例を含むグラフ全体を表示できます。
 
 | 荷重の大きさ | 先端中央の Uz（FEM） | 梁理論 | 理論値に対する差の絶対値 |
 |---|---:|---:|---:|
@@ -27,9 +29,9 @@
 
 ### 同じグラフを作り直す
 
-1. **References** で `beam` が **PartBody**、`study_100` と `study_50` がそれぞれの解析ケースを指すことを確認します。ケースの行を選ぶと **Include Numerical Data** がオンです。
+1. 同じタブ内の **Editor** をクリックします。**References** で `beam` が **PartBody**、`study_100` と `study_50` がそれぞれの解析ケースを指すことを確認します。ケースの行を選ぶと **Include Numerical Data** がオンです。
 2. [コード全文](../../tools/beam_deflection_comparison.py) とエディタの内容を確認します。**Run** を押し、実行してよければ **Run Once** を選びます。Python は利用者の権限で動くので、信頼できるコードだけを実行してください。
-3. **Plots** と **Values** を開き、上の結果と比較します。**Environment Mismatch** は保存時と実行環境が異なるという表示です。今回の環境で実行に成功すると、その結果に更新されます。
+3. **Completed** が出たら **Output** をクリックし、グラフと **Values** を上の結果と比較します。**Environment Mismatch** は保存時と実行環境が異なるという表示です。今回の環境で実行に成功すると、その結果に更新されます。
 
 コードのこの部分で、梁の両端の中央を結ぶ線を作り、変位の Z 成分を読み取っています。
 
@@ -45,25 +47,26 @@ x, fem = data["distance_mm"], data["displacement_z"]
 
 完成例にスクリプトがある場合はこの節を飛ばせます。ここでは、[S01 の 100 N と 50 N のケース](analysis-cantilever.md#メッシュと計算) が両方とも **Up to date** になっているところから始めます。
 
-1. **File → Open** で自分の `.watSim` を開きます。**Simulation** を表示したまま **Tools → Python Script Editor** を選びます。
+1. **File → Open** で自分の `.watSim` を開きます。**Simulation** を表示したまま **Tools → Python Script Editor** を選び、**Document** が解析文書になっていることを確認します。
 2. **Import…** で [beam_deflection_comparison.py](../../tools/beam_deflection_comparison.py) を開きます。リポジトリを取得した場合は `tools` フォルダにあります。
 3. **References → Add Reference…** で **PartBody** を選び、**Python alias** に `beam` と入力します。
 4. **Add Reference…** で **Beam · 100 N** のケースを選び、別名を `study_100` にします。その行を選び、**Include Numerical Data** にチェックを入れます。
 5. **Beam · 50 N** も同じ手順で `study_50` として追加し、**Include Numerical Data** をオンにします。別名はコードの中で使うので、大文字・小文字も合わせます。
-6. **Run → Run Once** で結果を確認します。**Keep Results** をオンにして **Add to Tree…** を押します。
-7. 解析文書の最上段を配置先に選び、名前を `Beam Deflection Comparison` にして **OK** を押します。文書・入力・コード・参照設定が同じなら、いま作成した結果も登録されます。
-8. **File → Save** で保存し、開き直すときは `.watSim` を選びます。ツリーの **Plots** をダブルクリックし、再実行せず図が開くことを確認します。
+6. コードを確認し、**Run → Run Once** で実行します。**Completed** が出たら **Output** をクリックし、グラフと **Values** を確認します。
+7. **Editor** に戻り、**Keep Results** をオンにして **Add to Tree…** を押します。
+8. 解析文書の最上段を配置先に選び、名前を `Beam Deflection Comparison` にして **OK** を押します。入力を変えていなければ、直前の結果も一緒に登録されます。
+9. **Editor** で **File → Save** を選びます。保存した `.watSim` を開き直し、スクリプトの下の **Python Output** をダブルクリックすると、再実行せずに図を確認できます。
 
 > **参照が見つからないとき**　**Broken Reference** の行を選び、**Rebind…** で要素を選び直します。数値配列が必要というメッセージが出たら、2 つのケースそれぞれで **Include Numerical Data** を確認します。
 
 ## 高さを変えて再計算する
 
-1. 先ほどの組を残す場合は **File → Save As…** で部品と解析に別名を付けます。
+1. **Return to Document** を押して解析文書に戻ります。先ほどの組を残す場合は **File → Save As…** で部品と解析に別名を付けます。
 2. **Start → Part Design** を選び、**Pad.1** をダブルクリックします。**Length** を 10 から 20 mm に変更し、**OK** で確定します。
-3. **Start → Simulation** に戻ります。スクリプトの **Update Required** は、保存したグラフが高さ 10 mm のときの結果であることを示します。古い解析結果を使うコードはここで実行しても停止します。
+3. **Start → Simulation** に戻ります。スクリプトと **Python Output** の黄色い渦巻きは **Update Required** の印です。保存した図は高さ 10 mm のときの結果です。
 4. **Setup** で左端の固定と右端の荷重を確認し、**Compute → ALL → Mesh and Run** で両ケースを再計算します。
-5. 両ケースの **Up to date** を確認します。Python のグラフはまだ前回のままです。**Beam Deflection Comparison** をダブルクリックし、**Run → Run Once** を選びます。
-6. **Values** の先端変位を下表と比較し、**Plots** の図の寸法が **200 × 20 × 20 mm** に変わったことを確認します。
+5. 両ケースの **Up to date** を確認します。Python のグラフはまだ前回のままです。**Beam Deflection Comparison** をダブルクリックして **Editor** を開き、**Run** を押します。確認が出たら **Run Once** を選びます。
+6. **Output** を開き、図の寸法が **200 × 20 × 20 mm** に変わったことを確認します。下段の **Values** の先端変位を下表と比較します。
 
 | 高さの変更 | 2 ケースの計算 |
 |---|---|

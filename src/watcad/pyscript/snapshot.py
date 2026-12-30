@@ -151,6 +151,12 @@ class Snapshot:
             return "Not Executed"
         try:
             meta = json.loads(saved.metadata)
+            # The reference configuration is part of the script. A different
+            # alias or data scope can change what the worker may access even
+            # when the old value fingerprint still happens to match.
+            if "bindings" in meta and meta["bindings"] != [
+                    [r.alias, r.key, r.numerical] for r in self.references]:
+                return "Update Required"
             if (meta["source"] != digest(source)
                     or meta["fingerprint"] != self.fingerprint(meta["reads"])):
                 return "Update Required"
