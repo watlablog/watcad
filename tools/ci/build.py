@@ -22,7 +22,7 @@ TESTS = (
     "native_portability", "geometry", "partfile", "solid_native", "multibody_native",
     "dressup_native", "boolean_native", "variable_pattern", "references", "partcodec",
     "session", "rebuild_references", "productfile", "storage_io", "ci_compatibility",
-    "ci_run_status", "ci_wheel", "ci_candidate",
+    "ci_run_status", "ci_wheel", "ci_candidate", "ci_build",
 )
 
 
@@ -39,11 +39,12 @@ def msvc():
     if shutil.which("cl") and os.environ.get("VSCMD_ARG_TGT_ARCH") == "x64":
         return
     vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
-    installation = output(vswhere, "-latest", "-version", "[17.0,18.0)", "-products", "*", "-requires",
+    # windows-2025 runs VS 2026 (18.x). VS 2022 (17.x) is still supported locally.
+    installation = output(vswhere, "-latest", "-version", "[17.0,19.0)", "-products", "*", "-requires",
                           "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath")
     script = Path(installation) / "Common7/Tools/VsDevCmd.bat"
-    if not script.is_file():
-        raise RuntimeError("MSVC x64 developer tools not found")
+    if not installation or not script.is_file():
+        raise RuntimeError("Install the MSVC x64 developer tools for Visual Studio 2022 or 2026.")
     # Environment changes are restricted to this build and its children.
     command = f'call "{script}" -no_logo -arch=x64 -host_arch=x64 >nul && set'
     values = subprocess.check_output(f'cmd.exe /d /u /s /c "{command}"', encoding="utf-16-le")
@@ -51,6 +52,8 @@ def msvc():
         key, sep, value = line.partition("=")
         if key and sep:
             os.environ[key] = value
+    if os.environ.get("VSCMD_ARG_TGT_ARCH") != "x64" or not shutil.which("cl"):
+        raise RuntimeError("VsDevCmd did not activate the MSVC x64 toolchain.")
 
 
 def prepare(host):
@@ -156,7 +159,9 @@ def package_candidate(work, wheel, info, tests):
     (dest / "EXPERIMENTAL.txt").write_text(
         "Experimental WATCAD verification wheel for CPython 3.12 on this runner platform only.\n"
         "Not a release. Use a disposable environment and copies of test files.\n", encoding="utf-8")
-    checksums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(dest.iterdir())]
+    # WindowsPath ordering folds case. Keep the same filename order on all hosts.
+    checksums = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
+                 for p in sorted(dest.iterdir(), key=lambda path: path.name)]
     (dest / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8", newline="\n")
 
 

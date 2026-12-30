@@ -39,7 +39,7 @@ Phase 1 の後、Linux と Windows の単独ビルドは並行して切り分け
 |---|---|---|
 | macOS arm64　`macos-15` | Xcode と Apple Clang。CI の基準は Xcode 16.4。Rosetta を通さない | `.so` と `.dylib`、`@loader_path`、`otool` |
 | Linux x86_64　`ubuntu-24.04` | GCC 13（`gcc-13`・`g++-13`）、binutils | `.so`、`$ORIGIN`、`readelf` |
-| Windows x64　`windows-2025` | Visual Studio 2022 の C++ によるデスクトップ開発、MSVC x64、Windows SDK、Ninja。実行には対応する VC ランタイム | `.pyd` と同じ場所の `SM_API.dll`・`SMLib.dll`、`dumpbin` |
+| Windows x64　`windows-2025` | Visual Studio 2022 または 2026 の C++ によるデスクトップ開発、MSVC x64、Windows SDK、Ninja。実行には対応する VC ランタイム | `.pyd` と同じ場所の `SM_API.dll`・`SMLib.dll`、`dumpbin` |
 
 CI は Ninja と uv 0.12.5 を使います。Ubuntu 24.04 は最初の GCC 13 環境に絞って検証するために選びました。生成する `linux_x86_64` Wheel の対象は検証した環境です。Ubuntu 22.04、他のディストリビューション、manylinux 互換性、Intel Mac、Linux・Windows の ARM 版は未検証です。
 
