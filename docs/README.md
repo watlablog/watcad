@@ -17,6 +17,7 @@
 - [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
 - [Python と AI で作図する](#python-と-ai-で作図する)
 - [Python で技術計算とグラフ作成を試す](manual/python-scripts.md) · [コードを文書のツリーに保存する](manual/python-scripts.md#文書のツリーに保存する)
+- [Python で梁の解析結果と理論値を比較する](tutorials/python-cantilever.md)
 
 ## 初めて使う
 

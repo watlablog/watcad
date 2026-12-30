@@ -655,10 +655,17 @@ class SpecificationTree(QTreeWidget):
                         or (key[0] == "body" and key[1] != 0
                             and self._key(row.parent()) == ("part", None)))
 
+    def _python_target(self, row):
+        editor = getattr(self.script_commands, "editor", None)
+        if editor and editor.isVisible() and not editor.code.isReadOnly() and self.script_commands.can_edit():
+            from .pyscript.references import record_key
+            return record_key(self._key(row))
+
     def mousePressEvent(self, event):
         # Preserve the normal range-selection gesture on all other rows.
         item = self.itemAt(event.position().toPoint())
-        self.setDragEnabled(bool(self._draggable(item) and event.button() == Qt.MouseButton.LeftButton))
+        self.setDragEnabled(bool((self._draggable(item) or self._python_target(item))
+                                 and event.button() == Qt.MouseButton.LeftButton))
         super().mousePressEvent(event)
 
     def _drag_roots(self):
@@ -690,14 +697,24 @@ class SpecificationTree(QTreeWidget):
         if not supported_actions & Qt.DropAction.MoveAction:
             return
         keys = self._drag_roots()
-        if not keys or (not self._script_row(keys[0]) and not (
-                callable(self.can_move_sets) and callable(self.move_sets))):
+        moving = keys and (self._script_row(keys[0]) or (
+            callable(self.can_move_sets) and callable(self.move_sets)))
+        items = self.selectedItems()
+        target = self._python_target(items[0]) if len(items) == 1 else None
+        if not moving and not target:
             return
         drag = QDrag(self)
         mime = QMimeData()
-        mime.setData(self._SET_MIME, b"1")
+        if target:
+            mime.setData("application/x-watcad-python-reference", target.encode())
+        if moving:
+            mime.setData(self._SET_MIME, b"1")
         drag.setMimeData(mime)
         drag.setPixmap(self.selectedItems()[0].icon(0).pixmap(28, 28))
+        if not moving:
+            drag.exec(Qt.DropAction.CopyAction)
+            drag.deleteLater()
+            return
         self._moving_sets = keys
         # During an internal drag the blank area below the last row is a
         # destination too. Normally it belongs to the 3D viewport.
@@ -705,7 +722,10 @@ class SpecificationTree(QTreeWidget):
         # Outside this gesture .watPart drops pass through to the main window.
         self.setAcceptDrops(True)
         try:
-            drag.exec(Qt.DropAction.MoveAction)
+            actions = Qt.DropAction.MoveAction
+            if target:
+                actions |= Qt.DropAction.CopyAction
+            drag.exec(actions)
         finally:
             self._drag_scroll.stop()
             self._moving_sets = []

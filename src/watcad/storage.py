@@ -15,7 +15,7 @@ from uuid import UUID
 
 from .pyscript import library
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -53,7 +53,8 @@ _SCHEMA_V5 = (*_SCHEMA_V2,
     "REFERENCES code_versions(scope,source_id,version)) STRICT",
 )
 _SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, 4: _SCHEMA_V2,
-            **dict.fromkeys(range(5, 12), _SCHEMA_V5), 12: (*_SCHEMA_V5, *library.SCHEMA)}
+            **dict.fromkeys(range(5, 12), _SCHEMA_V5),
+            12: _SCHEMA_V5 + library.LEGACY_SCHEMA, 13: _SCHEMA_V5 + library.SCHEMA}
 
 
 class StorageError(ValueError):
@@ -279,7 +280,7 @@ def _serialize(record):
             if version >= 2:
                 db.executemany("INSERT INTO solids VALUES (?, ?)", record["solids"].items())
             if version >= 12:
-                library.write(db, record["scripts"])
+                library.write(db, record["scripts"], extended=version >= 13)
             doc = record["document"]
             extra = {k: v for k, v in doc.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -353,7 +354,7 @@ def _deserialize(image):
         if version >= 5:
             _read_code(db, record["model"])
         if version >= 12:
-            record["scripts"] = library.read(db)
+            record["scripts"] = library.read(db, extended=version >= 13)
         _check_record(record, file_version=version)
         return record
 

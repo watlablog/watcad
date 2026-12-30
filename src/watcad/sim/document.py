@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import numpy as np
 
 from .. import materials
+from ..pyscript import records
 from ..pyscript.library import ScriptLibrary, owners
 from . import specification as spec
 from .part import Part, changed, face_key
@@ -303,10 +304,31 @@ class SimulationDocument:
     def spec(self, uid):
         return _lookup(self.specs, uid)
 
-    def _copy_scripts(self, source, target, *kinds):
+    def redirect_script_source(self, new_id):
+        """An intentional Part fork applies to all undo states, never to an arbitrary Relink."""
+        old_id = self.source.get("document_id")
+        if not old_id or old_id == new_id:
+            return
+        ids = {old_id: new_id}
+
+        def redirect(state):
+            return (*state[:3], records.redirect(state[3], ids), state[4])
+
+        # Staging uses a shallow copy of the document. Replace, never mutate,
+        # libraries and stacks shared with the live tab.
+        self.scripts = records.redirect(self.scripts, ids)
+        self._current = redirect(self._current)
+        self._saved = redirect(self._saved)
+        self._undo = [redirect(s) for s in self._undo]
+        self._redo = [redirect(s) for s in self._redo]
+
+    def _copy_scripts(self, source, target, *kinds, members=None):
         if source and self.scripts:
             mapping = {(kind, source): (kind, target) for kind in kinds}
-            self.scripts.import_from(self.scripts.subset(set(mapping)), mapping)
+            keys = {f"{k}:{source}": f"{k}:{target}" for k in kinds}
+            keys.update(members or {})
+            self.scripts.import_from(self.scripts.subset(set(mapping)), mapping,
+                                     remap=lambda ref: records.remap(ref, keys))
 
     def _new_mesh(self, settings, name=None, *, copy_id=None):
         spec.validate(settings)
@@ -384,17 +406,22 @@ class SimulationDocument:
         return "Not Generated"
 
     def add_case(self, copy_id=None):
+        members = {}
         if copy_id is None:
             case = dict(material="from_part", restraints=[], loads=[], evaluations=[])
             self._link(case, self.specs[0] if self.specs else self._new_mesh(spec.defaults(self.part)))
         else:
             case = deepcopy(_lookup(self.cases, copy_id))
-            for item in case["restraints"] + case["loads"] + case["evaluations"]:
-                item["id"] = str(uuid4())
+            for section in ("restraints", "loads", "evaluations"):
+                for item in case[section]:
+                    kind = item["type"] if section == "evaluations" else section[:-1]
+                    old = item["id"]
+                    item["id"] = str(uuid4())
+                    members[f"{kind}:{old}"] = f"{kind}:{item['id']}"
         case.update(id=str(uuid4()), name=_name(self.cases, "Static Analysis"))
         self.cases.append(case)
         self.active_id = case["id"]
-        self._copy_scripts(copy_id, case["id"], "case", "results")
+        self._copy_scripts(copy_id, case["id"], "case", "results", members=members)
         self.commit()
         return case
 

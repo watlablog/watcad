@@ -70,6 +70,7 @@ def _size(text):
 
 
 class ScriptCode(NumberedEditor):
+    referenceDropped = Signal(str)
     externalInput = Signal()
     inputRejected = Signal(str)
 
@@ -105,6 +106,32 @@ class ScriptCode(NumberedEditor):
             return True
         self.inputRejected.emit("The edited script would exceed 1 MiB.")
         return False
+
+    def _reference_drag(self, event):
+        mime = "application/x-watcad-python-reference"
+        source = event.source()
+        commands = getattr(source, "script_commands", None)
+        if (not self.isReadOnly() and event.mimeData().hasFormat(mime) and commands
+                and commands.owner and commands.editor is self.window()
+                and commands.widgets(commands.owner)[0] is source):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            return bytes(event.mimeData().data(mime)).decode()
+
+    def dragEnterEvent(self, event):
+        if not self._reference_drag(event):
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if not self._reference_drag(event):
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        if key := self._reference_drag(event):
+            self.setTextCursor(self.cursorForPosition(event.position().toPoint()))
+            self.referenceDropped.emit(key)
+        else:
+            super().dropEvent(event)
 
     def insertFromMimeData(self, source):
         if self.isReadOnly() or not source.hasText():

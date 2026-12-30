@@ -20,7 +20,7 @@ from .storage import (APPLICATION_ID, MAX_BYTES, FileStamp, StorageError, _check
 from .viewdata import VIEW_MODES
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _FIELDS = ("kind", "document_id", "model_revision", "save_revision", "name", "created_at", "updated_at")
 _SECTIONS = ("metadata", "model", "view_state")
 _SCHEMA = (
@@ -32,7 +32,7 @@ _SCHEMA = (
     "CREATE TABLE operations (position INTEGER PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, "
     "payload TEXT NOT NULL) STRICT",
 )
-_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA + library.SCHEMA}
+_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA + library.LEGACY_SCHEMA, 3: _SCHEMA + library.SCHEMA}
 
 
 @contextmanager
@@ -144,7 +144,7 @@ def _serialize(record):
             for sql in _SCHEMAS[version]:
                 db.execute(sql)
             if version >= 2:
-                library.write(db, record["scripts"])
+                library.write(db, record["scripts"], extended=version >= 3)
             extra = {k: v for k, v in head.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1,?,?,?,?,?,?,?,?)",
                        (*(head[k] for k in _FIELDS), _encode(extra)))
@@ -195,7 +195,7 @@ def _read(path):
         if record["metadata"]["schema_version"] != version:
             raise StorageError("The Product schema version is inconsistent.")
         if version >= 2:
-            record["scripts"] = library.read(db)
+            record["scripts"] = library.read(db, extended=version >= 3)
         record["references"] = {
             key: dict(document_id=uid, relative_path=relative, model_revision=revision)
             for key, uid, relative, revision in db.execute('SELECT * FROM "references"')}
@@ -249,7 +249,7 @@ def prepare_candidate(history, path, view_state):
         view = dict(active_id=history.active_id, camera={}, style="edges")
         view.update(view_state or {})
         record = dict(document=header,
-                      metadata=dict(schema_version=SCHEMA_VERSION if doc.scripts else 1,
+                      metadata=dict(schema_version=SCHEMA_VERSION if doc.scripts.extended else 2 if doc.scripts else 1,
                                     api_version=1, app_version=__version__,
                                     units="mm", coordinates="right-handed", angles="degrees"),
                       model=dict(nodes=doc.nodes, constraints=doc.constraints, applied=doc.applied, pending=doc.pending),

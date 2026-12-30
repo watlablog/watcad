@@ -3,15 +3,19 @@
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from hashlib import sha256
 from uuid import UUID, uuid4
 
+from . import persistence, records
+from .records import Reference, SavedResult
 from .security import MAX_SOURCE_BYTES
 
 ROOT = ("root", None)
 _MAX_ENTRIES = 10000
 _MAX_DEPTH = 64
 _MAX_BYTES = 64 * 1024 * 1024
+_UNCHANGED = object()
 
 
 def owners(doc):
@@ -66,6 +70,9 @@ class Entry:
     created_at: str = ""
     updated_at: str = ""
     digest: str = ""
+    references: tuple[Reference, ...] = ()
+    keep_results: bool = False
+    result: SavedResult | None = None
 
 
 @dataclass
@@ -74,6 +81,11 @@ class ScriptLibrary:
 
     def __bool__(self):
         return bool(self.items)
+
+    @property
+    def extended(self):
+        """Use the previous file format for scripts containing only code."""
+        return any(e.references or e.keep_results for e in self.items.values())
 
     def __deepcopy__(self, memo):
         # Strings and immutable entries may be shared across undo states.
@@ -103,7 +115,8 @@ class ScriptLibrary:
                 return candidate
             i += 1
 
-    def _add(self, kind, parent, name, source="", description=""):
+    def _add(self, kind, parent, name, source="", description="", *,
+             references=(), keep_results=False, result=None):
         if parent[0] == "folder":
             self._folder(parent[1])
         if kind == "script" and parent[0] != "folder":
@@ -111,17 +124,23 @@ class ScriptLibrary:
         _check_text(description, 16384)
         name = self.unique(parent, _name(name.strip()))
         uid, now = str(uuid4()), _now()
-        self.items[uid] = Entry(uid, kind, parent, len(self.children(parent)), name, description,
-                                source, 1, now, now, _digest(source) if kind == "script" else "")
+        entry = Entry(uid, kind, parent, len(self.children(parent)), name, description,
+                      source, 1, now, now, _digest(source) if kind == "script" else "",
+                      references, keep_results, result)
+        persistence.validate(entry)
+        self.items[uid] = entry
         return uid
 
     def add_folder(self, parent=ROOT, name="Python Scripts"):
         return self._add("folder", parent, name)
 
-    def add_script(self, folder_id, name, source, description=""):
-        return self._add("script", ("folder", folder_id), name, source, description)
+    def add_script(self, folder_id, name, source, description="", *,
+                   references=(), keep_results=False, result=None):
+        return self._add("script", ("folder", folder_id), name, source, description,
+                         references=references, keep_results=keep_results, result=result)
 
-    def edit(self, uid, *, name=None, source=None, description=None):
+    def edit(self, uid, *, name=None, source=None, description=None, references=None,
+             keep_results=None, result=_UNCHANGED):
         old = self.items[uid]
         new = old
         if name is not None:
@@ -135,7 +154,16 @@ class ScriptLibrary:
         if source is not None and source != old.source:
             if old.kind != "script":
                 raise ValueError("A folder cannot contain source text.")
-            new = replace(new, source=source, revision=old.revision + 1, digest=_digest(source))
+            new = replace(new, source=source, digest=_digest(source))
+        if references is not None:
+            new = replace(new, references=references)
+        if keep_results is not None:
+            new = replace(new, keep_results=keep_results, result=new.result if keep_results else None)
+        if result is not _UNCHANGED:
+            new = replace(new, result=result)
+        if new.source != old.source or new.references != old.references:
+            new = replace(new, revision=old.revision + 1)
+        persistence.validate(new)
         if new != old:
             self.items[uid] = replace(new, updated_at=_now())
 
@@ -211,28 +239,34 @@ class ScriptLibrary:
         roots = [e.uid for e in self.items.values() if e.parent in anchors]
         return ScriptLibrary({e.uid: e for e in self.branch(roots)})
 
-    def paste(self, entries, parent):
+    def paste(self, entries, parent, *, remap=None):
         """Copy a preordered forest from the in-app clipboard. No trust is transferred."""
         mapping, added = {}, []
         for entry in entries:
             folder = mapping.get(entry.parent)
             destination = ("folder", folder) if folder else parent
-            uid = self._add(entry.kind, destination, entry.name, entry.source, entry.description)
+            refs = tuple(map(remap, entry.references)) if remap else entry.references
+            uid = self._add(entry.kind, destination, entry.name, entry.source, entry.description,
+                            references=refs, keep_results=entry.keep_results)
             if entry.kind == "folder":
                 mapping["folder", entry.uid] = uid
             if not folder:
                 added.append(uid)
         return added
 
-    def import_from(self, other_library, mapping):
+    def import_from(self, other_library, mapping, *, remap=None):
         if other_library:
+            if remap is None:
+                keys = {f"{s}:{i}": f"{d}:{j}" for (s, i), (d, j) in mapping.items()}
+                remap = partial(records.remap, mapping=keys)
             for src, dst in mapping.items():
                 ids = [e.uid for e in other_library.children(src)]
                 if ids:
-                    self.paste(other_library.branch(ids), dst)
+                    self.paste(other_library.branch(ids), dst, remap=remap)
 
     def validate(self, valid=None):
         total = 0
+        budget = persistence.Budget()
         if len(self.items) > _MAX_ENTRIES:
             raise ValueError("Too many Python script entries.")
         for uid, e in self.items.items():
@@ -247,6 +281,7 @@ class ScriptLibrary:
             total += _text_bytes(e)
             if total > _MAX_BYTES:
                 raise ValueError("The Python Scripts collection is too large.")
+            persistence.validate(e, budget)
             for stamp in (e.created_at, e.updated_at):
                 if not isinstance(stamp, str) or len(stamp) > 64 or datetime.fromisoformat(stamp).tzinfo is None:
                     raise ValueError("Invalid Python script date.")
@@ -271,32 +306,51 @@ class ScriptLibrary:
 
 
 # STRICT ANY preserves Part integer IDs, Product / Simulation UUIDs and a NULL root.
-SCHEMA = (
+_FOLDERS = (
     "CREATE TABLE python_folders (uid TEXT PRIMARY KEY, parent_kind TEXT NOT NULL, parent_id ANY, "
     "position INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, "
-    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT",
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT"
+)
+_SCRIPTS = (
     "CREATE TABLE python_scripts (uid TEXT PRIMARY KEY, folder_id TEXT NOT NULL REFERENCES python_folders(uid), "
     "position INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, source TEXT NOT NULL, "
-    "revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, digest TEXT NOT NULL) STRICT",
+    "revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, digest TEXT NOT NULL"
+)
+LEGACY_SCHEMA = (_FOLDERS, _SCRIPTS + ") STRICT")
+SCHEMA = (
+    _FOLDERS,
+    _SCRIPTS + ", keep_results INTEGER NOT NULL CHECK(keep_results IN (0,1)), "
+    "ref_count INTEGER NOT NULL, has_result INTEGER NOT NULL CHECK(has_result IN (0,1))) STRICT",
+    *persistence.SCHEMA,
 )
 
 
-def write(db, scripts):
+def write(db, scripts, *, extended=True):
     scripts.validate()
+    if not extended and scripts.extended:
+        raise ValueError("This document needs the current Python Scripts format.")
     for e in scripts.items.values():
         if e.kind == "folder":
             db.execute("INSERT INTO python_folders VALUES (?,?,?,?,?,?,?,?)",
                        (e.uid, *e.parent, e.position, e.name, e.description, e.created_at, e.updated_at))
     for e in scripts.items.values():
         if e.kind == "script":
-            db.execute("INSERT INTO python_scripts VALUES (?,?,?,?,?,?,?,?,?,?)",
-                       (e.uid, e.parent[1], e.position, e.name, e.description, e.source, e.revision,
-                        e.created_at, e.updated_at, e.digest))
+            row = (e.uid, e.parent[1], e.position, e.name, e.description, e.source, e.revision,
+                   e.created_at, e.updated_at, e.digest)
+            if extended:
+                db.execute("INSERT INTO python_scripts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (*row, e.keep_results, len(e.references), e.result is not None))
+                persistence.write(db, e)
+            else:
+                db.execute("INSERT INTO python_scripts VALUES (?,?,?,?,?,?,?,?,?,?)", row)
 
 
-def read(db):
+def read(db, *, extended=True):
     library = ScriptLibrary()
     size = 0
+    budget = persistence.Budget()
+    if extended and db.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("Orphaned Python script data.")
     for kind, table in (("folder", "python_folders"), ("script", "python_scripts")):
         for row in db.execute(f"SELECT * FROM {table}"):
             uid = row[0]
@@ -309,7 +363,8 @@ def read(db):
                     raise ValueError("Invalid Python Scripts anchor.")
                 e = Entry(uid, kind, (p, key), pos, name, description, created_at=created, updated_at=updated)
             else:
-                e = Entry(uid, kind, ("folder", row[1]), *row[2:])
+                extras = persistence.read(db, uid, budget, *row[10:]) if extended else ()
+                e = Entry(uid, kind, ("folder", row[1]), *row[2:10], *extras)
             if (len(uid) != 36 or len(e.digest) > 64 or len(e.created_at) > 64 or len(e.updated_at) > 64
                     or e.kind == "script" and len(e.parent[1]) != 36):
                 raise ValueError("Invalid Python script metadata.")

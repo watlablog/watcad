@@ -190,7 +190,7 @@ class PartTree(QObject):
 
         self._body_order.clear()
         expanded = {key: item.isExpanded() for key, item in w.items.items()
-                    if key[0] in ("feature", "body", "measures", "group", "folder")}
+                    if key[0] in ("feature", "body", "measures", "group", "folder", "script")}
         with QSignalBlocker(self.tree):
             self.tree.set_linked(())
             self.tree.clear()

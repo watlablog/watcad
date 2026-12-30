@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from .records import SavedResult
+
 
 @dataclass
 class Binding:
@@ -15,6 +17,9 @@ class Binding:
     source: str = ""
     location: str = ""
     editable: bool = True
+    references: tuple = ()
+    keep_results: bool = False
+    result: SavedResult | None = None
 
     @property
     def path(self):

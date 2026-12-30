@@ -1,5 +1,6 @@
 """One modeless, application-owned editor independent of the CAD command path."""
 
+import json
 from pathlib import Path
 import sys
 from time import monotonic
@@ -10,13 +11,15 @@ from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyle, QTabWidget,
-    QToolButton, QVBoxLayout, QWidget,
+    QToolButton, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
 )
 
 from .code import FindBar, ScriptCode
 from .environment import WorkingFolder, environment_text, read_script
 from .output import Output
 from .plots import PlotViewer
+from .references import References
+from .snapshot import Snapshot, plot_bytes, plot_images
 from .runner import ScriptRunner
 from .security import MAX_SOURCE_BYTES, RunPolicy
 
@@ -49,12 +52,18 @@ class ScriptEditor(QDialog):
     def __init__(self, window):
         super().__init__(window, Qt.Window)
         self.setAttribute(Qt.WA_QuitOnClose, False)
-        self.resize(870, 680)
+        self.resize(1080, 740)
         self.window_owner = window
         self.folders = WorkingFolder()
         self.policy = RunPolicy()
         self.binding = None
         self._was_pending = False
+        self.last_success = self.deferred = None
+        self._last_owner = self._run_owner = None
+        self._snapshot = Snapshot()
+        self._selected_run = False
+        self._busy_retry = QTimer(self, interval=400)
+        self._busy_retry.timeout.connect(self._retry_retain)
         self._manual_folders = WeakKeyDictionary()
         self._temporary_manual = None
         self.source_path = None
@@ -74,8 +83,14 @@ class ScriptEditor(QDialog):
         self.code.document().modificationChanged.connect(self._title)
         self.code.externalInput.connect(self.policy.mark_external)
         self.code.inputRejected.connect(self._warning)
+        self.code.referenceDropped.connect(lambda key: self.window_owner.scripts.insert_reference(key))
         self.code.selectionChanged.connect(self._buttons)
         self.code.textChanged.connect(self._buttons)
+        self.code.textChanged.connect(self._freshness)
+        self.keep.toggled.connect(self._buttons)
+        self.references.changed.connect(self._buttons)
+        self.references.changed.connect(self._freshness)
+        self.references.changed.connect(self._references_changed)
         self._title()
         self._buttons()
         self.refresh_folder()
@@ -92,6 +107,9 @@ class ScriptEditor(QDialog):
         self.add_button = _button(controls, "Add to Tree…", self.add_to_tree)
         self.apply_button = _button(controls, "Apply", self.apply)
         self.apply_button.setToolTip("Update the script in its document without running it")
+        self.keep = QCheckBox("Keep Results")
+        self.keep.setToolTip("Save the latest successful full run with this script, including output and figures")
+        controls.addWidget(self.keep)
         controls.addStretch()
         self.run_button = _button(controls, "Run", self.run, QStyle.SP_MediaPlay)
         self.run_button.setToolTip("Run the entire script (F5)")
@@ -139,7 +157,13 @@ class ScriptEditor(QDialog):
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         layout.addWidget(split, 1)
-        split.addWidget(self.code)
+        top = QSplitter(Qt.Horizontal)
+        self.references = References(self)
+        top.addWidget(self.references)
+        top.addWidget(self.code)
+        top.setSizes([260, 730])
+        top.setCollapsible(1, False)
+        split.addWidget(top)
         self.tabs = QTabWidget()
         split.addWidget(self.tabs)
         split.setSizes([340, 225])
@@ -150,6 +174,12 @@ class ScriptEditor(QDialog):
         self.environment.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.tabs.addTab(self.output, "Output")
         self.tabs.addTab(self.plots, "Plots")
+        self.values = QTableWidget(0, 3)
+        self.values.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.values.setHorizontalHeaderLabels(["Name", "Value", "Unit"])
+        self.values.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.values.setColumnWidth(1, 180)
+        self.tabs.addTab(self.values, "Values")
         self.tabs.addTab(self.environment, "Environment")
         clear = QToolButton()
         clear.setText("Clear Output")
@@ -160,6 +190,8 @@ class ScriptEditor(QDialog):
         layout.addLayout(footer)
         self.status = QLabel("Idle")
         footer.addWidget(self.status)
+        self.freshness = QLabel()
+        footer.addWidget(self.freshness)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setFixedWidth(84)
@@ -242,6 +274,9 @@ class ScriptEditor(QDialog):
             return False
         # Several tab labels and Save Management can ask about the same
         # buffer. Avoid materializing its entire text once per document.
+        if self.binding.uid and (self.references.items != self.binding.references
+                                 or self.keep.isChecked() != self.binding.keep_results):
+            return True
         key = self.code.document().revision(), self.binding.uid, self.binding.source
         if key == getattr(self, "_pending_key", None):
             return self._pending_value
@@ -293,7 +328,8 @@ class ScriptEditor(QDialog):
         previous = self.binding
         if not previous or binding.owner is not previous.owner or binding.uid != previous.uid:
             return
-        if previous.source != binding.source and self.code.toPlainText() != binding.source:
+        if ((previous.source != binding.source and self.code.toPlainText() != binding.source)
+                or previous.references != binding.references or previous.keep_results != binding.keep_results):
             if self.pending or self.runner.running:
                 # Never overwrite an independent draft or attach live output to different code.
                 self.detach()
@@ -303,6 +339,9 @@ class ScriptEditor(QDialog):
             self._set_buffer(None, binding.source, binding)
             return
         self.binding = binding
+        if previous.result != binding.result and not self.runner.running:
+            self.display_saved(binding.result)
+        self.refresh_inputs()
         self._title()
         self._buttons()
         self.refresh_folder()
@@ -313,6 +352,9 @@ class ScriptEditor(QDialog):
             return
         self._remember_folder()
         self.binding = self.source_path = None
+        self._last_owner = self._run_owner = self.deferred = None
+        self.references.release_owner()
+        self.refresh_inputs()
         self.code.document().setModified(not self.code.document().isEmpty())
         self._restore_folder()
         self._title()
@@ -341,6 +383,9 @@ class ScriptEditor(QDialog):
         if binding is None:
             return False
         self._remember_folder()
+        if self.references.items and binding.owner is not self.references._owner:
+            self._warning("Choose the original document or rebind the references before adding this script.")
+            return False
         self.binding = binding
         if not self.apply():
             self.binding = None
@@ -404,6 +449,10 @@ class ScriptEditor(QDialog):
         self._pending_key = None
         self.binding = binding
         self.find.reset()
+        self.last_success = self.deferred = self._last_owner = None
+        with QSignalBlocker(self.keep):
+            self.keep.setChecked(bool(binding and binding.keep_results))
+        self.references.load(binding.references if binding else (), {})
         if binding:
             self.policy.load(binding)
         else:
@@ -415,7 +464,8 @@ class ScriptEditor(QDialog):
         self._title()
         self._buttons()
         self._clear_output()
-        self.plots.clear()
+        self.display_saved(binding.result if binding else None)
+        self.refresh_inputs()
         self.tabs.setCurrentWidget(self.output)
         self.state = "Idle"
         self.status.setText("Idle")
@@ -496,7 +546,7 @@ class ScriptEditor(QDialog):
         self.folder_path.end(False)
         self.folder_path.setToolTip(str(self.folder))
         self.temporary.setVisible(self.folder == self.folders.temporary)
-        self.environment.setPlainText(f"{self.environment_header}\nWorking Folder {self.folder}")
+        self._environment()
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Working Folder", str(self.folder))
@@ -517,6 +567,8 @@ class ScriptEditor(QDialog):
     def _buttons(self):
         running = self.runner.running
         editable = not self.binding or self.binding.editable
+        self.references.setEnabled(editable and not running)
+        self.keep.setEnabled(editable and not running)
         for control in (self.new, self.load, self.browse, self.auto):
             control.setEnabled(not running)
         if self.code.isReadOnly() != (running or not editable):
@@ -535,6 +587,86 @@ class ScriptEditor(QDialog):
             self._title()
             self.pendingChanged.emit()
 
+    def _environment(self):
+        extra = ""
+        if self.last_success:
+            meta = json.loads(self.last_success.metadata)
+            extra = "\n\nLast successful full run\n" + json.dumps(
+                {k: meta[k] for k in ("time", "elapsed_s", "environment", "documents") if k in meta},
+                ensure_ascii=False, indent=2)
+        self.environment.setPlainText(f"{self.environment_header}\nWorking Folder {self.folder}{extra}")
+
+    def _references_changed(self):
+        # The user gets to review a newly selected data scope before running.
+        self.policy.explained = False
+        self._title()
+
+    def snapshot(self, *, numerical=False, for_binding=False):
+        owner = self.references.context()
+        controller = getattr(self.window_owner, "scripts", None)
+        refs = self.references.items
+        if not for_binding and refs and owner is not self.references._owner:
+            return Snapshot({}, refs)
+        if owner is not None and controller and (hasattr(owner, "document") or hasattr(owner, "cases")):
+            return controller.snapshot(owner, refs, numerical=numerical)
+        return Snapshot({}, refs)
+
+    def refresh_inputs(self):
+        if self.references.items or self.last_success:
+            try:
+                self.references.refresh()
+            except (ValueError, KeyError, RuntimeError, OSError):
+                self.references.refresh({})
+        self._freshness()
+
+    def _freshness(self):
+        snapshot = Snapshot(self.references.records, self.references.items)
+        saved = self.last_success
+        state = snapshot.status(self.code.toPlainText(), saved) if saved or snapshot.broken else ""
+        if not snapshot.broken and self._last_owner is not self.references.context() and saved:
+            state = "Update Required"
+        self.freshness.setText(state)
+        self.freshness.setStyleSheet("color:#c44137; font-weight:bold" if state == "Broken Reference" else
+                                    "color:#b26a00; font-weight:bold" if state and state != "Up to date" else "")
+        self.freshness.setToolTip(", ".join(snapshot.broken))
+
+    def _values(self, rows):
+        self.values.setRowCount(len(rows))
+        for i, (name, value, unit) in enumerate(rows):
+            for j, text in enumerate((name, f"{value:.12g}", unit)):
+                self.values.setItem(i, j, QTableWidgetItem(text))
+
+    def display_saved(self, saved):
+        self.last_success = saved
+        self._last_owner = self.references.context() if saved else None
+        self._clear_output()
+        self.plots.clear()
+        self._values(saved.values if saved else ())
+        if saved:
+            for start in range(0, len(saved.output), 8192):
+                self._write(saved.output[start:start+8192], False)
+            self.plots.folder = self.folder if self.folder != self.folders.temporary else Path.home()
+            self.plots.set_result(plot_images(saved))
+        self._environment()
+        self._freshness()
+
+    def transferable(self):
+        if self.last_success and self._last_owner is self.references.context():
+            snap = self.snapshot()
+            meta = json.loads(self.last_success.metadata)
+            refs = [[r.alias, r.key, r.numerical] for r in self.references.items]
+            if (meta.get("bindings") == refs and
+                    snap.status(self.code.toPlainText(), self.last_success) == "Up to date"):
+                return self.last_success
+
+    def _retry_retain(self):
+        if self.deferred is not None and self.binding and not self.window_owner.can_switch():
+            return
+        self._busy_retry.stop()
+        saved, self.deferred = self.deferred, None
+        if self.binding and not self.pending and saved and saved is self.last_success:
+            self.window_owner.scripts.retain(self, saved)
+
     def _confirm_run(self, selected, folder):
         if not self.policy.needs_confirmation:
             return True
@@ -542,6 +674,9 @@ class ScriptEditor(QDialog):
         origin = "This script includes code from a document, file or paste. " if self.policy.external else ""
         apply = (f"Run also updates {self.binding.name} in {self.binding.title} before execution.\n\n"
                  if not selected and self.pending else "")
+        scope = ", ".join(r.alias + (" (numerical)" if r.numerical else "") for r in self.references.items)
+        if scope:
+            apply += f"References: {scope}\n\n"
         approved = _choice(self, "Run Python Script?",
                            f"{origin}Run the {target} only if you trust it.\n\n"
                            f"{apply}"
@@ -566,6 +701,9 @@ class ScriptEditor(QDialog):
             return
         if not selected and not self.apply():
             return
+        self._run_owner = self.references.context()
+        self._selected_run = selected
+        self._run_source = source
         self.run_folder = folder
         self.code.mark([])
         self._clear_output()
@@ -574,8 +712,14 @@ class ScriptEditor(QDialog):
         self.started_at = monotonic()
         self.timer.start()
         try:
-            self.runner.start(source, folder)
-        except (OSError, ValueError) as exc:
+            self._snapshot = self.snapshot(numerical=True)
+            if self._snapshot.broken:
+                raise ValueError("Broken Reference. Rebind before running: " + ", ".join(self._snapshot.broken))
+            if self._snapshot.records:
+                self.runner.start(source, folder, self._snapshot)
+            else:
+                self.runner.start(source, folder)
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
             self._write(f"{exc}\n", True)
             self._finished("Failed", [], 0)
 
@@ -612,6 +756,26 @@ class ScriptEditor(QDialog):
             self.tabs.setCurrentWidget(self.plots)
         elif status != "Completed":
             self.tabs.setCurrentWidget(self.output)
+        if status == "Completed":
+            report = self.runner.report
+            self._values(report[1])
+            if report[1] and not images:
+                self.tabs.setCurrentWidget(self.values)
+            if not self._selected_run:
+                try:
+                    saved = self._snapshot.saved(self._run_source, report, self.output.toPlainText(),
+                                                 plot_bytes(images), monotonic() - self.started_at)
+                    self.last_success, self._last_owner = saved, self._run_owner
+                    self._environment()
+                    if self.binding and self.binding.owner is self._run_owner and self.keep.isChecked():
+                        self.window_owner.scripts.retain(self, saved)
+                        if self.deferred is not None:
+                            self._busy_retry.start()
+                except (ValueError, TypeError, OverflowError) as exc:
+                    self._write(f"Cannot retain this result. {exc}\n", True)
+        self._snapshot = Snapshot()
+        self._run_owner = None
+        self.refresh_inputs()
         if line:
             self.code.mark([line], error=True)
         self.run_folder = None

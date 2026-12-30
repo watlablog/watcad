@@ -1215,6 +1215,8 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
+        if kind in ("script_output", "script_plots", "script_values"):
+            return self.scripts.open(identifier, kind.removeprefix("script_"))
         if kind == "script":
             self.scripts.open(identifier)
         elif kind == "geometry":

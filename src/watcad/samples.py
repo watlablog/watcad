@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 from . import partfile, productfile
 from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
+from .saveexec import redirect_product
 from .session import DocumentSession, mark_saved
 
 
@@ -34,7 +35,7 @@ PRODUCTS = (
            "basics/Assembly.watProduct"),
 )
 SIMULATIONS = (
-    Sample("Cantilever Bending", "SS400 · 100 N and 50 N · Solved",
+    Sample("Cantilever Bending", "SS400 · 100 N and 50 N · Solved · Python",
            "basics/Cantilever Bending.watSim"),
     Sample("Kirsch Plate", "Full plate · 10 MPa tension · Solved",
            "basics/Kirsch Tension.watSim"),
@@ -74,6 +75,7 @@ def detach_simulation(doc, history):
         raise ValueError("The sample does not reference this Part.")
     _detach_history(history)
     doc.path = doc.stamp = doc.document_id = doc.save_revision = None
+    doc.redirect_script_source(history.session.document_id)
     doc.source.update(document_id=history.session.document_id, save_revision=None)
 
 
@@ -116,18 +118,11 @@ def detach(path, loaded, failed):
             ref.stamp = None
             catalog.templates[ref.history.session.document_id] = ref
             catalog.register(ref)
-        for node in external_nodes(h.document):
-            node["document_id"], node["path"] = history_key(loaded[node["path"]].history)
+        links = {link_key(n): history_key(loaded[n["path"]].history) for n in external_nodes(h.document)}
+        redirect_product(h.document, links)
         h.initial = h.draft()
     _detach_history(h)
     return h, root.view, catalog
-
-
-def _redirect(doc, paths):
-    for node in external_nodes(doc):
-        key = link_key(node)
-        if key in paths:
-            node["document_id"], node["path"] = paths[key]
 
 
 class SampleBundle:
@@ -167,7 +162,7 @@ class SampleBundle:
                 staging_links[key] = (record["document"]["document_id"], str(path))
             staged = self.product.editable()
             staged.document.name = self.folder.name
-            _redirect(staged.document, staging_links)
+            redirect_product(staged.document, staging_links)
             path = self.staging / self.path.name
             self.record, self.stamp = productfile.save_candidate(staged, path, self.product.view)
             return path
@@ -210,8 +205,8 @@ class SampleBundle:
         for (key, revision), ref in list(catalog.versions.items()):
             if key in paths:
                 catalog.versions.setdefault((paths[key], revision), ref)
-        _redirect(history.document, paths)
+        redirect_product(history.document, paths)
         for doc, _, _ in history.undo_stack + history.redo_stack:
             catalog.normalize(doc)
-            _redirect(doc, paths)
+            redirect_product(doc, paths)
         productfile.mark_saved(history, self.path, self.record, self.stamp)

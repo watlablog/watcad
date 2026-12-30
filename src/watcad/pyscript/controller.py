@@ -1,13 +1,17 @@
 """Window-wide Python Scripts commands. Files and part revisions never identify a live editor."""
 
 from dataclasses import replace
+from weakref import ref as weakref
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from .binding import Binding
 from .library import ROOT, owners
-from .tree import KINDS, ROLE, MetadataDialog, anchor_from_key, icon, places, redraw
+from .records import remap
+from .references import record_key
+from .snapshot import Snapshot
+from .tree import TABS, KINDS, ROLE, MetadataDialog, anchor_from_key, icon, places, redraw
 
 
 def _document(owner):
@@ -72,17 +76,58 @@ class ScriptController:
         finally:
             self.flushing = False
 
+    def snapshot(self, owner, references=(), *, numerical=False):
+        ws = self.workspace(owner)
+        if ws is None:
+            return Snapshot({}, references)
+        history = None if owner is ws.history else ws.history
+        catalog = getattr(ws, "catalog", None)
+        if catalog is not None:
+            # The registered editor also runs while a linked Part's tab is active.
+            # Observe newer generations without performing an assembly Update.
+            catalog.watch(self.w.documents.values())
+        return Snapshot.capture(owner, references, history=history, catalog=catalog, numerical=numerical)
+
+    def saved_links(self, owner):
+        """Only the successful Save transaction may redirect a live editor's references."""
+        editor = self.editor
+        binding = editor and editor.binding
+        if not binding or binding.owner is not owner or not binding.uid:
+            return
+        entry = _document(owner).scripts.items.get(binding.uid)
+        if (entry and entry.source == binding.source and entry.revision == binding.revision
+                and entry.references != binding.references and editor.references.items == binding.references):
+            editor.binding = replace(binding, references=entry.references)
+            editor.references.load(entry.references, {})
+            editor.policy.registered(editor.binding)
+
+    def tree_snapshot(self, tree):
+        for ws in self.w.documents.values():
+            if tree is ws.tree:
+                return self.snapshot(ws.history)
+            if ws.simulation and tree is ws.simulation.tree:
+                return self.snapshot(ws.simulation.doc)
+        return Snapshot()
+
     def _binding(self, owner, uid):
         entry = _document(owner).scripts.items[uid]
         location = dict(places(self.widgets(owner)[1])).get(entry.parent, "")
         return Binding(owner, uid, entry.parent, entry.name, entry.description,
                        revision=entry.revision, source=entry.source, location=location,
-                       editable=self._editable(owner))
+                       editable=self._editable(owner), references=entry.references,
+                       keep_results=entry.keep_results, result=entry.result)
 
     def sync(self):
         """Observe CAD edits, undo, Save As, replacement of a Sim and tab closure."""
         editor = self.editor
-        if not editor or self.applying or not (b := editor.binding):
+        if not editor or self.applying:
+            return
+        if not (b := editor.binding):
+            if editor.references._owner and not self.workspace(editor.references._owner):
+                editor.references.release_owner()
+            if editor._last_owner and not self.workspace(editor._last_owner):
+                editor._last_owner = None
+            editor.refresh_inputs()
             return
         ws = self.workspace(b.owner)
         if not ws:
@@ -138,18 +183,24 @@ class ScriptController:
         source = editor.code.toPlainText()
         library = _document(b.owner).scripts.copy()
         uid = b.uid
+        settings = dict(references=editor.references.items, keep_results=editor.keep.isChecked())
+        if settings["keep_results"] and (not uid or not b.keep_results):
+            saved = editor.transferable()
+            if saved is not None:
+                settings["result"] = saved
         self.applying = True
         try:
             if uid:
-                if uid not in library.items or library.items[uid].source != b.source:
+                if (uid not in library.items or library.items[uid].source != b.source
+                        or library.items[uid].references != b.references):
                     raise ValueError("The original script has changed. Reopen it or export your current code.")
-                library.edit(uid, source=source)
+                library.edit(uid, source=source, **settings)
             else:
                 if not source.strip():
                     return True
                 folder = (b.parent[1] if b.parent[0] == "folder" else
                           library.add_folder(b.parent, b.folder_name or "Python Scripts"))
-                uid = library.add_script(folder, b.name, source, b.description)
+                uid = library.add_script(folder, b.name, source, b.description, **settings)
             changed = b.owner.commit_scripts(library)
             if changed:
                 self._changed(b.owner, [uid])
@@ -158,6 +209,30 @@ class ScriptController:
         except ValueError as exc:
             self._warn(exc)
             return False
+        finally:
+            self.applying = False
+
+    def retain(self, editor, saved):
+        """Commit only to the same script. Closing a tab cannot redirect a running worker."""
+        b = editor.binding
+        if not b or not b.uid or not b.keep_results or not self._editable(b.owner):
+            return
+        library = _document(b.owner).scripts.copy()
+        entry = library.items.get(b.uid)
+        if (not entry or not entry.keep_results or entry.source != b.source
+                or entry.references != b.references):
+            return
+        if not self.w.can_switch():
+            editor.deferred = saved
+            return
+        self.applying = True
+        try:
+            library.edit(b.uid, result=saved)
+            if b.owner.commit_scripts(library):
+                self._changed(b.owner)
+            editor.binding = self._binding(b.owner, b.uid)
+        except ValueError as exc:
+            editor._write(f"Could not keep the script result. {exc}\n", True)
         finally:
             self.applying = False
 
@@ -267,11 +342,24 @@ class ScriptController:
         if (binding := self.destination()) and editor.open_binding(binding):
             editor.present()
 
-    def open(self, uid):
+    def open(self, uid, tab=None):
         if self.owner and self.w.can_switch():
             editor = self.w.ensure_script_editor()
             if editor and editor.open_binding(self._binding(self.owner, uid)):
+                if tab and not editor.runner.running:
+                    editor.display_saved(editor.binding.result)
+                    editor.tabs.setCurrentWidget(getattr(editor, tab))
                 editor.present()
+
+    def insert_reference(self, key, action="reference"):
+        editor = self.w.ensure_script_editor()
+        if not editor or editor.runner.running or editor.code.isReadOnly():
+            return
+        if editor.binding and editor.binding.owner is not self.owner:
+            self._warn("Choose an element from the script's document in References.")
+            return
+        editor.present()
+        editor.references.choose(key, action=action)
 
     def _commit(self, library, select=()):
         try:
@@ -348,6 +436,7 @@ class ScriptController:
         if not keys or not all(k[0] in KINDS for k in keys) or not self.w.can_switch():
             return
         library = _document(self.owner).scripts
+        self._copied_from = weakref(self.owner)
         commands.script_clip = tuple(library.branch([k[1] for k in keys]))
         commands.clipboard = commands.source = commands.elements = commands.component = None
         commands.refresh()
@@ -365,7 +454,8 @@ class ScriptController:
             if parent[0] != "folder":
                 parent = ("folder", library.add_folder(parent))
         try:
-            added = library.paste(entries, parent)
+            same = getattr(self, "_copied_from", lambda: None)() is self.owner
+            added = library.paste(entries, parent, remap=lambda r: remap(r, {}, same=same))
             self._commit(library, added)
         except ValueError as exc:
             self._warn(exc)
@@ -384,6 +474,16 @@ class ScriptController:
 
     def menu(self, menu, keys):
         """Return True when the selection is reserved for script commands."""
+        if len(keys) == 1 and (target := record_key(keys[0])):
+            menu.addSeparator()
+            for title, action in (("Copy Python Reference", "copy"), ("Insert Python Reference", "reference"),
+                                  ("Insert Property…", "property"), ("Insert Result…", "result")):
+                if action != "result" or target.partition(":")[0] in ("case", "results", "probe", "path"):
+                    menu.addAction(title, lambda checked=False, a=action: self.insert_reference(target, a))
+        if any(k[0] in TABS for k in keys):
+            if len(keys) == 1:
+                menu.addAction("Open", lambda: self.open(keys[0][1], TABS[keys[0][0]]))
+            return True
         script = any(k[0] in KINDS for k in keys)
         if script and not all(k[0] in KINDS for k in keys):
             return True
@@ -406,6 +506,12 @@ class ScriptController:
         return script
 
     def key(self, event):
+        keys = self.keys()
+        if len(keys) == 1 and keys[0][0] in TABS:
+            if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+                self.open(keys[0][1], TABS[keys[0][0]])
+                return True
+            return event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace, Qt.Key.Key_F2)
         if not self.selected():
             return False
         key = event.key()

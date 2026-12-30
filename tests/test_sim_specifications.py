@@ -8,6 +8,8 @@ from watcad import sim
 from watcad.samples import ROOT
 from watcad.sim import specification, storage
 
+from legacy_beam import legacy_beam
+
 
 @pytest.fixture(scope="module")
 def plate():
@@ -68,8 +70,8 @@ def test_broken_local_ref_and_nonphysical_edits(plate):
     assert doc.mesh_status(uid) == "Up to Date"
 
 
-def test_packaged_v1_straight_mesh_is_preserved_in_v2(tmp_path):
-    doc, part_path = storage.read_sim(ROOT / "basics/Cantilever Bending.watSim")
+def test_v1_straight_mesh_is_preserved_in_v2(tmp_path):
+    doc, part_path = storage.read_sim(legacy_beam(tmp_path))
     part = sim.load_part(part_path)
     doc.bind(part.history)
     active = doc.active

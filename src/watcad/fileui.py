@@ -659,6 +659,10 @@ class PartFiles:
                 doc.path, doc.stamp = result.path, result.stamp
                 doc.document_id, doc.save_revision = result.identity[0], result.stamp.save_revision
                 doc.view["camera"] = result.history.view["camera"]
+                if result.links:
+                    doc.redirect_script_source(ws.history.session.document_id)
+                    if scripts := vars(w).get("scripts"):
+                        scripts.saved_links(doc)
                 doc.bind(ws.history, relink=ws.history.session.document_id != doc.source["document_id"])
                 doc.mark_saved()
                 notices.extend(result.notices)
@@ -672,7 +676,9 @@ class PartFiles:
                 continue
             history = ws.history
             if item.kind == "Product":
-                self._bind_product(ws, result)
+                self._bind_product(ws, result, {c: results[c].routes for c in result.links})
+                if scripts := vars(w).get("scripts"):
+                    scripts.saved_links(history)
             elif plan.fork(key) and ws.simulation and not any(
                     plan.entries[p].kind == "Sim" and (p, key) in plan.switches
                     for p in plan.graph.parents[key]):
@@ -711,10 +717,10 @@ class PartFiles:
         return copies, notices
 
     @staticmethod
-    def _bind_product(ws, result):
+    def _bind_product(ws, result, children):
         h = ws.history
         for doc in [h.document] + [doc for doc, _, _ in h.undo_stack + h.redo_stack]:
             ws.catalog.normalize(doc)
-            redirect_product(doc, result.links)
+            redirect_product(doc, result.links, children)
         productfile.mark_saved(h, result.path, result.record, result.stamp)
         ws.items["node", "root"].setText(0, h.document.name)

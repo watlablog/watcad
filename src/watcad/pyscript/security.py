@@ -7,6 +7,10 @@ from weakref import WeakKeyDictionary
 MAX_SOURCE_BYTES = 1 << 20
 
 
+def _identity(binding):
+    return sha256(binding.source.encode("utf-8")).digest(), binding.references
+
+
 @dataclass
 class RunPolicy:
     explained: bool = False
@@ -27,11 +31,11 @@ class RunPolicy:
         if self.external:
             digests.pop(binding.uid, None)
         else:
-            digests[binding.uid] = sha256(binding.source.encode("utf-8")).digest()
+            digests[binding.uid] = _identity(binding)
 
     def load(self, binding):
         self.external = binding.uid is not None and (
-            self._typed.get(binding.owner, {}).get(binding.uid) != sha256(binding.source.encode("utf-8")).digest())
+            self._typed.get(binding.owner, {}).get(binding.uid) != _identity(binding))
 
     @property
     def needs_confirmation(self):

@@ -1,4 +1,4 @@
-"""Single-file .watSim v4, with support for reading v1–v3 definitions and arrays.
+"""Single-file .watSim v5, with support for reading v1–v4 definitions and arrays.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -24,7 +24,7 @@ from ..storage import APPLICATION_ID, StorageError, _check_path, _decode, _encod
 from .document import SimulationDocument
 from .result import Result, _validate, validate_mesh
 
-_VERSION = 4
+_VERSION = 5
 _CHUNK = 1024 * 1024
 _MAX_ARRAY = 64 * _CHUNK
 _MAX_DATASET = 256 * _CHUNK
@@ -56,7 +56,8 @@ _SCHEMA = (
     "CREATE TABLE chunks (owner TEXT NOT NULL, field TEXT NOT NULL, position INTEGER NOT NULL, "
     "payload BLOB NOT NULL, PRIMARY KEY(owner,field,position)) STRICT, WITHOUT ROWID",
 )
-_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA, 3: _SCHEMA, 4: _SCHEMA + library.SCHEMA}
+_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA, 3: _SCHEMA,
+            4: _SCHEMA + library.LEGACY_SCHEMA, 5: _SCHEMA + library.SCHEMA}
 
 
 @contextmanager
@@ -234,7 +235,8 @@ def _check_camera(view):
 def write_sim(path, doc, part_path, source, document_id):
     """Write only to the caller's fresh staging path. Publishing is a paired operation."""
     path, part_path = Path(path).absolute(), Path(part_path).absolute()
-    with _errors(), closing(_create(path, bool(doc.scripts))) as db, db:
+    script_version = _VERSION if doc.scripts.extended else 4 if doc.scripts else None
+    with _errors(), closing(_create(path, script_version)) as db, db:
         UUID(document_id)
         if part_path.suffix.lower() != ".watpart" or source["document_id"] == document_id:
             raise StorageError("Invalid Part link in the simulation.")
@@ -252,9 +254,9 @@ def write_sim(path, doc, part_path, source, document_id):
         results = {uid: r for uid, r in doc.results.items() if uid in ids}
         # Stale results can retain v3 inputs even when all new conditions were deleted.
         version = 3 if any(r.study["version"] == 3 for r in results.values()) else data["version"]
-        if doc.scripts:
-            version = _VERSION
-            library.write(db, doc.scripts)
+        if script_version:
+            version = script_version
+            library.write(db, doc.scripts, extended=version >= 5)
         db.execute(f"PRAGMA user_version={version}")
         for result in results.values():
             meshes.setdefault(result.metrics["mesh_key"], result.mesh)
@@ -278,7 +280,7 @@ def write_sim(path, doc, part_path, source, document_id):
             raise StorageError("Simulation database integrity check failed.")
 
 
-def _create(path, scripts):
+def _create(path, script_version):
     _check_path(path, "Sim")
     if path.exists() and (not path.is_file() or path.stat().st_size):
         raise StorageError("Use a fresh temporary file for the simulation.")
@@ -287,7 +289,7 @@ def _create(path, scripts):
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_TEXT)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute("PRAGMA foreign_keys=ON")
-        for sql in _SCHEMAS[_VERSION] if scripts else _SCHEMA:
+        for sql in _SCHEMAS[script_version] if script_version else _SCHEMA:
             db.execute(sql)
         return db
     except Exception:
@@ -347,7 +349,7 @@ def _restore(db, path, version):
             or Path(relative).suffix.lower() != ".watpart"):
         raise StorageError("Invalid simulation document or external Part link.")
     definitions = _decode(data)
-    scripts = library.read(db) if version >= 4 else None
+    scripts = library.read(db, extended=version >= 5) if version >= 4 else None
     if version >= 4 and not scripts:
         raise StorageError("Missing simulation Python Scripts.")
     doc = SimulationDocument.from_dict(definitions, scripts=scripts)

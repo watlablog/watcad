@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack, suppress
 from copy import copy, deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from . import partfile, productfile, session, storage
 from .productlinks import Reference, external_nodes, link_key
+from .pyscript import records
 
 
 def digest(path):
@@ -75,6 +76,7 @@ class Prepared:
     links: dict
     history: object = None
     notices: tuple = ()
+    routes: dict = field(default_factory=dict)
 
     @property
     def identity(self):
@@ -103,11 +105,18 @@ def _part_view(history):
                 up=[0, 1, 0], parallel_scale=100, rotation_center=[0, 0, 0])
 
 
-def redirect_product(doc, links):
+def redirect_product(doc, links, children=None):
+    """Rebind only explicitly followed links, including references into child Products."""
+    routes = {}
     for node in external_nodes(doc):
         key = link_key(node)
         if key in links:
+            nested = children.get(key, {}) if children else {}
             node["document_id"], node["path"] = links[key]
+            if node["document_id"] != key[0] or nested:
+                routes[node["id"], key[0]] = node["document_id"], nested
+    doc.scripts = records.redirect(doc.scripts, occurrences=routes)
+    return routes
 
 
 def _prepare(plan, key, temp, prepared):
@@ -128,6 +137,8 @@ def _prepare(plan, key, temp, prepared):
         doc = copy(item.source)
         doc.source, doc.view, doc.errors = doc.source.copy(), deepcopy(doc.view), doc.errors.copy()
         doc.mesh_errors = doc.mesh_errors.copy()
+        if child in links:
+            doc.redirect_script_source(history.session.document_id)
         notices = doc.bind(history, relink=history.session.document_id != doc.source["document_id"])
         if item.view:
             doc.view["camera"] = {k: item.view[k] for k in (
@@ -137,16 +148,17 @@ def _prepare(plan, key, temp, prepared):
         return Prepared(path, stamp, doc.source, links, doc, tuple(notices))
 
     history = Reference.capture(item.source).history
+    routes = {}
     if item.kind == "Part":
         record = partfile.prepare_candidate(history, path, item.view or _part_view(history))
         stamp = storage.write_part(temp, record, None)
         session.mark_saved(history, path, record, stamp)
     else:
-        redirect_product(history.document, links)
+        routes = redirect_product(history.document, links, {c: prepared[c].routes for c in links})
         record = productfile.prepare_candidate(history, path, item.view)
         stamp = productfile.write_product(temp, record)
         productfile.mark_saved(history, path, record, stamp)
-    return Prepared(path, stamp, record, links, history)
+    return Prepared(path, stamp, record, links, history, routes=routes)
 
 
 def _mkdir(path, created):

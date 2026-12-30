@@ -4,6 +4,7 @@ from functools import lru_cache
 from html import escape
 
 from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QPlainTextEdit,
     QTreeWidgetItem,
@@ -11,9 +12,11 @@ from PySide6.QtWidgets import (
 
 from ..chrome import _INK, _path, render_icon
 from .library import ROOT
+from .snapshot import Snapshot
 
 ROLE = Qt.ItemDataRole.UserRole
 KINDS = ("folder", "script")
+TABS = {"script_output": "output", "script_plots": "plots", "script_values": "values"}
 
 
 @lru_cache
@@ -68,7 +71,7 @@ def refresh_rows(window, tree, rows, doc, expanded=None, select=()):
         expanded = {}
         detached = []
         for key in list(rows):
-            if key[0] not in KINDS:
+            if key[0] not in KINDS and key[0] not in TABS:
                 continue
             row = rows.pop(key)
             expanded[key] = row.isExpanded()
@@ -84,7 +87,10 @@ def refresh_rows(window, tree, rows, doc, expanded=None, select=()):
     index = doc.scripts._index()
     simulation = ("root", None, None) in rows
 
+    snapshot = None
+
     def append(parent, anchor):
+        nonlocal snapshot
         for entry in index.get(anchor, ()):
             key = (entry.kind, entry.uid, None) if simulation else (entry.kind, entry.uid)
             row = rows[key] = QTreeWidgetItem(parent, [entry.name])
@@ -95,6 +101,29 @@ def refresh_rows(window, tree, rows, doc, expanded=None, select=()):
             if entry.kind == "folder":
                 append(row, ("folder", entry.uid))
                 row.setExpanded(expanded.get(key, True))
+            elif entry.references or entry.keep_results:
+                if snapshot is None:
+                    try:
+                        snapshot = tree.script_commands.tree_snapshot(tree) if tree.script_commands else Snapshot()
+                    except (ValueError, KeyError, RuntimeError, OSError):
+                        # An unavailable model must never hide the saved output.
+                        snapshot = Snapshot()
+                check = Snapshot(snapshot.records, entry.references)
+                status = check.status(entry.source, entry.result)
+                row.setText(0, f"{entry.name}  ·  {status}")
+                if status == "Broken Reference":
+                    row.setForeground(0, QColor("#ff897d"))
+                elif status in ("Update Required", "Environment Mismatch"):
+                    row.setForeground(0, QColor("#ffb553"))
+                if entry.result:
+                    for kind, tab in TABS.items():
+                        if tab != "output" and not getattr(entry.result, tab):
+                            continue
+                        subkey = (kind, *key[1:])
+                        child = rows[subkey] = QTreeWidgetItem(row, [tab.title()])
+                        child.setData(0, ROLE, subkey)
+                        child.setToolTip(0, status)
+                    row.setExpanded(expanded.get(key, True))
             if entry.uid in (select or selected):
                 row.setSelected(True)
 

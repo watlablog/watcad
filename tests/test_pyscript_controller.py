@@ -178,8 +178,10 @@ def test_add_to_tree_during_insert_keeps_the_registered_script_on_run(window, mo
     monkeypatch.setattr(editor.runner, "start", start)
     monkeypatch.setattr("watcad.pyscript.editor._choice", lambda *args: True)
     editor.run_button.click()
+    inputs = editor._snapshot
+    assert inputs.records["part"]["name"] == ws.history.document.name
     editor._finished("Completed", [], 0)
-    start.assert_called_once_with("print(2)", editor.folder)
+    start.assert_called_once_with("print(2)", editor.folder, inputs)
     entry, = ws.history.document.scripts.children(parent)
     assert (entry.uid, entry.name, entry.source, entry.revision) == (uid, "Check", "print(2)", 2)
     assert editor.binding.uid == uid

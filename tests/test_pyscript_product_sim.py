@@ -9,11 +9,11 @@ import pytest
 from watcad import partfile, productfile
 from watcad.product import ProductHistory, ROOT
 from watcad.pyscript.library import ROOT as SCRIPT_ROOT, ScriptLibrary
-from watcad.samples import ROOT as SAMPLES
 from watcad.sim import pair, storage
 from watcad.sim.document import SimulationDocument
 from watcad.storage import StorageError
 
+from legacy_beam import legacy_beam
 from test_sim_document import _case, _history, _solved
 
 
@@ -171,7 +171,7 @@ def test_local_mesh_edit_duplicates_scripts_and_bad_mesh_rolls_back():
 
 
 def test_saved_results_and_legacy_file_round_trip_without_part(tmp_path):
-    doc, _ = storage.read_sim(SAMPLES / "basics/Cantilever Bending.watSim")
+    doc, _ = storage.read_sim(legacy_beam(tmp_path))
     assert doc.results and not doc.scripts
     scripts = doc.scripts.copy()
     scripts.add_folder()

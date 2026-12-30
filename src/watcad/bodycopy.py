@@ -15,6 +15,7 @@ from .external import CIRCLE_POINTS
 from .geohistory import group_body
 from .graphics import TOPOLOGY
 from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids, region_key
+from .pyscript import records
 from .pyscript.library import owners as script_owners
 from .references import LINEAR
 
@@ -474,7 +475,15 @@ def _history(draft, source, bodies, *, repair=False, replacing=(), before=None,
     if source.scripts:
         mapping = {("body", i): ("body", dest) for i, dest in bodies.items()}
         mapping.update({("group", g["id"]): ("group", ids[g["id"]]) for g in source.geometry_groups})
-        draft.scripts.import_from(source.scripts, mapping)
+        # Shared with elementcopy: only members of the clipboard were cloned.
+        # An implied destination owner in "bodies" is not a copy of the source.
+        copied = (("body", source.bodies), ("group", source.geometry_groups),
+                  ("geometry", source.geometry_features), ("feature", source.features),
+                  ("sketch", source.sketches), ("measure", source.measures))
+        keys = {f"{kind}:{item['id']}": f"{kind}:{ids[item['id']]}"
+                for kind, items in copied for item in items}
+        draft.scripts.import_from(source.scripts, mapping,
+                                  remap=lambda ref: records.remap(ref, keys, same=same_part))
     return by_id
 
 
@@ -670,7 +679,7 @@ def paste(draft, clipboard, *, after=None, mode="history", isolate=False, same_p
             _verify(draft, snapshot, owner, clipboard.metrics[original])
         return draft, snapshot, list(bodies.values())
 
-    items = _history(draft, clipboard.document, bodies)
+    items = _history(draft, clipboard.document, bodies, same_part=same_part)
     roots = {member: root for root, group in clipboard.groups.items() for member in group}
     origins = {value: roots[key] for key, value in bodies.items()}
     failures, tracking = {}, set()

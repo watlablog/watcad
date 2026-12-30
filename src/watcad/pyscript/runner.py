@@ -7,9 +7,10 @@ import signal
 import sys
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QThread, QTimer, Signal
 
 from .figures import open_artifact, read_figures
+from .snapshot import read_report
 from .security import MAX_SOURCE_BYTES
 
 
@@ -33,6 +34,20 @@ def _environment(cache: Path):
     return env
 
 
+class _Prepare(QThread):
+    progress = Signal(int, int)
+
+    def __init__(self, parent, snapshot, path):
+        super().__init__(parent)
+        self.snapshot, self.path, self.error = snapshot, path, None
+
+    def run(self):
+        try:
+            self.snapshot.prepare(self.path, self.isInterruptionRequested, self.progress.emit)
+        except Exception as exc:
+            self.error = str(exc)
+
+
 class ScriptRunner(QObject):
     """One active process. All execution, including plotting, is out of process."""
 
@@ -42,7 +57,8 @@ class ScriptRunner(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._process = self._cache = None
+        self._process = self._cache = self._prepare = None
+        self.report = ([], ())
         self._flush_timer = QTimer(self)
         self._flush_timer.timeout.connect(self._flush)
         self._kill_timer = QTimer(self, singleShot=True, interval=1000)
@@ -52,7 +68,7 @@ class ScriptRunner(QObject):
     def running(self):
         return self._process is not None
 
-    def start(self, source: str, folder: Path):
+    def start(self, source: str, folder: Path, snapshot=None):
         if self.running:
             raise ValueError("A Python script is already running.")
         if not folder.is_dir():
@@ -81,9 +97,35 @@ class ScriptRunner(QObject):
         proc.readyReadStandardError.connect(self._stderr)
         proc.errorOccurred.connect(self._error)
         proc.finished.connect(self._done)
+        self.report = ([], ())
+        if snapshot is not None:
+            job = self._prepare = _Prepare(self, snapshot, Path(self._tmp.name))
+            job.finished.connect(self._prepared)
+            job.progress.connect(self._progress)
+            self.stateChanged.emit("Preparing Data")
+            job.start()
+        else:
+            self._launch()
+
+    def _progress(self, current, total):
+        if self._prepare is not None and not self._stopping:
+            self.stateChanged.emit(f"Preparing Data {current}/{total}")
+
+    def _prepared(self):
+        job, self._prepare = self._prepare, None
+        job.deleteLater()
+        if self._stopping:
+            self._finish("Cancelled", [], 0)
+        elif job.error is not None:
+            self.output.emit(f"Cannot prepare script data. {job.error}\n", True)
+            self._finish("Failed", [], 0)
+        else:
+            self._launch()
+
+    def _launch(self):
         self.stateChanged.emit("Starting")
-        proc.start(sys.executable, ["-I", "-u", "-X", "utf8", "-m", "watcad.pyscript.worker",
-                                    self._tmp.name])
+        self._process.start(sys.executable, ["-I", "-u", "-X", "utf8", "-m",
+                                             "watcad.pyscript.worker", self._tmp.name])
 
     def _started(self):
         proc = self._process
@@ -102,7 +144,9 @@ class ScriptRunner(QObject):
         if self.running and not self._stopping:
             self._stopping = True
             self.stateChanged.emit("Stopping")
-            if self._exit is None and self._process.state() == QProcess.ProcessState.Running:
+            if self._prepare is not None:
+                self._prepare.requestInterruption()
+            elif self._exit is None and self._process.state() == QProcess.ProcessState.Running:
                 self._terminate()
 
     def _group(self, sig):
@@ -191,6 +235,7 @@ class ScriptRunner(QObject):
                     outcome = "Failed"
                     line = int.from_bytes(raw, "big")
                 else:
+                    self.report = read_report(folder)
                     images = read_figures(folder)
                     outcome = "Completed"
             except (OSError, ValueError) as exc:

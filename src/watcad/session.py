@@ -330,7 +330,7 @@ def prepare_save(history, path: Path, view_state: dict, *, include_scripts=True)
     operations = list(session.operations)
     if scripts:
         scripts.validate(script_owners(history.document))
-        version = 12
+        version = 13 if scripts.extended else 12
     else:
         # Keep the old file format for script-free Parts and simulation inputs.
         operations = [{k: v for k, v in op.items() if k != "script_ids"} if "script_ids" in op else op
