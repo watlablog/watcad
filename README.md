@@ -5,7 +5,9 @@
   </picture>
 </p>
 
-<p align="center"><strong>設計・組立から静解析、技術レポートまでをひとつの 3D CAD で。</strong></p>
+<p align="center"><strong>設計理由が CAD に紐づく。</strong></p>
+
+WATCAD は、解析結果をもとに形や材料を決める「シミュレーション駆動設計」を目指す 3D CAD です。部品・組立・解析のそれぞれに、Python の計算コードと、数式・図を添えた Markdown 文書を保存できます。寸法を変えたときも、何を計算し、なぜその形を選んだのかをモデルからたどれます。
 
 ![WATCADの白紙画面と冷却ファン。ハブの左側は組立の3Dモデル、右側は羽根車単体のミーゼス応力分布とメッシュ](docs/assets/watcad-fan.png)
 
@@ -15,7 +17,7 @@
 2. [ファイル構成](docs/file-structure.md)　部品・組立・解析の関係
 3. [導入](#初回ビルド)　Mac でのビルドと起動
 4. [使い方](docs/README.md)　マウス操作とツールの解説
-5. [チュートリアル](docs/tutorials/README.md)　白紙から作る 14 作例と、Python 計算・レポートの応用例
+5. [チュートリアル](docs/tutorials/README.md)　部品設計から技術レポートまでの 16 作例
 
 ## 初回ビルド
 
@@ -40,9 +42,11 @@ uv run --locked --extra gui watcad view
 
 ### 静解析を試す（任意）
 
-**Help > Samples > Analysis > Cantilever Bending** で、片持ち梁の計算済みの結果を表示できます。
+**Help > Samples** で片持ち梁の作例を開けます。各段階の完成品があるので、計算済みの結果を使って途中から始められます。
 
-- [梁の解析レポートを開き、数式とグラフを HTML に書き出す](docs/tutorials/cantilever-report.md)
+1. [Simulation ｜ 100 N と 50 N で梁のたわみを比較する](docs/tutorials/analysis-cantilever.md)
+2. [Python Scripts ｜ 解析値と理論値をグラフに重ねる](docs/tutorials/python-cantilever.md)
+3. [Markdown ｜ たわみの上限から梁の高さを検討し、採否の理由を残す](docs/tutorials/cantilever-report.md)
 
 <details>
 <summary>自分で解析するためのパッケージを追加する</summary>
@@ -54,7 +58,6 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 .venv/bin/watcad view
 ```
 
-- [片持ち梁を作図して、たわみを理論値と比較する](docs/tutorials/analysis-cantilever.md)
 - [Simulation で材料・固定面・荷重を設定する](docs/manual/simulation-workbench.md)
 
 </details>

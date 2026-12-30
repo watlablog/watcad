@@ -9,14 +9,15 @@ from PySide6.QtWidgets import QApplication
 
 from test_documents_gui import window
 from test_samples_gui import open_sample
-from watcad.samples import SIMULATIONS
+from watcad.samples import BEAM_SIMULATION, SIMULATIONS
 
 
 def test_result_picks_and_history(window):
     window.resize(1340, 850)
-    open_sample(window, SIMULATIONS[0])
+    open_sample(window, BEAM_SIMULATION)
     tab = window.active_simulation
     scene, doc = tab.scene, tab.doc
+    saved = doc.active["evaluations"].copy()
     tab.show_results()
     controls = scene.controls
     window.viewport.set_view("top")
@@ -32,7 +33,7 @@ def test_result_picks_and_history(window):
         editor.ok.click()
         QApplication.processEvents()
         assert scene.mode == "results" and not tab.editor
-        probe, = doc.active["evaluations"]
+        probe, = doc.active["evaluations"][len(saved):]
         assert doc.status(doc.active) == "Up to date"
         # Display magnification changes only the marker. It never changes
         # the evaluation coordinate or returns the corresponding mirrored face.
@@ -49,7 +50,7 @@ def test_result_picks_and_history(window):
         tab.editor.name.setText("Tip")
         tab.editor.coords["point"].setText("200, 10, 5")
         tab.editor.accept()
-        probe, = doc.active["evaluations"]
+        probe, = doc.active["evaluations"][len(saved):]
         assert probe["name"] == "Tip"
         scene.set_plane((np.array([100., 10., 5.]), np.array([0., 0., 1.])))
         controls.inspection["path"].click()
@@ -64,12 +65,12 @@ def test_result_picks_and_history(window):
         editor.ok.click()
         QApplication.processEvents()
         tab.delete(key)
-        assert len(doc.active["evaluations"]) == 1
-        assert doc.active["evaluations"][0]["type"] == "path"
+        line, = doc.active["evaluations"][len(saved):]
+        assert line["type"] == "path"
         tab.history_step(False)
-        assert len(doc.active["evaluations"]) == 2
+        assert doc.active["evaluations"] == [*saved, probe, line]
         tab.history_step(True)
-        assert len(doc.active["evaluations"]) == 1
+        assert doc.active["evaluations"] == [*saved, line]
     finally:
         if tab.editor:
             tab.editor.reject()

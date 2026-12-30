@@ -15,6 +15,7 @@ from watcad.reports.capture import capture_status
 from watcad.reports.capture_panel import _render
 from watcad.reports.controller import PopOut
 from watcad.reports.editor import Editor, ReferenceDialog, _LINKED
+from watcad.samples import BEAM_REPORT
 from watcad.sim.workspace import SimulationTab
 
 
@@ -102,7 +103,7 @@ def test_popout_roundtrip_and_cross_owner_paste(window, monkeypatch):
 
 def _sample(w):
     ws = add_part(w)
-    ws.history, doc = beam()
+    ws.history, doc = beam(BEAM_REPORT)
     tab = ws.simulation = SimulationTab(ws, doc)
     tab.tree.rebuild()
     tab.active = True

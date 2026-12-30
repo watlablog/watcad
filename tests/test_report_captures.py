@@ -12,7 +12,7 @@ from watcad.reports.capture_render import render_view
 from watcad.reports.export import export_html
 from watcad.reports.images import decode
 from watcad.reports.references import Resolver
-from watcad.samples import PRODUCTS
+from watcad.samples import BEAM_REPORT, PRODUCTS
 from test_bodyfile import VIEW
 from test_pyscript_workflow import beam
 from test_samples import copy_of
@@ -63,7 +63,7 @@ def test_assembly_pose_and_pending():
 
 
 def test_beam_export_inert_and_capture_dependencies(tmp_path):
-    _, doc = beam()
+    _, doc = beam(BEAM_REPORT)
     reports = doc.reports
     assert len(reports.captures) == 2
     states = {uid: capture_status(doc, c) for uid, c in reports.captures.items()}
@@ -88,7 +88,7 @@ def test_beam_export_inert_and_capture_dependencies(tmp_path):
 
 @pytest.mark.parametrize("mode", ["results", "mesh", "setup"])
 def test_section_without_live_viewport(mode):
-    _, doc = beam()
+    _, doc = beam(BEAM_REPORT)
     c = next(c for c in doc.reports.captures.values() if c.name == "displacement_z")
     s = dict(json.loads(c.settings), width=720, height=300, mode=mode, axes=True,
              edges=True, annotations=True, plane=[[150., 0., 0.], [1., 0., 0.]], field="Von Mises [MPa]")

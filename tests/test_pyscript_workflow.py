@@ -21,8 +21,8 @@ from test_pyscript_controller import app, window, add_part, add_product, activat
 from test_pyscript_editor import until
 
 
-def beam():
-    doc, path = read_sim(samples.SIMULATIONS[0].path)
+def beam(sample=samples.BEAM_PYTHON):
+    doc, path = read_sim(sample.path)
     h, _ = partfile.load_history(path)
     samples.detach_simulation(doc, h)
     doc.bind(h)

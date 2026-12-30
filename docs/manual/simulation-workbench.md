@@ -10,9 +10,9 @@
 
 ## 計算済みの作例を開く
 
-穴の周りの応力分布を調べるには **Help > Samples > Analysis > Kirsch Plate Quarter** を開きます。**Results** の [Probe と Path](probe-path.md) で点の値と経路のグラフを確認できます。[円孔板の拘束と表面力](verification-setup.md) も参照してください。
+穴の周りの応力分布を調べるには **Help > Samples > Simulation > Kirsch Plate Quarter** を開きます。**Results** の [Probe と Path](probe-path.md) で点の値と経路のグラフを確認できます。[円孔板の拘束と表面力](verification-setup.md) も参照してください。
 
-**Help > Samples > Analysis > Cantilever Bending** を選びます。**Results** に 100 N の変位分布が表示されます。**Compare** を開き、A に `Beam · 100 N`、B に `Beam · 50 N` を選んで **Compare** を押します。**A** と **B** を切り替え、最大変位が約 0.776 mm から 0.388 mm に変わることを確認できます。
+**Help > Samples > Simulation > Cantilever Bending** を選びます。**Results** に 100 N の変位分布が表示されます。このケースには先端中央を調べる **Probe.1** と中心線の **Path.1** が保存されています。**Compare** を開き、A に `Beam · 100 N`、B に `Beam · 50 N` を選んで **Compare** を押します。**A** と **B** を切り替え、最大変位が約 0.776 mm から 0.388 mm に変わることを確認できます。
 
 **Setup** で固定端と荷重、**Mesh** で共通の 5 mm メッシュを確認できます。ここまでは GUI だけで試せます。下の手順 1 からは、同じ梁を使って条件を一から設定します。
 
@@ -88,7 +88,7 @@ Part Design で選択した PartBody の面は Simulation に引き継がれま�
 
 ### 断面を見る
 
-1. **Help > Samples > Analysis > Cantilever Bending** を開き、右上の **Setup** を押します。
+1. **Help > Samples > Simulation > Cantilever Bending** を開き、右上の **Setup** を押します。
 2. 画面下の <img src="../assets/icons/section-view.png" width="25" alt="Section View"> **Section View** を押すと、梁の中央（X = 100 mm）を通る YZ 断面が現れます。ベージュの部分が材料です。穴や空洞は開いたままです。切り口には荷重や拘束を設定できません。
 3. **Mesh** に切り替えます。四面体の重心を基準に、表示する側にある要素を丸ごと残します。階段状に露出する内部の三角形で分割状態を確認します。新しく見えた内部の面に荷重は加わりません。
 

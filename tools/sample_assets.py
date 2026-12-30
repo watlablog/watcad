@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from watcad.chrome import tool_icon
-from watcad.samples import PARTS, PRODUCTS, SIMULATIONS
+from watcad.samples import BEAM_SIMULATION, PARTS, PRODUCTS, SIMULATIONS
 from watcad.sampleui import SampleGallery
 from watcad.sim.icons import sim_icon
 from watcad.ui import ViewerWindow
@@ -42,7 +42,7 @@ def thumbnail(view, item):
     if item in SIMULATIONS:
         view.remove_scalar_bar(render=False)
         plot = view.sim_scene.plot
-        if item == SIMULATIONS[0]:
+        if item == BEAM_SIMULATION:
             view.camera_position = ((255, -420, 145), (100, 10, 5), (0, 0, 1))
             plot.redraw(48., True, False)
         else:
@@ -97,6 +97,7 @@ def main():
     w = ViewerWindow()
     w.show()
     try:
+        # Python Scripts and Markdown cards illustrate the saved output, not a 3D viewport.
         items = SIMULATIONS if args.simulation_only else (*PARTS, *PRODUCTS, *SIMULATIONS)
         if args.kirsch_only:
             items = [item for item in items if item.title.startswith("Kirsch Plate")]

@@ -6,7 +6,7 @@
 
 ## まず結果を見る
 
-1. **Help > Samples > Analysis > Kirsch Plate Quarter** を開きます。
+1. **Help > Samples > Simulation > Kirsch Plate Quarter** を開きます。
 2. **Kirsch · Exact BC** を作業対象にし、**Results** の **Path A · Hole** を開きます。グラフの 90° 付近で円周方向応力が最大になります。
 3. **Kirsch · Finite** に切り替えて同じ経路を見ます。端面に一様な引張力をかけた場合の結果です。
 4. **Tools > Verification > Run All Benchmarks…** で **Full** を選び、**Run** を押します。終了後、**Open Verification Report…** から保存先の **report.html** を開きます。

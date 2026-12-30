@@ -31,6 +31,7 @@
 
 - [Markdown と HTML の操作](manual/reports.md)
 - [画像と容量の管理](manual/report-images.md) · [設計変更後の更新](manual/report-update.md)
+- [同じ梁の解析、Python、Markdown を収めた 3 段階の .watSim](manual/samples.md#同じ梁で技術計算とレポートを開く)
 - [片持ち梁の解析レポートを作る](tutorials/cantilever-report.md)
 
 ## 冷却ファンの例

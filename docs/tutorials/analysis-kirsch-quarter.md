@@ -2,7 +2,7 @@
 
 # S03　円孔板の 1/4 を解析し、板幅の影響を調べる
 
-**応用｜Analysis · Kirsch Plate Quarter**　円い穴のある板を左右に引っ張ります。穴の上端では、遠くからかけた応力の約 3 倍の応力が生じます。穴と板の端を離すと、この倍率はどう変わるでしょうか。
+**応用｜Simulation · Kirsch Plate Quarter**　円い穴のある板を左右に引っ張ります。穴の上端では、遠くからかけた応力の約 3 倍の応力が生じます。穴と板の端を離すと、この倍率はどう変わるでしょうか。
 
 [![1/4板の結果。穴の上端側に応力の高い領域が見える。色はミーゼス応力、後で経路上の円周方向応力を測る](../assets/tutorials/analysis-kirsch-quarter/peak.png)](../assets/tutorials/analysis-kirsch-quarter/peak.png)
 
@@ -15,7 +15,7 @@
 
 すでに保存した場合は **File** → **Open** で `KirschPlateQuarter.watPart` を開きます。長さ 100 mm、幅 50 mm、厚さ 1 mm、原点を中心に R5 の切り欠きがある形です。全板での作業と比べたいときは [S02 全板の一様引張](analysis-kirsch.md) を参照してください。
 
-**同梱の完成例を開いた方へ**　**Help** → **Samples** → **Analysis** 内の **Kirsch Plate Quarter** にある `Kirsch · Finite` がこの作例です。もう一つの `Exact BC` は[解析機能の検証用](../manual/verification.md)です。この実習では有限の板に一様な分布力を与えます。
+**同梱の完成例を開いた方へ**　**Help** → **Samples** → **Simulation** 内の **Kirsch Plate Quarter** にある `Kirsch · Finite` がこの作例です。もう一つの `Exact BC` は[解析機能の検証用](../manual/verification.md)です。この実習では有限の板に一様な分布力を与えます。
 
 ## 解析を始める
 

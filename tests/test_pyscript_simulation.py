@@ -12,7 +12,7 @@ from watcad.pyscript.simulation import (
     NumericalResult, export_result, selected_results, simulation_records,
 )
 from watcad.pyscript.snapshot import Snapshot
-from watcad.samples import SIMULATIONS
+from watcad.samples import BEAM_PYTHON
 from watcad.sim.storage import read_sim
 from test_sim_evaluations import _rows
 from test_sim_probe import _tet
@@ -20,7 +20,7 @@ from test_sim_probe import _tet
 
 @pytest.fixture
 def beam():
-    doc, path = read_sim(SIMULATIONS[0].path)
+    doc, path = read_sim(BEAM_PYTHON.path)
     history, _ = partfile.load_history(path)
     doc.bind(history)
     return doc, history
@@ -114,7 +114,7 @@ def test_absent_or_failed_solution_keeps_definitions(beam):
 def test_background_export_and_same_probe_path_as_results(tmp_path, beam):
     doc, _ = beam
     uid = doc.active_id
-    doc.active["evaluations"].extend(_rows())
+    doc.active["evaluations"] = list(_rows())
     doc.commit()
     records = simulation_records(doc)
     probe = records[records["case:" + uid]["probes"][0]["$ref"]]

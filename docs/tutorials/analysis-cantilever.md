@@ -2,11 +2,16 @@
 
 # S01　片持ち梁を作り、先端のたわみを測る
 
-**初級｜Analysis · Cantilever Bending**　片側を固定した鋼の棒を下向きに押します。荷重を半分にすると、先端はどれくらい戻るでしょうか。自分で作った梁に 100 N と 50 N を加え、色と数値の両方で確かめます。
+**初級｜Simulation · Cantilever Bending**　片側を固定した鋼の棒を下向きに押します。荷重を 100 N から 50 N に減らすと、先端のたわみはどう変わるでしょうか。変形図を重ね、先端の 1 点と梁の中心線上で変位を測ります。
+
+| 段階 | Help → Samples から開くもの |
+|---|---|
+| 解析を始める部品 | **Parts → Cantilever Beam** |
+| この章の完成例 | **Simulation → Cantilever Bending** |
 
 [![完成例。青い梁が変形後、薄いグレーが元の形。表示倍率20倍で右端が下がる](../assets/tutorials/analysis-cantilever/beam.png)](../assets/tutorials/analysis-cantilever/beam.png)
 
-**応用**　[Python で梁のたわみを比較する](python-cantilever.md) では、2 ケースの中心線の変位と理論曲線を重ねます。完成例は **Help → Samples → Analysis → Cantilever Bending** を開き、ツリーの **Python Scripts → Beam Deflection Comparison → Python Output** をダブルクリックします。
+この章の完成例には、解析条件と結果、計測点と経路を保存しています。続く [PY01](python-cantilever.md) で Python による比較を、[MD01](cantilever-report.md) で Markdown による設計判断の記録を加えます。
 
 [準備](#白紙から始める) · [条件設定](#解析を始める) · [計算](#メッシュと計算) · [先端の計測](#先端の変位を読む) · [理論値](#梁理論と比べる) · [保存](#保存して開き直す) · [寸法を変える](#長さと高さを変える) · [メッシュの比較](#メッシュを細かくするとどうなるか)
 
@@ -15,9 +20,9 @@
 1. [静解析用のパッケージを導入して起動](../../README.md#静解析を試す任意)します。白紙と WATCAD のロゴが見えます。
 2. [P03 片持ち梁](part-cantilever-beam.md) で原点に合わせた矩形に 200 と 20 の寸法を入れ、4 辺が緑の完全拘束を確認します。厚さ 10 の梁に SS400 を付けて `Cantilever Beam.watPart` を保存し、タブを開いたままここへ戻ります。
 
-**すでに保存した方**は **File** → **Open** で自分の `Cantilever Beam.watPart` を選びます。形状が X = 0～200、Y = 0～20、Z = 0～10 mm で、材料が **SS400** ならここから同じ操作です。
+**すぐに解析から始める場合**は、**Help → Samples → Parts → Cantilever Beam** をクリックします。自分で保存した部品を使うときは **File → Open** で `Cantilever Beam.watPart` を選びます。形状が X = 0～200、Y = 0～20、Z = 0～10 mm で、材料が **SS400** ならここから同じ操作です。
 
-**完成例と照らし合わせるとき**は **Help** → **Samples** → **Analysis** 内の **Cantilever Bending** をクリックします。計算済みの別文書で開きます。自作の条件を設定するときは元の部品タブに戻ります。
+**完成例と照らし合わせるとき**は **Help → Samples → Simulation → Cantilever Bending** をクリックします。計算済みの別文書で開きます。自作の条件を設定するときは元の部品タブに戻ります。
 
 ## 解析を始める
 
@@ -62,11 +67,11 @@
 1. ツリーの <img src="../assets/tutorials/simulation-tools/mesh.png" alt="Mesh" width="25"> `Mesh.1` をダブルクリックします。
 2. **Global** の **Element Size** を `5` mm にします。
 3. **Element Order** を **Parabolic · TET10** にします。四面体の角 4 点と辺の中間 6 点で変位を表します。
-4. **Midside Nodes** を **Follow CAD surfaces** にします。
+4. **Midside Nodes** を **Straight edges** にします。直線の辺の中央に中間節点を置きます。
 5. **Absolute Sag** がオフであることを確認します。
 6. **OK** をクリックします。メッシュの生成はこの後で行います。
 
-<a href="../assets/tutorials/analysis-cantilever/global.png"><img alt="全体の目標サイズ5 mm、2次四面体、曲面追従を指定" width="405" src="../assets/tutorials/analysis-cantilever/global.png"></a>
+<a href="../assets/tutorials/analysis-cantilever/global.png"><img alt="全体の目標サイズ5 mm、2次四面体、Straight edgesを指定" width="405" src="../assets/tutorials/analysis-cantilever/global.png"></a>
 
 ### 5　50 N のケースを複製で作る
 
@@ -119,7 +124,10 @@
 2. **Start** に `0, 10, 5`、**End** に `200, 10, 5` を入れ、**Samples** を `101` にします。
 3. スライダーを左端へ動かします。固定端の値はほぼ 0 です。
 4. スライダーを右端へ動かします。先ほどの **Probe** と同じ値です。
-5. **OK** をクリックします。
+5. **OK** をクリックします。`Beam · 100 N` の **Results** に `Probe.1` と `Path.1` が並びます。
+6. ツリーで **Results** を展開し、`Probe.1` と `Path.1` をそれぞれ右クリックして **Hide** で印を隠します。完成例もこの表示です。右クリックの **Show** で再表示でき、印を隠したままでもダブルクリックで計測値を確認できます。
+
+<a href="../assets/tutorials/analysis-cantilever/tree.png"><img alt="100 N の Results にある Probe.1 と Path.1" width="365" src="../assets/tutorials/analysis-cantilever/tree.png"></a>
 
 ### 2 ケースを同じ色の範囲で見る
 
@@ -153,13 +161,18 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 2. タブを閉じ、**File → Open** で `Cantilever Bending.watSim` を開きます。
 3. `Beam · 100 N` の **Results** で `Probe.1` をダブルクリックし、先端の値を確認して **Cancel** で閉じます。
 
-**ここまでで基本の作例は完成です。** `.watSim` が部品を参照します。次回、解析を続けるときも `.watSim` を開きます。下の実習は自分の作業フォルダに追加する比較用のコピーを使います。
+**ここまでで S01 は完成です。** 次回は解析条件と計測位置が入った `.watSim` を開きます。高さ 10 mm のまま保存しておくと、次の章で同じ計測点を使えます。
+
+- [PY01　Python で先端の変位を読み、2 ケースと梁理論を比較する](python-cantilever.md)
+- [MD01　Markdown に解析図と比較結果を載せ、設計判断を記録する](cantilever-report.md)
+
+ここからは任意の実習です。比較用のコピーを作って進めます。
 
 ## 長さと高さを変える
 
 同じ力をかけるとき、長さを半分にする方法と高さを倍にする方法ではどちらが効くでしょうか。基準とするのは 200 × 20 × 10 mm、100 N、5 mm メッシュの梁です。撮影には同梱部品の一時コピーを使ったため、画像のタブには元の部品名が表示されています。手元では比較用の名前を付けて保存します。
 
-[![先端中央のたわみの実測値を横棒、梁理論を縦線で比較。長さを半分、高さを倍とした梁はいずれも約0.097 mm](../assets/tutorials/analysis-cantilever/study.svg)](../assets/tutorials/analysis-cantilever/study.svg)
+[![先端中央のたわみのFEM値を横棒、梁理論を縦線で比較。長さを半分、高さを倍とした梁はいずれも約0.097 mm](../assets/tutorials/analysis-cantilever/study.svg)](../assets/tutorials/analysis-cantilever/study.svg)
 
 ### 1　比較用のファイルを作る
 
@@ -214,7 +227,7 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 
 ### 数値を比べる
 
-| 条件 | 先端中央の Uz 実測 (mm) | 梁理論 (mm) | 固定端の Z 反力 (N) |
+| 条件 | 先端中央の Uz（FEM）(mm) | 梁理論 (mm) | 固定端の Z 反力 (N) |
 |---|---:|---:|---:|
 | 基準 100 N | −0.775671 | −0.780488 | +100 |
 | 荷重 50 N | −0.387836 | −0.390244 | +50 |
@@ -227,7 +240,7 @@ X 方向の長さを L、Y 方向の幅を b、Z 方向の高さを h としま�
 
 さらに調べる場合は元の 200 × 20 × 10 mm の梁を使います。形状や荷重はそのままにして、要素サイズだけを変えます。
 
-1. `Cantilever Bending.watSim` を開き直します。
+1. `Cantilever Bending.watSim` を開き直します。**File → Save As…** で部品を `MeshStudy.watPart`、解析を `MeshStudy.watSim` として保存します。
 2. `Beam · 100 N` を右クリックして **Duplicate** で複製し、複製先を右クリックして **Rename…** で `Beam · 10 mm mesh` にします。
 3. 今作ったケース配下の **Mesh** の行をダブルクリックします。
 4. **Global** の **Element Size** を `10` にします。
@@ -264,4 +277,4 @@ I は幅 b に比例するので、100 N に対する理論たわみは元の半
 
 ---
 
-[← P03 梁の作図](part-cantilever-beam.md) · [S02 円孔板の引張 →](analysis-kirsch.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#初回ビルド)
+[← P03 梁の作図](part-cantilever-beam.md) · [梁の続き PY01 →](python-cantilever.md) · [S02 円孔板の引張 →](analysis-kirsch.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#初回ビルド)

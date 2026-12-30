@@ -6,7 +6,7 @@
 
 ## 1. 計算済みの円孔板を読み込む
 
-**Help > Samples > Analysis > Kirsch Plate Quarter** にある 2 ケース目の **Kirsch · Exact BC** を使います。解析時の節点、変位、物性値が `.watSim` 内にあるので、下の計測例は再計算せず試せます。
+**Help > Samples > Simulation > Kirsch Plate Quarter** にある 2 ケース目の **Kirsch · Exact BC** を使います。解析時の節点、変位、物性値が `.watSim` 内にあるので、下の計測例は再計算せず試せます。
 
 ```python
 from watcad.samples import ROOT

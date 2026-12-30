@@ -11,7 +11,7 @@ def check():
     from watcad.mdi import MdiWorkspace
     from watcad.reports import preview
     from watcad.reports.references import Resolver
-    from watcad.samples import SIMULATIONS
+    from watcad.samples import BEAM_REPORT
     from watcad.sim.storage import read_sim
 
     preview.prepare_preview()
@@ -21,7 +21,7 @@ def check():
     shell = QWidget()
     shell.setAttribute(Qt.WA_DontShowOnScreen)
     workspace = MdiWorkspace(shell, QMenu(shell))
-    doc, _ = read_sim(SIMULATIONS[0].path)
+    doc, _ = read_sim(BEAM_REPORT.path)
     report, = [e for e in doc.reports.items.values() if e.kind == "document"]
     resolve = Resolver(doc.reports, report, doc.scripts)
     for i, windowed in enumerate((False, True, False)):

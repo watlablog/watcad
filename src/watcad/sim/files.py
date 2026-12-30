@@ -17,6 +17,23 @@ def _load(path):
         return None, str(exc)
 
 
+def _reveal_lesson(tree, path):
+    """Show the completed work on first open without starting an editor or a run."""
+    target = {samples.BEAM_PYTHON.path: "script_output",
+              samples.BEAM_REPORT.path: "markdown_document"}.get(path.resolve())
+    if not target:
+        return
+    for key, row in tree.rows.items():
+        if key[0] == target:
+            parent = row.parent()
+            while parent:
+                parent.setExpanded(True)
+                parent = parent.parent()
+            tree.setCurrentItem(row)
+            tree.scrollToItem(row)
+            break
+
+
 def open_analysis(files, path, next_file, errors):
     w = files.window
     bundled = samples.bundled(path)
@@ -74,6 +91,8 @@ def open_analysis(files, path, next_file, errors):
                 if missing:
                     ws.simulation.missing_path = source
                 ws.simulation.enter(restore=True)
+                if bundled:
+                    _reveal_lesson(ws.simulation.tree, path)
             except (OSError, ValueError, RuntimeError) as exc:
                 if ws.simulation and not ws.simulation.active:
                     ws.simulation.dispose()

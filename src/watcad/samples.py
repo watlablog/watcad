@@ -34,14 +34,21 @@ PRODUCTS = (
     Sample("Bolted Plate", "One plate and four instances of a single bolt",
            "basics/Assembly.watProduct"),
 )
+BEAM_SIMULATION = Sample("Cantilever Bending", "SS400 · 100 N and 50 N · Solved",
+                         "basics/Cantilever Bending.watSim")
+BEAM_PYTHON = Sample("Beam Deflection Comparison", "FEM and theory · Plot and values",
+                     "basics/Beam Deflection Comparison.watSim")
+BEAM_REPORT = Sample("Cantilever Beam Report", "Deflection limit · Design review",
+                     "basics/Cantilever Beam Report.watSim")
 SIMULATIONS = (
-    Sample("Cantilever Bending", "SS400 · 100 N and 50 N · Solved · Python",
-           "basics/Cantilever Bending.watSim"),
+    BEAM_SIMULATION,
     Sample("Kirsch Plate", "Full plate · 10 MPa tension · Solved",
            "basics/Kirsch Tension.watSim"),
     Sample("Kirsch Plate Quarter", "Finite and Exact BC · Solved",
            "basics/Kirsch Tension Quarter.watSim"),
 )
+PYTHON_SCRIPTS = (BEAM_PYTHON,)
+MARKDOWN = (BEAM_REPORT,)
 PARTS = (
     Sample("Fan Bracket", "L-bracket with mounting slots", "fan/Fan Bracket.watPart"),
     Sample("Fan Frame", "Shaft and support arms", "fan/Fan Frame.watPart"),

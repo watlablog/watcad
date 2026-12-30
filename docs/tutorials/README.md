@@ -2,16 +2,10 @@
 
 # WATCAD チュートリアル
 
-**Help > Samples** にある部品 9 件、組立 2 件、解析 3 件を、白紙の画面から作ります。各手順の画像で選択位置や入力値を確認できます。
+**Help > Samples** の 16 作例を、部品 9 件、組立 2 件、解析 3 件、Python の技術計算 1 件、Markdown のレポート 1 件に分けて案内します。白紙から順に進めることも、前の章の完成品から始めることもできます。
 
 - [WATCAD の導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意)
-- [最初の部品を作る](../manual/tutorial.md)　4穴プレートを作図し、保存した部品を開いて厚さを変えます。
-- [初めての組立](product-bolted-plate.md)　サンプルの板とボルトを開き、ツリーの最上段をコピーして新しい Product に貼り付けます。
-- [片持ち梁を解析する](analysis-cantilever.md)　梁の作図から荷重の設定、たわみと理論値の比較まで進めます。
-- [Python で梁のたわみを比較する](python-cantilever.md)　計算済みの例を開き、2 ケースの解析結果と理論値を 1 枚のグラフに重ねます。
-- [梁の解析レポートを作る](cantilever-report.md)　式、解析図、Python の比較値を 1 つの文書にまとめ、HTML で配布します。
-- [冷却ファンを組み立てる](product-cooling-fan.md)　4 種類の部品を使い、羽根車だけが回るようにします。
-- [全 14 作例を画像から選ぶ](#サンプルから選ぶ)
+- [目的から選ぶ](#目的から選ぶ) · [片持ち梁で設計の流れを学ぶ](#片持ち梁で設計の流れを学ぶ) · [全 16 作例を画像から選ぶ](#サンプルから選ぶ)
 
 [![冷却ファンの完成形。クリックで必要な4部品の作成と組立へ](../assets/screenshots/cooling-fan.jpg)](product-cooling-fan.md)
 
@@ -21,13 +15,25 @@
 |---|---|---|
 | 初めての作図 | [P01 プレート](../manual/tutorial.md) | 100 × 60 × 10 mm の板に直径 6 mm の穴が 4 つ |
 | 部品を組み合わせる | [A01 Bolted Plate](product-bolted-plate.md) で同梱の 2 部品を開く | 同じボルトを 4 か所に配置できる |
-| 梁の曲がり方を予想する | [P03 梁](part-cantilever-beam.md) → [S01 曲げ解析](analysis-cantilever.md) | 荷重を半分にしたときのたわみを実測し、式と比べられる |
+| 梁の曲がり方を予想する | [P03 梁](part-cantilever-beam.md) → [S01 曲げ解析](analysis-cantilever.md) | 荷重を半分にしたときのたわみを計算し、式と比べられる |
 | 動く冷却ファンを作る | [P06 ブラケット](part-fan-bracket.md) → [P07 フレーム](part-fan-frame.md) → [P08 羽根車](part-impeller.md) → [P09 ねじ](part-socket-screw.md) → [A02 組立](product-cooling-fan.md) | 羽根車だけを回せる |
 | 穴の縁の応力を調べる | [P04 全板](part-kirsch-plate.md) → [S02 引張](analysis-kirsch.md) → [P05 1/4 板](part-kirsch-quarter.md) → [S03 対称条件と板幅の比較](analysis-kirsch-quarter.md) | 穴のどこに力が集中するかを読み、板幅の影響を説明できる |
 
+## 片持ち梁で設計の流れを学ぶ
+
+**100 N で先端のたわみを 0.5 mm 以下に抑えるには、梁の高さをどう決めるか。** これを練習用の設計条件にします。作図から始めるなら [P03 片持ち梁](part-cantilever-beam.md) で高さ 10 mm の梁を作って保存します。
+
+| 進む章 | ここから始めるときに Help → Samples で開くもの | この章で追加するもの |
+|---|---|---|
+| [S01　Simulation](analysis-cantilever.md) | Parts → Cantilever Beam | 100 N と 50 N の静解析、先端の Probe.1、中心線の Path.1 |
+| [PY01　Python Scripts](python-cantilever.md) | Simulation → Cantilever Bending | 先端変位を読むコード、理論曲線と解析値のグラフ、数値表 |
+| [MD01　Markdown](cantilever-report.md) | Python Scripts → Beam Deflection Comparison | 数式、解析図、Python の結果、高さ 10 mm を見送る理由と改善案 |
+
+**完成品を読むには**、**Markdown → Cantilever Beam Report** を開き、ツリーの同名の文書をダブルクリックします。3 段階とも高さは 10 mm です。最後に別名保存したコピーで高さを 20 mm に変え、再計算して採否を記録します。
+
 ## サンプルから選ぶ
 
-**Help > Samples** と同じ順に並んでいます。画像または名前をクリックすると作り方が開きます。P・A・S の番号はこのガイド内での目印です。
+**Help > Samples** と同じ順に並んでいます。画像または名前をクリックすると作り方が開きます。P・A・S・PY・MD の番号はこのガイド内での目印です。
 
 ### Parts ｜ 部品を作る
 
@@ -49,14 +55,26 @@
 | [![冷却ファンとブラケット](../../src/watcad/assets/samples/fan/Cooling%20Fan%20Unit.png)](product-cooling-fan.md) | [![プレートと4本のボルト](../../src/watcad/assets/samples/basics/Assembly.png)](product-bolted-plate.md) |
 | 4 種類・7 配置。回転の自由度を残す | 2 種類・5 配置。固定、軸合わせ、接触 |
 
-### Analysis ｜ 部品を解析する
+### Simulation ｜ 部品を解析する
 
 | [S01 Cantilever Bending](analysis-cantilever.md) | [S02 Kirsch Plate](analysis-kirsch.md) | [S03 Kirsch Plate Quarter](analysis-kirsch-quarter.md) |
 |---|---|---|
 | [![片持ち梁の変形](../../src/watcad/assets/samples/basics/Cantilever%20Bending.png)](analysis-cantilever.md) | [![全板を引っ張ったときの分布](../../src/watcad/assets/samples/basics/Kirsch%20Tension.png)](analysis-kirsch.md) | [![対称条件を使った1/4板の分布](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.png)](analysis-kirsch-quarter.md) |
 | 荷重・長さ・高さとたわみ | 一様引張と円周方向応力 | 板幅と応力集中係数 |
 
-### 寸法を変えて結果を比べる
+### Python Scripts ｜ 計算をモデルに残す
+
+<a href="python-cantilever.md"><img alt="梁理論と 2 ケースのたわみ曲線" width="400" src="../../src/watcad/assets/samples/basics/Beam%20Deflection%20Comparison.png"></a>
+
+- [PY01 Beam Deflection Comparison](python-cantilever.md)　先端の 1 点を 4 行で読み、同じスクリプトで中心線上の 101 点を比較します。
+
+### Markdown ｜ 判断の根拠を残す
+
+<a href="cantilever-report.md"><img alt="片持ち梁のレポートに埋め込んだ変位分布と比較表" width="400" src="../../src/watcad/assets/samples/basics/Cantilever%20Beam%20Report.png"></a>
+
+- [MD01 Cantilever Beam Report](cantilever-report.md)　計算済みの値と図を引用し、設計変更前後の判断を HTML で共有します。
+
+## 寸法を変えて結果を比べる
 
 比較用の部品は自分の作業フォルダに保存します。
 
@@ -70,7 +88,7 @@
    - [静解析の導入](../../README.md#静解析を試す任意)　自分で解析を実行する場合に追加します。計算済みの結果は GUI だけで開けます。
 2. 作例ごとに作業用フォルダを決めます。組立に使う部品は同じフォルダに保存しておくと選びやすくなります。
 3. 上の画像から作例を選びます。[A01](product-bolted-plate.md) は部品の作図を省いて組立から始められます。[P01 板](../manual/tutorial.md) と [P02 ボルト](part-simple-bolt.md) を自作した方は [保存済みファイルを挿入](product-bolted-plate.md#保存済みファイルから挿入する) できます。
-4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Parts** で部品単体、**Products** で組立の完成例、**Analysis** で計算済みの解析を開けます。
+4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Simulation**・**Python Scripts**・**Markdown** の作例はどれも解析ファイル（`.watSim`）が開きます。
 5. 途中で終えるときは **File** → **Save** で保存します。再開時は部品なら `.watPart`、組立なら `.watProduct`、解析なら `.watSim` を **File** → **Open** から開きます。関連部品も手元に残してください。
 
 ### 手順の読み方

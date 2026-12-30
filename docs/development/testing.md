@@ -112,6 +112,8 @@ pytest の一時ファイルには `tmp_path` などを使います。レポー�
 .venv/bin/python -m pytest -q tests/test_sim_document.py tests/test_sim_faces.py tests/test_sim_storage.py tests/test_sim_pair.py
 # 解析結果の Probe・Path と設定の保存
 .venv/bin/python -m pytest -q tests/test_sim_probe.py tests/test_sim_evaluations.py::test_annotations_round_trip
+# 梁の 3 段階の同梱データ、別名保存、教材とコード・文例の一致
+.venv/bin/python -m pytest -q tests/test_sim_beam_samples.py
 # CLI・Python API、解析プロセスとの受け渡し
 .venv/bin/python -m pytest -q tests/test_sim_pipeline.py
 # メッシュの仕様、生成、局所サイズと品質
@@ -265,7 +267,9 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 
 [同梱ファイル](../../src/watcad/assets/samples/)の更新を依頼された場合に限り、対応する行を選びます。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
 
-梁の部品や計算条件を変更した場合は、`gui` と `sim` を用意して `Cantilever Bending.watSim` を再計算し、一覧画像を作り直します。画像だけを更新する場合は 2 行目を実行します。
+梁の部品や計算条件を変更した場合は、`gui` と `sim` を用意して次の 1 行目を実行します。`Cantilever Beam.watPart` を参照し、解析だけの `Cantilever Bending.watSim`、計算コードと結果を加えた `Beam Deflection Comparison.watSim`、文書とキャプチャも含む `Cantilever Beam Report.watSim`、教材のグラフ PNG を生成します。部品と解析条件を変えずに教材を作り直す場合は 1 行目に `--reuse-solution` を付け、既存の 2 ケースの FEM 結果を再利用します。コードはリポジトリ内の `tools/beam_deflection_comparison.py` を実行します。
+
+2 行目は実画面で Simulation 3 件のサムネイルと一覧を撮影します。Python Scripts と Markdown のカードは、グラフとレポートの出力から用意した同名の PNG を使用します。
 
 ```sh
 .venv/bin/python tools/beam_simulation_sample.py

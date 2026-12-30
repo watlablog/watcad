@@ -13,7 +13,9 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QScrollArea
 from test_documents_gui import window
 from test_file_gui import choose, ready
 from watcad.productlinks import external_nodes, link_key
-from watcad.samples import PARTS, PRODUCTS, SIMULATIONS
+from watcad.samples import (
+    BEAM_PYTHON, BEAM_REPORT, BEAM_SIMULATION, MARKDOWN, PARTS, PRODUCTS, PYTHON_SCRIPTS, SIMULATIONS,
+)
 from watcad.sampleui import SampleCard, SampleGallery
 from watcad.sim.pair import open_sim
 
@@ -23,9 +25,13 @@ def open_sample(w, sample):
     QApplication.processEvents()
     dialog = next(d for d in w.findChildren(SampleGallery) if d.isVisible())
     cards = dialog.findChildren(SampleCard)
-    assert [c.sample for c in cards] == [*PARTS, *PRODUCTS, *SIMULATIONS]
-    assert [h.text() for h in dialog.findChildren(QLabel, "heading")] == ["Parts", "Products", "Analysis"]
-    assert cards[len(PARTS)-1].y() < cards[len(PARTS)].y() < cards[-1].y()
+    groups = PARTS, PRODUCTS, SIMULATIONS, PYTHON_SCRIPTS, MARKDOWN
+    assert [c.sample for c in cards] == [sample for group in groups for sample in group]
+    headings = ["Parts", "Products", "Simulation", "Python Scripts", "Markdown"]
+    assert [h.text() for h in dialog.findChildren(QLabel, "heading")] == headings
+    positions = {c.sample: c.y() for c in cards}
+    for before, after in zip(groups, groups[1:]):
+        assert positions[before[-1]] < positions[after[0]]
     assert all(not c.preview.isNull() for c in cards)
     card = next(c for c in cards if c.sample == sample)
     dialog.findChild(QScrollArea).ensureWidgetVisible(card)
@@ -57,7 +63,7 @@ def test_help_gallery_and_protected_sample(window, tmp_path, monkeypatch):
 
 def test_solved_beam_opens_independently_and_saves_both_files(window, tmp_path, monkeypatch):
     w = window
-    sample = SIMULATIONS[0]
+    sample = BEAM_SIMULATION
     original, part = open_sim(sample.path)
     originals = part.read_bytes(), sample.path.read_bytes()
     open_sample(w, sample)
@@ -105,6 +111,21 @@ def test_solved_beam_opens_independently_and_saves_both_files(window, tmp_path, 
     restored = w.active_simulation
     assert restored.scene.mode == "results" and w.history.session.path == new_part
     assert [restored.doc.status(c) for c in restored.doc.cases] == ["Up to date", "Up to date"]
+
+
+@pytest.mark.parametrize("sample, kind", [(BEAM_PYTHON, "script_output"), (BEAM_REPORT, "markdown_document")])
+def test_beam_lesson_reveals_result_in_simulation_without_opening_an_editor(window, sample, kind):
+    open_sample(window, sample)
+    tab = window.active_simulation
+    assert tab.scene.mode == "results" and not tab.doc.dirty
+    assert not window.scripts.editors() and not window.reports.pages
+    tree = tab.tree
+    assert tree.key()[0] == kind
+    row = tree.currentItem()
+    assert tree.viewport().rect().intersects(tree.visualItemRect(row))
+    while row.parent():
+        row = row.parent()
+        assert row.isExpanded()
 
 
 def test_constraints_and_first_sample_save(window, tmp_path, monkeypatch):

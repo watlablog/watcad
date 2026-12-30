@@ -8,8 +8,9 @@
 |---|---|---|
 | [Part Design](#初めて使う) | Parts → Four-Hole Plate | 左ドラッグで回転。ツリーの `Pad.1` をダブルクリックし、`Length` を 12 mm に変更して **Preview** |
 | [Assembly Design](#部品を組み立てる) | Products → Cooling Fan Unit | `Impeller.1` を選び、**Manipulation** で羽根車を回転 |
-| [Simulation](#部品の変形と応力を調べる) | Analysis → Cantilever Bending | **Compare** で 100 N と 50 N のたわみを比較 |
-| [技術レポート](#技術レポートを作る) | Analysis → Cantilever Bending | **Markdown Documents** の **Cantilever Beam Report** をダブルクリックし、**Preview** で理論値と解析値の比較表を確認 |
+| [Simulation](#部品の変形と応力を調べる) | Simulation → Cantilever Bending | **Compare** で 100 N と 50 N のたわみを比較 |
+| [Python Scripts](#python-で技術計算を残す) | Python Scripts → Beam Deflection Comparison | ツリーの **Python Output** をダブルクリックし、たわみ曲線と **Values** の数値を確認 |
+| [Markdown](#技術レポートを作る) | Markdown → Cantilever Beam Report | **Markdown Documents** の **Cantilever Beam Report** をダブルクリックし、高さ 10 mm の梁を採用しなかった理由を読む |
 
 自分で部品を作るときは **File > New Part** を選びます。ボタンやメニューは画面と同じ英語名で記載しています。
 
@@ -17,9 +18,7 @@
 - [サンプルの開き方と保存方法](manual/samples.md)
 - [アイコン一覧](manual/icons.md) · [ショートカット](manual/shortcuts.md) · [困ったとき](manual/troubleshooting.md)
 - [Python と AI で作図する](#python-と-ai-で作図する)
-- [Python で技術計算とグラフ作成を試す](manual/python-scripts.md) · [コードを文書のツリーに保存する](manual/python-scripts.md#文書のツリーに保存する)
-- [Python で梁の解析結果と理論値を比較する](tutorials/python-cantilever.md)
-- [梁の解析レポートを書いて HTML で配布する](tutorials/cantilever-report.md)
+- [梁の設計を、解析から採否の判断まで追う](tutorials/README.md#片持ち梁で設計の流れを学ぶ)
 
 ## 初めて使う
 
@@ -75,7 +74,6 @@
 |---|---|
 | 25　[WATCAD AI](manual/ai.md) | ChatGPT の利用設定を確認し、選択した穴に合う簡易ボルトを別 Body に作る。プレビューでの修正と手動操作への引き継ぎ |
 | 26　[Python Console とコード履歴](manual/python.md) | 作図関数を試し、Properties でコードを確認して手動変更を残したまま再編集する |
-| 26a　[Python Script Editor](manual/python-scripts.md) | NumPy・SciPy で計算し、Matplotlib の図を PNG で保存する。部品・組立・解析のツリーに計算コードを残す |
 
 > WATCAD AI は個人の ChatGPT Pro を想定した試験機能です。初回送信前にクレジット利用と週間上限を確認してください。初期設定の **Model** は開いている全タブの部品名と要約を送ります。送信内容は **Review** で確認できます。文章だけで質問する場合は **Chat** を選びます。
 
@@ -105,13 +103,27 @@
 | 36　[構造解析の精度を検証する](manual/verification.md) | 片持ち梁と円孔板の理論解、実測値、誤差とメッシュ収束、検証レポート |
 | 37　[結果評価と収束比較の Python API](manual/verification-api.md) | 任意の位置や経路で結果を取得し、メッシュ条件を変えて比較する |
 
+## Python で技術計算を残す
+
+寸法や材料を変えたとき、同じ計算で案を比べられるように、**Python Scripts** に計算手順を保存します。部品の体積、組立の質量、解析の変位などをモデルから読み取れます。**Keep Results** をオンにすると、コードと一緒にグラフや数値も残せます。
+
+| 章 | 目的 |
+|---|---|
+| 37a　[Python Script Editor](manual/python-scripts.md) | NumPy・SciPy で計算し、Matplotlib の図と数値表を作る。参照先や結果が古くなっていないかを確認する |
+
+- [PY01　解析済みの梁に Python を追加し、たわみを理論値と比較する](tutorials/python-cantilever.md)
+
 ## 技術レポートを作る
+
+**Markdown Documents** には、設計条件、検討した案、採否の理由を書きます。たとえば「梁を高くするとたわみは減るが、質量は増える」という判断を、数式や図、Python の計算結果と一緒に残せます。部品・組立・解析のどこからでも始められます。
 
 | 章 | 目的 |
 |---|---|
 | 38　[Markdown Documents](manual/reports.md) | 数式を書く、Python の計算結果を参照する、図入りの HTML を書き出す |
 | 39　[Asset Manager](manual/report-images.md) | 画像を挿入する、使用箇所を調べる、置換や圧縮で容量を調整する |
 | 40　[Capture View と更新](manual/report-update.md) | 3D ビューを記録する、設計変更後に計算や図を更新する |
+
+- [MD01　Python の結果を使って梁の高さを選び、根拠を HTML で共有する](tutorials/cantilever-report.md)
 
 ## 関連資料
 

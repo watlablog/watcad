@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from watcad.partfile import load_history
-from watcad.samples import SIMULATIONS
+from watcad.samples import BEAM_SIMULATION
 from watcad.sim.evaluations import evaluate, validate
 from watcad.sim.storage import read_sim, write_sim
 
@@ -19,23 +19,25 @@ def _rows():
 
 
 def test_annotations_round_trip(tmp_path):
-    doc, path = read_sim(SIMULATIONS[0].path)
+    doc, path = read_sim(BEAM_SIMULATION.path)
     doc.bind(load_history(path)[0])
     uid = doc.active_id
     key = doc.result_key(doc.active)
+    original = doc.active["evaluations"].copy()
     doc.active["evaluations"].extend(_rows())
     doc.commit()
     assert doc.result_key(doc.active) == key
     assert doc.status(doc.active) == "Up to date"
-    assert doc.undo() and not doc.active["evaluations"]
+    assert doc.undo() and doc.active["evaluations"] == original
     assert doc.redo()
     copied = doc.add_case(uid)
-    assert {r["id"] for r in copied["evaluations"]}.isdisjoint({"a", "b"})
+    assert {r["id"] for r in copied["evaluations"]}.isdisjoint({r["id"] for r in original} | {"a", "b"})
     file = tmp_path / "inspection.watSim"
     write_sim(file, doc, path, doc.source, str(uuid4()))
     loaded, _ = read_sim(file)
     case = next(c for c in loaded.cases if c["id"] == uid)
-    probe, line = case["evaluations"]
+    assert case["evaluations"][:len(original)] == original
+    probe, line = case["evaluations"][len(original):]
     result = loaded.results[uid]
     assert evaluate(result, probe)["displacement_z"][0] < 0
     values = evaluate(result, line)

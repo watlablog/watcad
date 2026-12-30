@@ -2,7 +2,7 @@
 
 # Probe と Path で解析結果を調べる
 
-**Help > Samples > Analysis > Kirsch Plate** を開きます。全板に一様引張荷重を与えた計算済みの例です。右上の **Results** で **Probe** を押すと 1 点の値を、**Path** を押すと経路に沿った分布を調べられます。
+**Help > Samples > Simulation > Kirsch Plate** を開きます。全板に一様引張荷重を与えた計算済みの例です。右上の **Results** で **Probe** を押すと 1 点の値を、**Path** を押すと経路に沿った分布を調べられます。
 
 ![円孔板の結果画面。穴の上に Probe、内周に Path を表示](../assets/screenshots/results-inspection.png)
 

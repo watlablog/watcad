@@ -4,7 +4,9 @@
 
 設計の根拠、計算式、結果の図を、対象の部品・組立・解析と一緒に保存できます。計算値とグラフを Python の出力に結び付けると、再計算のたびに数値を転記する手間が省けます。社外へ渡すときは、レポートを 1 つの HTML ファイルに書き出せます。
 
-- [完成例から始める　片持ち梁の解析レポート](../tutorials/cantilever-report.md)
+**Help > Samples > Markdown > Cantilever Beam Report** を開き、展開された **Markdown Documents** の **Cantilever Beam Report** をダブルクリックすると、保存済みの例を読めます。自分で同じ文書を書く場合は、前段階の **Python Scripts > Beam Deflection Comparison** から始めます。
+
+- [MD01　片持ち梁の設計判断を Markdown に残す](../tutorials/cantilever-report.md)
 - [画像の挿入・置換・圧縮と Asset Manager](report-images.md)
 - [3D ビューを記録し、仕様変更後に更新する](report-update.md)
 - [Python Script Editor でモデルと計算結果を読む](python-scripts.md)

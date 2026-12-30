@@ -90,4 +90,4 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
   .venv/bin/python tests/report_display.py --desktop
 ```
 
-[実画面の回帰テスト](../../tests/report_display.py) は独立した WATCAD で同梱の Cantilever Bending を開きます。レポートの数値と描画方式を確認し、CAD タブと 3 往復して表示が残ること、ページの再読込や描画方式の競合警告がないことを調べます。画素の確認はテスト用のプレビュー内で完結し、画像を保存しません。
+[実画面の回帰テスト](../../tests/report_display.py) は独立した WATCAD で同梱の Cantilever Beam Report を開きます。レポートの数値と描画方式を確認し、CAD タブと 3 往復して表示が残ること、ページの再読込や描画方式の競合警告がないことを調べます。画素の確認はテスト用のプレビュー内で完結し、画像を保存しません。

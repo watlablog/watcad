@@ -2,11 +2,11 @@
 
 # サンプルを開く
 
-同じ作例を白紙から作るには [チュートリアルの画像一覧](../tutorials/README.md#サンプルから選ぶ) を開きます。各画像から、部品の作り方、組立の順序、解析の条件設定に進めます。
+同じ作例を白紙から作るには [チュートリアルの画像一覧](../tutorials/README.md#サンプルから選ぶ) を開きます。各画像から、その作例の作成手順に進めます。
 
-白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。上から **Parts**（部品）、**Products**（組立）、**Analysis**（計算済みの解析）の順です。一覧の下にある解析は、スクロールして選びます。毎回、未保存の独立したコピーが開きます。
+白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。上から **Parts**（部品）、**Products**（組立）、**Simulation**（解析）、**Python Scripts**（技術計算）、**Markdown**（レポート）の順です。下の作例はスクロールして選びます。毎回、未保存の独立したコピーが開きます。
 
-![Samples の一覧。Parts、Products、Analysis の順に並ぶ](../assets/screenshots/samples.png)
+<a href="../assets/screenshots/samples.png"><img alt="Help から開く Samples の 5 区分" width="560" src="../assets/screenshots/samples.png"></a>
 
 ## 片持ち梁のたわみを調べる
 
@@ -17,9 +17,25 @@
 | 計算結果を見たいとき | 自分で固定端や荷重を設定したいとき |
 |---|---|
 | [![100 N を加えた梁の変位分布](../../src/watcad/assets/samples/basics/Cantilever%20Bending.png)](simulation-workbench.md) | [![解析前の梁](../../src/watcad/assets/samples/basics/Cantilever%20Beam.png)](simulation-workbench.md) |
-| **Analysis > Cantilever Bending** で 100 N の変位分布が開きます。**Compare** で 50 N の結果と比較できます。 | **Parts > Cantilever Beam** で部品を開き、**Start > Simulation** から [静解析の手順](simulation-workbench.md) に進みます。 |
+| **Simulation > Cantilever Bending** で 100 N の変位分布が開きます。**Compare** で 50 N の結果と比較できます。 | **Parts > Cantilever Beam** で部品を開き、**Start > Simulation** から [静解析の手順](simulation-workbench.md) に進みます。 |
 
-計算済みの作例は [Cantilever Bending.watSim](../../src/watcad/assets/samples/basics/Cantilever%20Bending.watSim) が [Cantilever Beam.watPart](../../src/watcad/assets/samples/basics/Cantilever%20Beam.watPart) を参照しています。手動でダウンロードするときは両方を同じフォルダに置き、`.watSim` を開きます。
+### 同じ梁で技術計算とレポートを開く
+
+下の 3 件は、同じ高さ 10 mm の梁と 2 ケースの結果を使います。いずれも **Simulation** のツリーから始まります。サンプルを開いても Python は実行されません。
+
+> **開いた作例の見分け方**
+>
+> 初回保存までは、参照する部品名に合わせて 3 件ともツリーの最上段に `Cantilever Beam.watSim` と表示されます。Python Scripts の作例では **Python Output**、Markdown の作例では **Cantilever Beam Report** が選択されています。
+
+| Help → Samples の区分 | 完成ファイル | 最初に見る場所 |
+|---|---|---|
+| Simulation | [Cantilever Bending.watSim](../../src/watcad/assets/samples/basics/Cantilever%20Bending.watSim) | 100 N の **Results** にある **Probe.1** と **Path.1** |
+| Python Scripts | [Beam Deflection Comparison.watSim](../../src/watcad/assets/samples/basics/Beam%20Deflection%20Comparison.watSim) | **Python Output** をダブルクリック。グラフの下で **Values** を選択 |
+| Markdown | [Cantilever Beam Report.watSim](../../src/watcad/assets/samples/basics/Cantilever%20Beam%20Report.watSim) | **Cantilever Beam Report** をダブルクリック。**Preview** の最後にある判断と改善案を確認 |
+
+手動でダウンロードするときは、使いたい `.watSim` と [Cantilever Beam.watPart](../../src/watcad/assets/samples/basics/Cantilever%20Beam.watPart) を同じフォルダに置き、`.watSim` を開きます。
+
+- [解析から始めて、自分でスクリプトや文書を追加する](../tutorials/README.md#片持ち梁で設計の流れを学ぶ)
 
 サンプル一覧から開いた解析を手元に残すには **File > Save**（⌘S）で部品と解析の保存先を順に選びます。次回は保存した `.watSim` から再開できます。
 
@@ -30,7 +46,7 @@
 | 全板 | 1/4 対称モデル |
 |---|---|
 | ![全板の引張](../../src/watcad/assets/samples/basics/Kirsch%20Tension.png) | ![1/4 板の引張](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.png) |
-| **Analysis > Kirsch Plate** | **Analysis > Kirsch Plate Quarter** |
+| **Simulation > Kirsch Plate** | **Simulation > Kirsch Plate Quarter** |
 
 **Results** の **Path A · Hole** を開くと、穴の周りの円周方向応力を角度別に読めます。1/4 板には通常荷重の **Finite** と無限平板の境界条件を使った **Exact BC** が入っています。[比較の手順と精度の読み方](verification.md)
 

@@ -13,7 +13,7 @@ def check():
     from PySide6.QtWidgets import QApplication
 
     from watcad.reports import preview
-    from watcad.samples import SIMULATIONS
+    from watcad.samples import BEAM_REPORT
     from watcad.ui import ViewerWindow
 
     errors = []
@@ -39,7 +39,7 @@ def check():
     w.resize(1080, 760)
     w.show()
     try:
-        w.files.open_paths([SIMULATIONS[0].path])
+        w.files.open_paths([BEAM_REPORT.path])
         wait_for(lambda: not w.busy and not w.files.active and w.active_simulation)
         cad = w.workspace.current
         doc = w.active_simulation.doc

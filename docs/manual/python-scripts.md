@@ -2,7 +2,7 @@
 
 # Python Script Editor で技術計算をする
 
-**Tools > Python Script Editor** で、WATCAD 本体に一時コードのタブを開きます。白紙からでも NumPy、SciPy、Matplotlib で計算できます。部品や解析を開くと、寸法・材料・解析結果を Python から読み取れます。
+**Tools > Python Script Editor** で、WATCAD 本体に一時コードのタブを開きます。白紙からでも NumPy、SciPy、Matplotlib で計算できます。部品の寸法や材料、組立の重心、解析結果を読み取り、設計を変更したときにも同じ計算で比較できます。
 
 本体のタブは**スクリプトごとに 1 つ**です。タブ内の **Editor** でコードを書き、**Output** でグラフや数値表を大きく表示します。実行しても画面は切り替わりません。**Return to Document** で参照元の文書に戻れます。
 
@@ -176,7 +176,11 @@ wcad.publish("Beam mass", beam.mass_kg, "kg")
 
 ## 解析結果を調べる
 
-1. **Help > Samples > Analysis > Cantilever Bending** を開きます。
+**完成例を見る**には **Help > Samples > Python Scripts > Beam Deflection Comparison** を開き、展開されたツリーで **Python Output** をダブルクリックします。**Editor** で保存されたコードを読めます。
+
+**自分で 1 点を調べる**ときは、スクリプトを追加する前の解析を使います。
+
+1. **Help > Samples > Simulation > Cantilever Bending** を開きます。
 2. **Tools > Python Script Editor** を選び、**Add Reference…** で `Beam · 100 N` の解析ケースを選び、別名を `study` にします。
 3. **References** で `study` を選び、**Include Numerical Data** にチェックを入れます。次のコードを実行します。
 

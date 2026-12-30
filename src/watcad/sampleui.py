@@ -8,11 +8,17 @@ from PySide6.QtWidgets import (
 )
 
 from .assemblyicons import icon
-from .samples import PRODUCTS, SIMULATIONS, PARTS
+from .samples import MARKDOWN, PARTS, PRODUCTS, PYTHON_SCRIPTS, SIMULATIONS
 from .sim.icons import sim_icon
 
 
 def _icon(kind):
+    if kind == "Python Scripts":
+        from .pyscript.tree import icon as script_icon
+        return script_icon("script")
+    if kind == "Markdown":
+        from .reports.tree import icon as report_icon
+        return report_icon("markdown_document")
     return sim_icon(kind) if kind == "Simulation" else icon(kind)
 
 
@@ -44,11 +50,16 @@ class SampleCard(QPushButton):
         p.setClipPath(path)
         image = box.adjusted(0, 0, 0, -52)
         if not self.preview.isNull():
-            # Match the full width, cropping only the spare viewport background.
             src = QRectF(self.preview.rect())
-            scale = max(image.width() / src.width(), image.height() / src.height())
-            src.setSize(image.size() / scale)
-            src.moveCenter(QRectF(self.preview.rect()).center())
+            if self.kind in ("Python Scripts", "Markdown"):
+                # Plot axes and document headings can extend to the image edges.
+                image.setSize(src.size().scaled(image.size() * .92, Qt.AspectRatioMode.KeepAspectRatio))
+                image.moveCenter(box.adjusted(0, 0, 0, -52).center())
+            else:
+                # Fill the card, cropping only the spare viewport background.
+                scale = max(image.width() / src.width(), image.height() / src.height())
+                src.setSize(image.size() / scale)
+                src.moveCenter(QRectF(self.preview.rect()).center())
             p.drawPixmap(image, self.preview, src)
         else:
             p.drawPixmap(int(image.center().x()) - 16, int(image.center().y()) - 16,
@@ -99,7 +110,9 @@ class SampleGallery(QDialog):
         row = 0
         for kind, name, items in (("Part", "Parts", PARTS),
                                   ("Product", "Products", PRODUCTS),
-                                  ("Simulation", "Analysis", SIMULATIONS)):
+                                  ("Simulation", "Simulation", SIMULATIONS),
+                                  ("Python Scripts", "Python Scripts", PYTHON_SCRIPTS),
+                                  ("Markdown", "Markdown", MARKDOWN)):
             heading = QHBoxLayout()
             badge = QLabel()
             badge.setPixmap(_icon(kind).pixmap(22, 22))

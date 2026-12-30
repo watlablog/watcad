@@ -29,7 +29,7 @@
 
 ## 円孔板を開いて境界条件を読む
 
-**Help > Samples > Analysis > Kirsch Plate Quarter** を開きます。ツリーで **Kirsch · Exact BC** をダブルクリックして有効にし、右上の **Setup** を押します。**Show Setup** と **Labels** をオンにすると、緑の記号が拘束、オレンジの矢印が表面力の向きを表します。
+**Help > Samples > Simulation > Kirsch Plate Quarter** を開きます。ツリーで **Kirsch · Exact BC** をダブルクリックして有効にし、右上の **Setup** を押します。**Show Setup** と **Labels** をオンにすると、緑の記号が拘束、オレンジの矢印が表面力の向きを表します。
 
 ![1/4 円孔板の左と下の対称面、右上の頂点拘束、右と上の外周面の分布表面力](../assets/simulation/verification-setup.png)
 
