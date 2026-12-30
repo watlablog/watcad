@@ -135,11 +135,15 @@ class Snapshot:
             raise ValueError("The referenced data is no longer available.") from exc
 
     def saved(self, source, report, output, plots, elapsed):
-        reads, values = report
+        from uuid import uuid4
+        reads, values, *outputs = report
         meta = dict(environment=environment(), elapsed_s=round(elapsed, 4), status="Completed",
                     time=datetime.now(UTC).isoformat(), source=digest(source), reads=reads,
                     fingerprint=self.fingerprint(reads), documents=self.documents,
                     bindings=[[r.alias, r.key, r.numerical] for r in self.references])
+        meta["run_id"] = str(uuid4())
+        if outputs:
+            meta["outputs"] = outputs[0]
         saved = SavedResult(encode(meta), output, values, plots)
         validate_result(saved)
         return saved
@@ -177,7 +181,7 @@ def read_report(folder):
             validate_values(values)
         except (TypeError, OverflowError, KeyError, RecursionError) as error:
             raise ValueError("Invalid published script values.") from error
-    return reads, values
+    return (reads, values, data["outputs"]) if "outputs" in data else (reads, values)
 
 
 def plot_bytes(images):

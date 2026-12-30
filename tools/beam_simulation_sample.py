@@ -1,7 +1,7 @@
 """Regenerate the solved gallery example with the gui and sim extras installed.
 
 Run .venv/bin/python tools/beam_simulation_sample.py from the repository.
-Pass --reuse-solution to refresh only the script and plot from the existing studies.
+Pass --reuse-solution to refresh the script, plot, captures and report from existing studies.
 The existing Cantilever Beam Part stays unchanged.
 """
 import argparse
@@ -19,6 +19,8 @@ from watcad import partfile
 from watcad.pyscript.figures import read_figures
 from watcad.pyscript.records import Reference
 from watcad.pyscript.snapshot import Snapshot, plot_bytes, read_report
+from watcad.reports.library import Binding
+from watcad.reports.references import Resolver
 from watcad.sim import SimulationDocument, StaticStudy
 from watcad.sim.compute import ComputeQueue
 from watcad.sim.storage import read_sim, write_sim
@@ -30,6 +32,49 @@ OUTPUT = BASICS / "Cantilever Bending.watSim"
 PLOT = Path(__file__).resolve().parents[1] / "docs/assets/tutorials/analysis-cantilever/python-comparison.png"
 SCRIPT = Path(__file__).with_name("beam_deflection_comparison.py")
 TITLE = "Beam Deflection Comparison"
+REPORT = "Cantilever Beam Report"
+MARKDOWN = r"""# 片持ち梁の静解析
+
+**検討項目**　荷重を半分にすると、梁のたわみも半分になるか。
+
+## 解析モデルと境界条件
+
+左端面を完全固定し、右端面に負の Z 方向の分布力を加えた。
+初期モデルは長さ 200 mm、幅 20 mm、高さ 10 mm の SS400 製の角棒である。
+比較する 2 ケースの初期荷重は 100 N と 50 N とした。
+
+{{ captures["boundary_conditions"] }}{width=88% align=center alt="固定端と荷重端" caption="図 1　固定条件と分布力の向き（ケース A）"}
+
+## 梁理論による見積り
+
+梁の長さを $L$、幅を $b$、高さを $h$、ヤング率を $E$ とする。
+断面二次モーメント $I$ と自由端の変位 $u_z(L)$ は次式で求める。
+荷重成分 $F_z$ は負で、下向きのたわみも負となる。
+
+$$
+I = \frac{bh^3}{12}, \qquad u_z(L)=\frac{F_z L^3}{3 E I}
+$$
+
+## 有限要素法との比較
+
+{{ captures["displacement_z"] }}{width=90% align=center alt="変位の Z 成分" caption="図 2　Z 方向変位の分布（ケース A）"}
+
+自由端の中央で変位の Z 成分を比較した。差は理論値に対する相対誤差の絶対値である。
+
+| ケース（初期荷重） | 梁理論 [mm] | FEM [mm] | 差 [%] |
+|:---|---:|---:|---:|
+| A（100 N） | {{ beam.values.theory_100N:.6f }} | {{ beam.values.fem_100N:.6f }} | {{ beam.values.error_100N:.3f }} |
+| B（50 N） | {{ beam.values.theory_50N:.6f }} | {{ beam.values.fem_50N:.6f }} | {{ beam.values.error_50N:.3f }} |
+
+## たわみ分布と考察
+
+{{ beam.figures["deflection"] }}{width=95% align=center alt="たわみ曲線" caption="図 3　中心線上 101 点の比較。実線は梁理論、記号は 5 点ごとの FEM 値。"}
+
+線形静解析では、ほかの条件を保って荷重を半分にすると変位も半分になる。
+初期モデルでは両ケースとも理論値と FEM 値の差が 1% 未満だった。
+次に高さだけを 2 倍にすれば、断面二次モーメントは 8 倍となり、
+理論上のたわみの大きさは 1/8 になる。
+"""
 
 
 def add_comparison(doc, history):
@@ -62,6 +107,46 @@ def add_comparison(doc, history):
                                      references=refs, keep_results=True, result=saved)
     doc.commit()
     return uid, image
+
+
+def add_report(doc, script_id):
+    """The two captured images and the retained plot have different owners."""
+    from watcad.reports.capture import sample_capture
+
+    reports = doc.reports
+    case_id = doc.cases[0]["id"]
+    bindings = [Binding("beam", "script", script_id)]
+    for mode, alias in (("setup", "boundary_conditions"), ("results", "displacement_z")):
+        previous = next((c for c in reports.captures.values() if c.name == alias), None)
+        if previous:
+            del reports.captures[previous.uid]
+            reports.remove_asset(previous.asset)
+        capture = sample_capture(doc, case_id, mode, alias)
+        bindings.append(Binding(alias, "capture", capture.uid))
+    previous = next((e for e in reports.items.values() if e.name == REPORT and e.kind == "document"), None)
+    if previous:
+        reports.edit(previous.uid, source=MARKDOWN, bindings=tuple(bindings))
+        uid = previous.uid
+    else:
+        uid = reports.add_document(reports.add_folder(), REPORT, MARKDOWN, bindings=bindings)
+    doc.commit()
+    return uid
+
+
+def check_report(doc, uid):
+    from watcad.reports.images import decode
+    from watcad.reports.render import expressions
+
+    entry = doc.reports.items[uid]
+    resolve = Resolver(doc.reports, entry, doc.scripts)
+    if resolve.status() != "Up to date":
+        raise RuntimeError("Check saved report references.")
+    outputs = [resolve(expr) for expr in expressions(entry.source)]
+    if sum(bool(item.text) for item in outputs) != 6 or sum(bool(item.image) for item in outputs) != 3:
+        raise RuntimeError("Expected six scalar comparisons and three figures.")
+    for item in outputs:
+        if item.image:
+            decode(item.image())
 
 
 def solve(history):
@@ -104,6 +189,7 @@ def main():
     else:
         doc = solve(history)
     uid, image = add_comparison(doc, history)
+    report_id = add_report(doc, uid)
 
     # Stage in the destination directory to preserve the relative Part link.
     with (NamedTemporaryFile(dir=BASICS, suffix=".watSim", delete_on_close=False) as tmp,
@@ -124,6 +210,7 @@ def main():
         snapshot = Snapshot.capture(saved, script.references, history=history, numerical=False)
         if snapshot.status(script.source, script.result) != "Up to date" or not image.save(plot.name):
             raise RuntimeError("Check the script bindings and saved comparison plot.")
+        check_report(saved, report_id)
         path.chmod(0o644)
         Path(plot.name).chmod(0o644)
         path.replace(OUTPUT)

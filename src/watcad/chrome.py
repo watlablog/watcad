@@ -13,6 +13,9 @@ from PySide6.QtWidgets import (
 
 from .viewdata import VIEW_MODES
 
+# Shared, machine-readable freshness status for the lower Update button.
+UPDATE_ROLE = Qt.ItemDataRole.UserRole + 10
+
 
 # All glyphs use a 32-unit canvas, including the tree and cursor-sized variants.
 _INK = "#24394d"
@@ -642,7 +645,7 @@ class SpecificationTree(QTreeWidget):
 
     @staticmethod
     def _script_row(key):
-        return bool(key and key[0] in ("script", "folder"))
+        return bool(key and key[0] in ("script", "folder", "markdown_folder", "markdown_document"))
 
     def _script_draggable(self, key):
         return self._script_row(key) and self.script_commands is not None and self.script_commands.can_edit()
@@ -676,7 +679,7 @@ class SpecificationTree(QTreeWidget):
         # Preserve visual order even when Ctrl-clicks were made in reverse.
         # Children travel with a selected parent and never get flattened.
         selected = {self._key(item) for item in items}
-        if len({self._script_row(key) for key in selected}) > 1:
+        if len({(self._script_row(key), key[0].startswith("markdown_")) for key in selected}) > 1:
             return []
         roots = []
         for item in items:

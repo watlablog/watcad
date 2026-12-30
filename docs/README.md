@@ -9,6 +9,7 @@
 | [Part Design](#初めて使う) | Parts → Four-Hole Plate | 左ドラッグで回転。ツリーの `Pad.1` をダブルクリックし、`Length` を 12 mm に変更して **Preview** |
 | [Assembly Design](#部品を組み立てる) | Products → Cooling Fan Unit | `Impeller.1` を選び、**Manipulation** で羽根車を回転 |
 | [Simulation](#部品の変形と応力を調べる) | Analysis → Cantilever Bending | **Compare** で 100 N と 50 N のたわみを比較 |
+| [技術レポート](#技術レポートを作る) | Analysis → Cantilever Bending | **Markdown Documents** の **Cantilever Beam Report** をダブルクリックし、**Preview** で理論値と解析値の比較表を確認 |
 
 自分で部品を作るときは **File > New Part** を選びます。ボタンやメニューは画面と同じ英語名で記載しています。
 
@@ -18,6 +19,7 @@
 - [Python と AI で作図する](#python-と-ai-で作図する)
 - [Python で技術計算とグラフ作成を試す](manual/python-scripts.md) · [コードを文書のツリーに保存する](manual/python-scripts.md#文書のツリーに保存する)
 - [Python で梁の解析結果と理論値を比較する](tutorials/python-cantilever.md)
+- [梁の解析レポートを書いて HTML で配布する](tutorials/cantilever-report.md)
 
 ## 初めて使う
 
@@ -102,6 +104,14 @@
 | 35　[頂点変位と分布表面力](manual/verification-setup.md) | 頂点の変位を成分ごとに指定し、表面力の分布と合力を確認する |
 | 36　[構造解析の精度を検証する](manual/verification.md) | 片持ち梁と円孔板の理論解、実測値、誤差とメッシュ収束、検証レポート |
 | 37　[結果評価と収束比較の Python API](manual/verification-api.md) | 任意の位置や経路で結果を取得し、メッシュ条件を変えて比較する |
+
+## 技術レポートを作る
+
+| 章 | 目的 |
+|---|---|
+| 38　[Markdown Documents](manual/reports.md) | 数式を書く、Python の計算結果を参照する、図入りの HTML を書き出す |
+| 39　[Asset Manager](manual/report-images.md) | 画像を挿入する、使用箇所を調べる、置換や圧縮で容量を調整する |
+| 40　[Capture View と更新](manual/report-update.md) | 3D ビューを記録する、設計変更後に計算や図を更新する |
 
 ## 関連資料
 

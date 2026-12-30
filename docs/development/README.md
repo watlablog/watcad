@@ -14,6 +14,7 @@
 | 線形静解析の精度、収束、未達の内訳を確認する | [構造解析の検証記録](structural-verification.md) · [全 72 条件の実測値](structural-verification.csv) |
 | Python Console と AI が共有する作図関数、引数、寸法や制約の指定方法を調べる | [WATCAD Python API](python-api/README.md) |
 | 汎用 Python の実行、停止、文書への保存、作図用 Console との境界を調べる | [Python Script Editor の設計と検証](python-scripts.md) · [操作例](../manual/python-scripts.md) |
+| Markdown のプレビュー、数式、画像、HTML の扱いを調べる | [技術レポートの描画と検証](report-rendering.md) · [操作例](../manual/reports.md) |
 | WATCAD AI の認証、送信内容、利用上限を確認する | [AI 連携の設計と検証手順](../../AI_INTEGRATION.md) · [利用設定](../manual/ai.md) |
 | 仕様の経緯、手動確認の手順、画像や当時の制約を調べる | [M0〜M29 の検証索引](verification.md) |
 
@@ -36,6 +37,7 @@
 | 画面と表示 | [ui.py](../../src/watcad/ui.py) の Qt ウィンドウ、[chrome.py](../../src/watcad/chrome.py) のアイコン、[viewport.py](../../src/watcad/viewport.py) の VTK 表示・選択、[mdi.py](../../src/watcad/mdi.py) の複数文書表示 |
 | 計測 | [measurepanel.py](../../src/watcad/measurepanel.py) の操作パネル、[measurement.py](../../src/watcad/measurement.py) の計測と再評価、[measuregeom.py](../../src/watcad/measuregeom.py) の距離計算、[measurecache.py](../../src/watcad/measurecache.py) の実形状の保持と復元、[measure.inc](../../tools/smlib-native/measure.inc) の実形状への問い合わせ |
 | 保存 | [fileui.py](../../src/watcad/fileui.py) の操作、[partcodec.py](../../src/watcad/partcodec.py) の変換、[storage.py](../../src/watcad/storage.py) の SQLite 入出力。[初期形式](../m24-verification.md) · [結果ソリッドと修復待ちの履歴](../m26-verification.md) |
+| 技術レポート | [reports/](../../src/watcad/reports/) の `library.py` と `persistence.py` が本文・画像を管理。`references.py` が保存済みの出力を解決し、`update.py` が更新を制御 |
 | テスト | [テストコード](../../tests/) · [実装と優先テストの対応表](testing-policy.md#変更影響分析) · [結果の報告](testing-policy.md#結果の報告) |
 
 ## ドキュメントを更新する

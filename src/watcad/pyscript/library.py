@@ -239,7 +239,7 @@ class ScriptLibrary:
         roots = [e.uid for e in self.items.values() if e.parent in anchors]
         return ScriptLibrary({e.uid: e for e in self.branch(roots)})
 
-    def paste(self, entries, parent, *, remap=None):
+    def paste(self, entries, parent, *, remap=None, ids=None):
         """Copy a preordered forest from the in-app clipboard. No trust is transferred."""
         mapping, added = {}, []
         for entry in entries:
@@ -248,21 +248,23 @@ class ScriptLibrary:
             refs = tuple(map(remap, entry.references)) if remap else entry.references
             uid = self._add(entry.kind, destination, entry.name, entry.source, entry.description,
                             references=refs, keep_results=entry.keep_results)
+            if ids is not None:
+                ids[entry.uid] = uid
             if entry.kind == "folder":
                 mapping["folder", entry.uid] = uid
             if not folder:
                 added.append(uid)
         return added
 
-    def import_from(self, other_library, mapping, *, remap=None):
+    def import_from(self, other_library, mapping, *, remap=None, ids=None):
         if other_library:
             if remap is None:
                 keys = {f"{s}:{i}": f"{d}:{j}" for (s, i), (d, j) in mapping.items()}
                 remap = partial(records.remap, mapping=keys)
             for src, dst in mapping.items():
-                ids = [e.uid for e in other_library.children(src)]
-                if ids:
-                    self.paste(other_library.branch(ids), dst, remap=remap)
+                roots = [e.uid for e in other_library.children(src)]
+                if roots:
+                    self.paste(other_library.branch(roots), dst, remap=remap, ids=ids)
 
     def validate(self, valid=None):
         total = 0

@@ -427,7 +427,7 @@ class ProductWorkspace(DocumentWorkspace):
             if first:
                 self.viewport.fit()
 
-    def _read(self, paths, callback):
+    def _read(self, paths, callback, *, failed=None):
         w = self.window
         known = self.catalog.known(w.documents.values(), paths)
         w._set_busy(True)
@@ -437,6 +437,8 @@ class ProductWorkspace(DocumentWorkspace):
             if error:
                 w._set_busy(False)
                 self.error(error)
+                if failed:
+                    failed(str(error))
                 return
             self.catalog.accept(*result)
             self.catalog.watch(w.documents.values())
@@ -524,9 +526,11 @@ class ProductWorkspace(DocumentWorkspace):
             key = w.add_document(ref.editable(), ref.view, catalog)
             w.benches.callers[key] = self.key
 
-    def update_product(self):
+    def update_product(self, done=None):
         w, h = self.window, self.history
         if not w.can_switch():
+            if done:
+                done("Finish the active operation before updating.")
             return
         draft = h.draft()
 
@@ -536,6 +540,8 @@ class ProductWorkspace(DocumentWorkspace):
             except ValueError as exc:
                 w._set_busy(False)
                 self.error(str(exc))
+                if done:
+                    done(str(exc))
                 return
             errors = dict(result.errors)
             for key in result.stale:
@@ -550,6 +556,8 @@ class ProductWorkspace(DocumentWorkspace):
             w._set_busy(False)
             if error:
                 self.error(error)
+                if done:
+                    done(str(error))
                 return
             success, problems = result
             if problems:
@@ -568,8 +576,10 @@ class ProductWorkspace(DocumentWorkspace):
                 self.selection, self.selected_constraint = [], None
                 self.refresh()
             w._prompt()
+            if done:
+                done(str(next(iter(problems.values()))) if problems else None)
 
-        self._read([n["path"] for n in external_nodes(draft) if n["path"]], loaded)
+        self._read([n["path"] for n in external_nodes(draft) if n["path"]], loaded, failed=done)
 
     def properties(self):
         doc = self.history.document

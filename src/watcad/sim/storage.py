@@ -1,4 +1,4 @@
-"""Single-file .watSim v5, with support for reading v1–v4 definitions and arrays.
+"""Single-file .watSim v6, with support for reading v1–v5 definitions and arrays.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -20,11 +20,12 @@ import numpy as np
 
 from .. import materials
 from ..pyscript import library
+from ..reports import persistence as reports
 from ..storage import APPLICATION_ID, StorageError, _check_path, _decode, _encode
 from .document import SimulationDocument
 from .result import Result, _validate, validate_mesh
 
-_VERSION = 5
+_VERSION = 6
 _CHUNK = 1024 * 1024
 _MAX_ARRAY = 64 * _CHUNK
 _MAX_DATASET = 256 * _CHUNK
@@ -57,7 +58,8 @@ _SCHEMA = (
     "payload BLOB NOT NULL, PRIMARY KEY(owner,field,position)) STRICT, WITHOUT ROWID",
 )
 _SCHEMAS = {1: _SCHEMA, 2: _SCHEMA, 3: _SCHEMA,
-            4: _SCHEMA + library.LEGACY_SCHEMA, 5: _SCHEMA + library.SCHEMA}
+            4: _SCHEMA + library.LEGACY_SCHEMA, 5: _SCHEMA + library.SCHEMA,
+            6: _SCHEMA + library.SCHEMA + reports.SCHEMA}
 
 
 @contextmanager
@@ -235,13 +237,13 @@ def _check_camera(view):
 def write_sim(path, doc, part_path, source, document_id):
     """Write only to the caller's fresh staging path. Publishing is a paired operation."""
     path, part_path = Path(path).absolute(), Path(part_path).absolute()
-    script_version = _VERSION if doc.scripts.extended else 4 if doc.scripts else None
+    script_version = _VERSION if doc.reports else 5 if doc.scripts.extended else 4 if doc.scripts else None
     with _errors(), closing(_create(path, script_version)) as db, db:
         UUID(document_id)
         if part_path.suffix.lower() != ".watpart" or source["document_id"] == document_id:
             raise StorageError("Invalid Part link in the simulation.")
         data = dict(doc.to_dict(), source=source)
-        SimulationDocument.from_dict(data, scripts=doc.scripts)
+        SimulationDocument.from_dict(data, scripts=doc.scripts, reports=doc.reports)
         _check_camera(data["view"])
         ids = {case["id"] for case in doc.cases}
         errors = {uid: message for uid, message in doc.errors.items() if uid in ids}
@@ -257,6 +259,9 @@ def write_sim(path, doc, part_path, source, document_id):
         if script_version:
             version = script_version
             library.write(db, doc.scripts, extended=version >= 5)
+        if version >= 6:
+            reports.check_space(path, doc.reports)
+            reports.write(db, doc.reports)
         db.execute(f"PRAGMA user_version={version}")
         for result in results.values():
             meshes.setdefault(result.metrics["mesh_key"], result.mesh)
@@ -350,9 +355,12 @@ def _restore(db, path, version):
         raise StorageError("Invalid simulation document or external Part link.")
     definitions = _decode(data)
     scripts = library.read(db, extended=version >= 5) if version >= 4 else None
-    if version >= 4 and not scripts:
+    if 4 <= version < 6 and not scripts:
         raise StorageError("Missing simulation Python Scripts.")
-    doc = SimulationDocument.from_dict(definitions, scripts=scripts)
+    annotations = reports.read(db) if version >= 6 else None
+    if version >= 6 and not annotations:
+        raise StorageError("Missing simulation reports.")
+    doc = SimulationDocument.from_dict(definitions, scripts=scripts, reports=annotations)
     _check_camera(doc.view)
     doc.path, doc.document_id, doc.save_revision = path, uid, revision
     ids = {case["id"] for case in doc.cases}

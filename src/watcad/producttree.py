@@ -198,6 +198,8 @@ class ProductTree(SpecificationTree):
         if not self.ws.window.can_switch():
             return
         kind, ident = self._key(row)
+        if (reports := vars(self.ws.window).get("reports")) and reports.edit(kind, ident):
+            return
         if kind == "script_output":
             return self.ws.window.scripts.open(ident, "output")
         if kind == "script":
@@ -270,7 +272,7 @@ class ProductTree(SpecificationTree):
         kind, ident = self._key(row)
         menu = QMenu(self)
         scripts = vars(ws.window).get("scripts")
-        if scripts and any(k[0] in ("script", "folder") for k in keys):
+        if scripts and any(k[0] in ("script", "folder", "markdown_folder", "markdown_document", "capture", "captures") for k in keys):
             scripts.menu(menu, keys)
             if not menu.isEmpty():
                 menu.exec(self.viewport().mapToGlobal(pos))

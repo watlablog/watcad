@@ -71,6 +71,7 @@ class ScriptAPI:
         self._folders = payload.get("folders", {})
         self._prepared = {}
         self._reads, self._values = set(), {}
+        self._keys, self._names = {}, {}
         self.refs = _References(self, payload.get("aliases", {}))
 
     def _read(self, path):
@@ -133,7 +134,7 @@ class ScriptAPI:
             self._prepared[uid] = NumericalResult(self._folder / self._folders[uid])
         return self._prepared[uid]
 
-    def publish(self, name, value, unit=""):
+    def publish(self, name, value, unit="", *, key=None):
         """Add one scalar to the Values table. Nothing is written to the CAD model."""
         if isinstance(value, bool) or not isinstance(value, Real):
             raise ValueError("Publish a real scalar, not a sequence or a Boolean.")
@@ -141,14 +142,35 @@ class ScriptAPI:
         validate_values((row,))
         if name in self._values or len(self._values) >= 4096:
             raise ValueError("Use a unique name for each of at most 4096 values.")
+        if key is not None:
+            if not isinstance(key, str) or not key.isidentifier() or len(key) > 128 or key in self._keys:
+                raise ValueError("Use a unique identifier as the value key.")
+            self._keys[key] = len(self._values)
         self._values[name] = row
 
-    def publish_image(self, image):
+    def _check_name(self, name):
+        if name is not None and (not isinstance(name, str) or not name.strip() or not name.isprintable()
+                                 or len(name.encode()) > 256 or name in self._names):
+            raise ValueError("Choose a unique, nonempty figure name.")
+
+    def publish_figure(self, fig, *, name=None):
+        """Publish a named Matplotlib snapshot and remove it from the pyplot show queue."""
+        self._check_name(name)
+        self._images.publish_figure(fig)
+        if name is not None:
+            self._names[name] = self._images.count - 1
+
+    def publish_image(self, image, *, name=None):
         """Append a NumPy RGB(A) image, uint8 or floating point in [0, 1]."""
+        self._check_name(name)
         self._images.publish_image(image)
+        if name is not None:
+            self._names[name] = self._images.count - 1
 
     def _finish(self):
         self._finish_images()
         report = dict(values=list(self._values.values()), reads=sorted(self._reads, key=repr))
+        if self._keys or self._names:
+            report["outputs"] = dict(values=self._keys, figures=self._names)
         with (self._folder / "published.json").open("x", encoding="utf-8") as stream:
             stream.write(encode(report))

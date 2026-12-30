@@ -140,6 +140,8 @@ class ScriptController(ScriptTabs):
                     self._refresh_owner(ws.simulation.doc, draft_only=False)
             for editor in self.editors():
                 self._label(editor)
+            if reports := vars(self.w).get("reports"):
+                reports.sync()
         finally:
             self._snapshots = None
             self._syncing_pages = False
@@ -161,7 +163,7 @@ class ScriptController(ScriptTabs):
             editor.refresh_inputs()
         editor.refresh_folder()
 
-    def _changed(self, owner, select=()):
+    def _changed(self, owner, select=(), *, saving=False):
         ws = self.workspace(owner)
         doc = _document(owner)
         if owner is ws.history:
@@ -170,7 +172,7 @@ class ScriptController(ScriptTabs):
             else:
                 ws.scene_doc = doc
         tree, rows = self.widgets(owner)
-        active = self.owner is owner
+        active = self.owner is owner and not saving
         redraw(self.w, tree, rows, doc, select if active and not self.flushing else ())
         if active and not self.flushing:
             if hasattr(doc, "bodies"):
@@ -259,6 +261,11 @@ class ScriptController(ScriptTabs):
             return False
         if not self._editable(owner):
             return True
+        if reports := vars(self.w).get("reports"):
+            before = _document(owner).reports
+            for page in reports.pending(owner):
+                if not page.resolve_changes() or before != _document(owner).reports:
+                    return True
         if pending := self.pending(owner):
             before = _document(owner).scripts
             if not all(editor.resolve_changes() for editor in pending):
@@ -507,6 +514,8 @@ class ScriptController(ScriptTabs):
 
     def menu(self, menu, keys):
         """Return True when the selection is reserved for script commands."""
+        if (reports := vars(self.w).get("reports")) and reports.menu(menu, keys):
+            return True
         if len(keys) == 1 and (target := record_key(keys[0])):
             menu.addSeparator()
             for title, action in (("Copy Python Reference", "copy"), ("Insert Python Reference", "reference"),
@@ -539,6 +548,8 @@ class ScriptController(ScriptTabs):
         return script
 
     def key(self, event):
+        if (reports := vars(self.w).get("reports")) and reports.key(event):
+            return True
         keys = self.keys()
         if len(keys) == 1 and keys[0][0] in TABS:
             if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):

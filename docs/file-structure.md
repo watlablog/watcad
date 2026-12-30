@@ -23,6 +23,16 @@
 - 共有前に、コードのコメントやパス、保存した出力と図に公開したくない情報がないか確認してください。
 - [登録と再実行の手順](manual/python-scripts.md#文書のツリーに保存する) · [旧版との互換性](manual/files.md#部品の保存と再読込の範囲)
 
+## 技術レポートを保存する・配布する
+
+編集用の **Markdown Documents** は、作成した `.watPart`・`.watProduct`・`.watSim` の中に本文、参照設定、埋め込み画像、記録した 3D ビューと一緒に保存します。Python の結果を参照する場合は、スクリプトと同じ文書にレポートを置きます。たとえば梁の解析値を再計算してレポートを更新する場合は `.watSim` を開き、参照先の `.watPart` も用意します。
+
+閲覧用には **Export HTML…** で数式や図を含む 1 つの `.html` を作れます。受け取った人はブラウザーで読めます。設計変更を反映するには、元の文書で結果を更新してから再度書き出します。
+
+- [Markdown と HTML の操作](manual/reports.md)
+- [画像と容量の管理](manual/report-images.md) · [設計変更後の更新](manual/report-update.md)
+- [片持ち梁の解析レポートを作る](tutorials/cantilever-report.md)
+
 ## 冷却ファンの例
 
 **Help > Samples > Products > Cooling Fan Unit** では、4 種類の部品を 7 か所に配置しています。ねじは 1 つのファイルを 4 回使います。

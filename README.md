@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>設計・組立・静解析をひとつの 3D CAD で。</strong></p>
+<p align="center"><strong>設計・組立から静解析、技術レポートまでをひとつの 3D CAD で。</strong></p>
 
 ![WATCADの白紙画面と冷却ファン。ハブの左側は組立の3Dモデル、右側は羽根車単体のミーゼス応力分布とメッシュ](docs/assets/watcad-fan.png)
 
@@ -15,7 +15,7 @@
 2. [ファイル構成](docs/file-structure.md)　部品・組立・解析の関係
 3. [導入](#初回ビルド)　Mac でのビルドと起動
 4. [使い方](docs/README.md)　マウス操作とツールの解説
-5. [チュートリアル](docs/tutorials/README.md)　白紙から作る全 14 作例
+5. [チュートリアル](docs/tutorials/README.md)　白紙から作る 14 作例と、Python 計算・レポートの応用例
 
 ## 初回ビルド
 
@@ -42,6 +42,8 @@ uv run --locked --extra gui watcad view
 
 **Help > Samples > Analysis > Cantilever Bending** で、片持ち梁の計算済みの結果を表示できます。
 
+- [梁の解析レポートを開き、数式とグラフを HTML に書き出す](docs/tutorials/cantilever-report.md)
+
 <details>
 <summary>自分で解析するためのパッケージを追加する</summary>
 
@@ -63,4 +65,5 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 
 - [開発者向けガイド](docs/development/README.md)
 - [WATCAD 本体の MIT License](LICENSE)
+- [同梱の MathJax・TeX フォントとレポート用ライブラリのライセンス](docs/development/report-rendering.md#依存関係)
 - [NVIDIA USD BRep](https://github.com/NVIDIA-Omniverse/usd-brep) などの外部依存には、それぞれのライセンスが適用されます。

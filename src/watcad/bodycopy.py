@@ -17,6 +17,7 @@ from .graphics import TOPOLOGY
 from .partcodec import _plain, decode_pending, decode_result_appearance, encode_document, prune_solids, region_key
 from .pyscript import records
 from .pyscript.library import owners as script_owners
+from .reports.library import owners as report_owners
 from .references import LINEAR
 
 
@@ -212,8 +213,9 @@ def capture(document, snapshot, ids):
     groups = _groups(document, ids)
     members = {owner for group in groups.values() for owner in group}
     source = _members(document, members)
-    source.scripts = document.scripts.subset({("body", i) for i in members} |
-                                             {("group", g["id"]) for g in source.geometry_groups})
+    anchors = report_owners(source) - {("root", None)}
+    source.scripts = document.scripts.subset(anchors)
+    source.reports = document.reports.subset(anchors)
     if not ids or not ids <= members or any("pending" in b for b in source.bodies):
         raise ValueError("Select one or more healthy bodies to copy.")
     by_id = {b["id"]: b for b in source.bodies}
@@ -472,18 +474,20 @@ def _history(draft, source, bodies, *, repair=False, replacing=(), before=None,
         key = topology(key) if key[0] in TOPOLOGY else (key[0], ids[key[1]])
         draft.appearance[key] = props.copy()
     draft.source_versions.extend(codehistory.transfer(source, draft, ids))
-    if source.scripts:
-        mapping = {("body", i): ("body", dest) for i, dest in bodies.items()}
-        mapping.update({("group", g["id"]): ("group", ids[g["id"]]) for g in source.geometry_groups})
+    if source.scripts or source.reports:
         # Shared with elementcopy: only members of the clipboard were cloned.
         # An implied destination owner in "bodies" is not a copy of the source.
         copied = (("body", source.bodies), ("group", source.geometry_groups),
                   ("geometry", source.geometry_features), ("feature", source.features),
                   ("sketch", source.sketches), ("measure", source.measures))
-        keys = {f"{kind}:{item['id']}": f"{kind}:{ids[item['id']]}"
-                for kind, items in copied for item in items}
-        draft.scripts.import_from(source.scripts, mapping,
+        mapping = {(kind, item["id"]): (kind, ids[item["id"]]) for kind, items in copied for item in items}
+        keys = {f"{kind}:{i}": f"{kind}:{j}" for (kind, i), (_, j) in mapping.items()}
+        occupied = {entry.parent for lib in (source.scripts, source.reports) for entry in lib.items.values()}
+        mapping = {k: v for k, v in mapping.items() if k in occupied}
+        new_scripts = {}
+        draft.scripts.import_from(source.scripts, mapping, ids=new_scripts,
                                   remap=lambda ref: records.remap(ref, keys, same=same_part))
+        draft.reports.import_from(source.reports, mapping, scripts=new_scripts, same=same_part)
     return by_id
 
 
@@ -563,6 +567,7 @@ def _quarantine(draft, owner, members, clipboard, original, issues, failure):
     # Pending replay stores geometry only. Keep scripts from unavailable
     # operands or ShapeSets in the document instead of duplicating on repair.
     draft.scripts.rescue(script_owners(draft))
+    draft.reports.rescue(report_owners(draft))
     draft.retain_order()
     for key in source.appearance:
         draft.appearance.pop(key)

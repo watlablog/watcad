@@ -349,7 +349,9 @@ class AssemblyControls:
         return self.kind == "Manipulation"
 
     def update_product(self):
-        if self.ws and not self.busy:
+        if reports := getattr(self.window, "reports", None):
+            reports.update.start()
+        elif self.ws and not self.busy:
             self.ws.update_product()
 
     def set_active(self, active):

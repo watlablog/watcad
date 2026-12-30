@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .assembly import IDENTITY, KINDS as CONSTRAINTS, compose, inverse
 from .partcodec import MAX_COUNTER, _measure_target
+from .reports.library import Library as ReportLibrary, owners as report_owners
 from .pyscript.library import ScriptLibrary, owners
 from .session import DocumentSession, _now
 
@@ -69,6 +70,7 @@ class ProductDocument:
     applied: list = field(default_factory=list)
     pending: bool = False
     scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
+    reports: ReportLibrary = field(default_factory=ReportLibrary)
 
     def clone(self):
         return deepcopy(self)
@@ -269,6 +271,7 @@ class ProductDocument:
         if len(self.constraints) != old_count:
             self.pending = True
         self.scripts.rescue(owners(self))
+        self.reports.rescue(report_owners(self))
 
     def validate(self):
         if (not _text(self.name) or type(self.pending) is not bool
@@ -306,6 +309,7 @@ class ProductDocument:
                 seen.add(c["id"])
                 _check_constraint(c, parents, products)
         self.scripts.validate(owners(self))
+        self.reports.validate(report_owners(self))
 
 
 def _branch(parents, identifier, parent):
@@ -403,6 +407,8 @@ def _changes(old, new):
         if a != b:
             targets.append(dict(kind=(a or b).kind, id=uid,
                                 change="create" if not a else "delete" if not b else "update"))
+    if old.reports != new.reports:
+        targets.append(dict(kind="reports", change="update"))
     return targets, changed
 
 
@@ -457,13 +463,16 @@ class ProductHistory:
         """Store one editor transaction without touching component placement."""
         return self.commit(replace(self.document, scripts=scripts))
 
+    def commit_reports(self, reports, label=""):
+        return self.commit(replace(self.document, reports=reports))
+
     def scripts_only_step(self, redo=False):
         source = self.redo_stack if redo else self.undo_stack
         if not source:
             return False
         previous = source[-1][0]
-        return (previous.scripts != self.document.scripts
-                and replace(previous, scripts=self.document.scripts) == self.document)
+        return (previous != self.document and replace(previous, scripts=self.document.scripts,
+                                                      reports=self.document.reports) == self.document)
 
     def _restore(self, action, source, destination):
         if not source:

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from . import __version__, materials
+from .reports.library import Library as ReportLibrary, owners as report_owners
 from .pyscript.library import ScriptLibrary, owners as script_owners
 
 if TYPE_CHECKING:
@@ -148,6 +149,8 @@ class DocumentSession:
         touched = sorted(uid for uid in old.keys() | new.keys() if old.get(uid) != new.get(uid))
         if touched:
             operation["script_ids"] = touched
+        if previous.reports != current.reports:
+            operation["reports_changed"] = True
         if not scripts_only and action == "commit" and current.source_versions:
             known = {(s["source_id"], s["version"]) for s in previous.source_versions}
             added = [[s["source_id"], s["version"]] for s in current.source_versions
@@ -327,8 +330,16 @@ def prepare_save(history, path: Path, view_state: dict, *, include_scripts=True)
         view_state = dict(view_state, work_kind=history.work_object[0])
     validation = verification(history.snapshot, sharp_only=not uses_extended_points(history.document))
     scripts = history.document.scripts if include_scripts else None
+    reports = history.document.reports if include_scripts else None
     operations = list(session.operations)
-    if scripts:
+    if not reports:
+        operations = [{k: v for k, v in op.items() if k != "reports_changed"}
+                      if "reports_changed" in op else op for op in operations]
+    if reports:
+        reports.validate(report_owners(history.document))
+        scripts.validate(script_owners(history.document))
+        version = 14
+    elif scripts:
         scripts.validate(script_owners(history.document))
         version = 13 if scripts.extended else 12
     else:
@@ -350,7 +361,8 @@ def prepare_save(history, path: Path, view_state: dict, *, include_scripts=True)
         "model": model, "appearance": appearance, "view_state": view_state,
         "operations": operations, "validation": validation,
         **({"solids": dict(history.document.solids)} if version >= 2 else {}),
-        **({"scripts": scripts.copy()} if scripts else {}),
+        **({"scripts": scripts.copy()} if scripts or reports else {}),
+        **({"reports": reports.copy()} if reports else {}),
     }
 
 
@@ -411,8 +423,12 @@ def _validate_record(record):
             or not all(isinstance(info[k], str) and info[k] for k in ("kernel_commit", "app_version"))):
         raise ValueError("Unsupported Part metadata, units or coordinate system.")
     if (("scripts" in record) != (info["schema_version"] >= 12)
-            or "scripts" in record and (not isinstance(record["scripts"], ScriptLibrary) or not record["scripts"])):
+            or "scripts" in record and (not isinstance(record["scripts"], ScriptLibrary)
+                                        or not record["scripts"] and info["schema_version"] < 14)):
         raise ValueError("Invalid Python Scripts section in Part.")
+    if (("reports" in record) != (info["schema_version"] >= 14)
+            or "reports" in record and (not isinstance(record["reports"], ReportLibrary) or not record["reports"])):
+        raise ValueError("Invalid reports section in Part.")
     allocation = info["allocation"]
     limit, pairs = allocation["next_id"], allocation["sketch_next"]
     if (type(limit) is not int or not 1 <= record["model"]["next_id"] <= limit <= MAX_COUNTER
@@ -441,6 +457,8 @@ def _validate_record(record):
             raise ValueError("Invalid change history.")
         ids.add(op["operation_id"])
         previous = op["after"]
+        if "reports_changed" in op and (info["schema_version"] < 14 or op["reports_changed"] is not True):
+            raise ValueError("Invalid report operation.")
         if "script_ids" in op:
             touched = op["script_ids"]
             if (info["schema_version"] < 12 or not isinstance(touched, list) or not touched

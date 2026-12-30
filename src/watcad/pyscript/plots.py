@@ -89,6 +89,11 @@ class _Canvas(QWidget):
 
     def mouseMoveEvent(self, event):
         if self.drag is not None:
+            if hasattr(self, "report_drag") and event.modifiers() & Qt.ShiftModifier:
+                self.drag = None
+                self.setCursor(Qt.OpenHandCursor)
+                self.report_drag()
+                return
             self.fit = False
             self.offset += event.position() - self.drag
             self.drag = event.position()
@@ -182,6 +187,11 @@ class PlotViewer(QWidget):
             self.stack.addWidget(label)
             canvas = _Canvas()
             canvas.image = image
+            if hasattr(self, "report_menu"):
+                canvas.setToolTip(canvas.toolTip() + ". Shift + drag to insert a saved Markdown reference.")
+                canvas.setContextMenuPolicy(Qt.CustomContextMenu)
+                canvas.customContextMenuRequested.connect(lambda pos, c=canvas, n=i: self.report_menu(c, pos, n))
+                canvas.report_drag = lambda c=canvas, n=i: self.report_drag(c, n)
             canvas.selected.connect(lambda n=i: self._select(n, reveal=False))
             canvas.browse.connect(self.scroll.wheelEvent)
             self.canvases.append(canvas)

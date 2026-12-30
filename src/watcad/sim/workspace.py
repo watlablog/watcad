@@ -462,6 +462,8 @@ class SimulationTab:
         if self.w.active_simulation is not self or not self.w.can_switch():
             return
         kind, uid, owner = key or self.tree.key()
+        if (reports := vars(self.w).get("reports")) and reports.edit(kind, uid):
+            return
         if kind == "script_output":
             return self.w.scripts.open(uid, "output")
         if kind == "script":
@@ -554,7 +556,7 @@ class SimulationTab:
                 if self.scene.mode == "results":
                     self.scene.evaluations.refresh()
 
-    def compute(self, ids, mesh_only=False, *, mesh_ids=None):
+    def compute(self, ids, mesh_only=False, *, mesh_ids=None, done=None):
         if not self.w.can_switch() or not (ids or mesh_ids) or not self.doc.part:
             return
         self.jobs = list(dict.fromkeys(ids))
@@ -577,6 +579,10 @@ class SimulationTab:
         except (ValueError, RuntimeError, OSError) as exc:
             self._computed(True)
             self.warning(exc, error=True)
+            return
+        if done:
+            self.queue.finished.connect(done)
+        return True
 
     def _computed(self, stopped):
         self.progress.hide()

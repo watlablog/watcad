@@ -14,6 +14,7 @@ from .geohistory import SURFACES, references
 from .graphics import TOPOLOGY
 from .partcodec import prune_solids, region_key
 from .pyscript.library import owners as script_owners
+from .reports.library import owners as report_owners
 from .references import LINEAR, PLANES, feature_reference
 from .limits import SIDES, planes
 
@@ -53,6 +54,7 @@ class PastePlan:
             draft.sketches = [s for s in draft.sketches if s["id"] not in unused]
             draft.appearance = {k: v for k, v in draft.appearance.items() if k[1] not in unused}
             draft.source_versions = codehistory.transfer(draft, draft, exclude_ids=unused)
+            _discard_annotations(draft)
             draft.retain_order()
         for root, subtree in bodycopy._groups(draft, detached).items():
             keys = {("body", i) for i in subtree}
@@ -224,6 +226,7 @@ def capture(document, snapshot, keys):
                          k[0] in TOPOLOGY and all(("feature", fid) in selected for fid, _ in k[3]))}
     source.source_versions = codehistory.transfer(document, source)
     source.scripts = document.scripts.subset(selected)
+    source.reports = document.reports.subset(selected)
     source.retain_order()
     prune_solids(source)
     bodycopy._resolved_inputs(source, snapshot)
@@ -440,6 +443,14 @@ def prepare(document, clipboard, *, target=None, body_id=0, same_part=False, iso
     return plan
 
 
+def _discard_annotations(draft):
+    """Only remove entries belonging to inputs dropped from this preview."""
+    valid = report_owners(draft)
+    unused = [e.uid for e in draft.reports.items.values()
+              if e.parent[0] != "folder" and e.parent not in valid]
+    draft.reports.remove(unused)
+
+
 def remove_unused_tool(draft, original_tool):
     """Drop the auto-created operand subtree when a different tool is chosen."""
     deleted = next((set(ids) for ids in bodycopy._groups(draft, {original_tool}).values()), set())
@@ -452,6 +463,7 @@ def remove_unused_tool(draft, original_tool):
     draft.scripts = draft.scripts.subset(script_owners(draft))
     draft.features = [f for f in draft.features if f.get("body_id", 0) not in deleted]
     draft.sketches = [s for s in draft.sketches if s.get("body_id", 0) not in deleted]
+    _discard_annotations(draft)
     for key in source.appearance:
         draft.appearance.pop(key, None)
     draft.retain_order()

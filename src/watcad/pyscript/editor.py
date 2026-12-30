@@ -73,7 +73,7 @@ def confirm_outputs(owner, folders, temporary_folders=()):
 class ScriptEditor(QWidget):
     pendingChanged = Signal()
 
-    def __init__(self, window):
+    def __init__(self, window, *, folders=None):
         super().__init__(window)
         self.window_owner = window
         self._host = getattr(window, "scripts", None)
@@ -82,7 +82,7 @@ class ScriptEditor(QWidget):
         self._documents = []
         self._document_titles = ()
         self._disposed = False
-        self.folders = WorkingFolder()
+        self.folders = folders or WorkingFolder()
         self.policy = RunPolicy()
         self.binding = None
         self._was_pending = False
@@ -143,6 +143,8 @@ class ScriptEditor(QWidget):
         self.plots = self.output_view.plots
         self.plots.is_temporary = self._is_temporary
         self.values = self.output_view.values
+        from ..reports.clipboard import install
+        install(self)
         self.return_button = QPushButton("Return to Document")
         self.return_button.clicked.connect(self._return_to_document)
         self.tabs.setCornerWidget(self.return_button)
@@ -883,7 +885,7 @@ class ScriptEditor(QWidget):
             self.policy.explained = True
         return approved
 
-    def run(self, *, selected=False):
+    def run(self, *, selected=False, approval=None):
         if self.runner.running or (self._host and self._host.running_editor) or (
                 self.binding and not self.binding.editable):
             return
@@ -893,7 +895,12 @@ class ScriptEditor(QWidget):
         self.refresh_folder()
         folder = self.folder
         owner, refs = self.references.context(), self.references.items
-        if not self._confirm_run(selected, folder):
+        # A batch Update has a separate explicit Run Once review. Reject a
+        # changed buffer/scope rather than using a user's earlier decision.
+        if approval is not None:
+            if selected or not approval.consume(self, source, folder, owner, refs):
+                return
+        elif not self._confirm_run(selected, folder):
             return
         if self._disposed or (self._host and self._host.running_editor):
             return
@@ -987,6 +994,8 @@ class ScriptEditor(QWidget):
             self.code.mark([line], error=True)
         self.run_folder = None
         self.refresh_folder()
+        if not self._selected_run and self.binding and (reports := vars(self.window_owner).get("reports")):
+            reports.update.script_finished(self, status)
         self._changed()
 
     def stop_for_exit(self):

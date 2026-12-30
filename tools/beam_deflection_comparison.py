@@ -41,9 +41,11 @@ for alias, color, marker in [("study_100", "#087E83", "o"), ("study_50", "#C55B1
     theory = Fz * x**2 * (3 * L - x) / (6 * E * I)
 
     error = 100 * abs(fem[-1] - theory[-1]) / abs(theory[-1])
-    wcad.publish(f"{study.name} / Theory tip Uz", theory[-1], "mm")
-    wcad.publish(f"{study.name} / FEM tip Uz", fem[-1], "mm")
-    wcad.publish(f"{study.name} / Absolute difference", error, "%")
+    # Stable report keys identify the two reference cases independently of their display names.
+    key = alias.removeprefix("study_") + "N"
+    wcad.publish(f"{study.name} / Theory tip Uz", theory[-1], "mm", key=f"theory_{key}")
+    wcad.publish(f"{study.name} / FEM tip Uz", fem[-1], "mm", key=f"fem_{key}")
+    wcad.publish(f"{study.name} / Absolute difference", error, "%", key=f"error_{key}")
     print(f"{study.name}   Fz = {Fz:g} N   E = {E:g} MPa")
     print(f"  Tip Uz   theory {theory[-1]:.6f} mm   FEM {fem[-1]:.6f} mm   difference {error:.3f}%")
 
@@ -61,4 +63,4 @@ ax.set_xlim(-.015 * L, 1.21 * L)
 ax.spines[["top", "right"]].set_visible(False)
 ax.grid(color="#D8E1E8", linewidth=.7)
 ax.legend(loc="lower left", ncols=2, framealpha=1, edgecolor="#D8E1E8")
-plt.show()
+wcad.publish_figure(fig, name="deflection")

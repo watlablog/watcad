@@ -99,7 +99,9 @@ class DocumentWorkspace(QObject):
         if not scripts:
             return ()
         owners = (self.history, self.simulation.doc) if self.simulation else (self.history,)
-        return tuple(e.binding.owner for e in scripts.pending(*owners))
+        reports = vars(self.window).get("reports")
+        drafts = tuple(e.owner for e in reports.pending(*owners)) if reports else ()
+        return drafts + tuple(e.binding.owner for e in scripts.pending(*owners))
 
     @property
     def dirty(self):

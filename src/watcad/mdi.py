@@ -78,6 +78,17 @@ class _DocumentWindow(QMdiSubWindow):
         self.owner, self.key = owner, key
         self.placement = None
         self.setWindowIcon(tool_icon("Isometric"))
+        self.refresh_inputs = QTimer(self, singleShot=True)
+        self.refresh_inputs.timeout.connect(self.watch_inputs)
+
+    def watch_inputs(self):
+        """Route the first click before a background document's own pickers."""
+        self.refresh_inputs.stop()
+        if not self.owner.windowed or self.key not in self.owner.windows:
+            return
+        self.installEventFilter(self.owner)
+        for widget in self.findChildren(QWidget):
+            widget.installEventFilter(self.owner)
 
     def closeEvent(self, event):
         # The shell may need to complete an asynchronous save first.
@@ -174,8 +185,10 @@ class MdiWorkspace(QWidget):
             self.layouts[mode] = action
         menu.addSeparator()
         self._sync_menu()
-        # Application filters run before the OpenGL widget's own event filters.
-        app.installEventFilter(self)
+        # Never use a Python application-wide filter here. PySide can try to
+        # wrap a private WebEngine object during QWebEngineUrlRequestJob
+        # construction, before even entering eventFilter (macOS SIGSEGV).
+        self.area.viewport().installEventFilter(self)
 
     @contextmanager
     def _changing_windows(self):
@@ -220,6 +233,7 @@ class MdiWorkspace(QWidget):
             if self.windowed:
                 self._cascade(window, index)
                 window.show()
+                window.watch_inputs()
             else:
                 window.hide()
             self._sync_menu()
@@ -277,6 +291,10 @@ class MdiWorkspace(QWidget):
             window.raise_()
             if previous is not None:
                 self.windows[previous].update()
+                # The workbench may have installed new filters while active.
+                # Reinstall last so activation precedes a consuming picker.
+                if self.windowed and previous != key:
+                    self.windows[previous].watch_inputs()
             window.update()
             if self.windowed and not window.geometry().intersects(self.area.viewport().rect()):
                 QTimer.singleShot(0, self, self._reveal_current)
@@ -391,6 +409,7 @@ class MdiWorkspace(QWidget):
                         window.showMinimized()
                     elif maximized:
                         window.showMaximized()
+                    window.watch_inputs()
             if self.current is not None:
                 key, self.current = self.current, None
                 self.activate(key)
@@ -437,6 +456,7 @@ class MdiWorkspace(QWidget):
                 self.windows[self.current].setGeometry(obj.rect())
             return False
         if not self.windowed or self._changing or kind not in (
+                QEvent.ChildPolished,
                 QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease,
                 QEvent.MouseMove, QEvent.ContextMenu, QEvent.Wheel, QEvent.NativeGesture,
                 QEvent.KeyPress, QEvent.KeyRelease):
@@ -447,6 +467,11 @@ class MdiWorkspace(QWidget):
         while window is not self.area and not isinstance(window, _DocumentWindow):
             window = window.parentWidget()
         if window is self.area or window.key == self.current:
+            return False
+        if kind == QEvent.ChildPolished:
+            # Lazy preview / simulation widgets may still be in a constructor.
+            # Never request event.child() here. Scan widgets on the next turn.
+            window.refresh_inputs.start(0)
             return False
         if kind in (QEvent.MouseMove, QEvent.MouseButtonRelease, QEvent.KeyPress, QEvent.KeyRelease):
             return obj is not window or self.locked

@@ -39,15 +39,15 @@
 
 [ScriptLibrary](../../src/watcad/pyscript/library.py) が各文書でフォルダとスクリプトを管理します。親は文書直下、親フォルダ、または同じ文書のツリー要素を表す組です。参照先ファイルをたどりません。ツリーの表示位置を変えても、計算内容や作図順は変わりません。
 
-| 保存先 | フォルダの親として使える識別子 | コード・フォルダのみ | 参照または Keep Results あり |
-|---|---|---|---|
-| [Part](../../src/watcad/storage.py) | 文書直下、Body、ShapeSet | 12 | 13 |
-| [Product](../../src/watcad/productfile.py) | 文書直下、組立や部品の配置 ID | 2 | 3 |
-| [Simulation](../../src/watcad/sim/storage.py) | 文書直下、ケース ID、Mesh ID、Results に対応するケース ID | 4 | 5 |
+| 保存先 | フォルダの親として使える識別子 | コード・フォルダのみ | 参照または Keep Results あり | レポートあり |
+|---|---|---|---|---|
+| [Part](../../src/watcad/storage.py) | 文書直下、Body、ShapeSet | 12 | 13 | 14 |
+| [Product](../../src/watcad/productfile.py) | 文書直下、組立や部品の配置 ID | 2 | 3 | 4 |
+| [Simulation](../../src/watcad/sim/storage.py) | 文書直下、ケース ID、Mesh ID、Results に対応するケース ID | 4 | 5 | 6 |
 
-- 空フォルダを含め、項目があれば `python_folders` と `python_scripts` に保存します。項目がなければ機能に応じた従来の形式を使います。Simulation の解析定義や結果の版番号は、このファイル形式の版と独立です。
+- 空フォルダを含め、項目があれば `python_folders` と `python_scripts` に保存します。Markdown の項目、画像、Capture View が 1 つでもあれば Python の有無にかかわらず右端の形式を使います。どちらもなければ機能に応じた従来の形式を使います。Simulation の解析定義や結果の版番号は、このファイル形式の版と独立です。
 - UUID、親、順序、名前、説明、作成・更新日時を保持します。コードには全文、版、SHA-256 ダイジェストも記録します。読込時に内容の整合性、配置先、階層、重複やサイズを検査します。ダイジェストを実行許可には使いません。
-- 編集時は `commit_scripts()` で文書の Undo／Redo に 1 操作として反映します。`scripts_only_step()` は履歴を戻す前にスクリプトだけの変更かを判定します。解析用の一時 Part は [prepare_save の include_scripts=False](../../src/watcad/sim/compute.py) で作ります。
+- 編集時は `commit_scripts()` で文書の Undo／Redo に 1 操作として反映します。`scripts_only_step()` は履歴を戻す前にスクリプトやレポートに限った変更かを判定します。解析用の一時 Part は [prepare_save の include_scripts=False](../../src/watcad/sim/compute.py) で作ります。
 - モデル側の親を消す操作では、配下のフォルダを文書直下へ移し、元の ID を保ちます。保存済みファイルの壊れた親参照は読込エラーです。コピーや複製では配下の項目に新しい ID を付けます。**As Result** はコードを含みません。解析ケースを複製するときは、共用する Mesh のコードを重複させません。
 
 ### エディタと保存
@@ -115,16 +115,20 @@ Part の物性は Measure Inertia と同じ扱いです。ブーリアン工具�
 
 ## 結果の保存
 
-`wcad.publish(name, value, unit="")` で **Values** に一意な名前・有限のスカラー値・表示単位を追加できます。単位変換は呼び出し側で行います。**Keep Results** は初期状態でオフです。オンなら直近の正常な全文実行 1 回分を対象にします。選択実行、失敗、停止では保存済み結果を上書きしません。オフにして反映すると文書の保存対象から結果を除きます。スクリプトの複製では設定を残して結果を除外します。
+`wcad.publish(name, value, unit="", *, key=None)` で **Values** に一意な名前・有限のスカラー値・表示単位を追加できます。単位変換は呼び出し側で行います。**Keep Results** は初期状態でオフです。オンなら直近の正常な全文実行 1 回分を対象にします。選択実行、失敗、停止では保存済み結果を上書きしません。オフにして反映すると文書の保存対象から結果を除きます。スクリプトの複製では設定を残して結果を除外します。
 
-`wcad.publish_image(image)` は高さ×幅×3 または 4 の NumPy 配列を受け付けます。RGB／RGBA の各成分は `uint8` または 0～1 の有限な浮動小数点数です。Matplotlib の `plt.show()` と同じ出力列・容量制限を使います。終了時に未表示の Figure を取り込み、既存の RGBA 形式で保存します。
+`wcad.publish_image(image, *, name=None)` は高さ×幅×3 または 4 の NumPy 配列を受け付けます。RGB／RGBA の各成分は `uint8` または 0～1 の有限な浮動小数点数です。Matplotlib の `plt.show()` と同じ出力列・容量制限を使います。終了時に未表示の Figure を取り込み、既存の RGBA 形式で保存します。
+
+[Markdown での参照](../manual/reports.md#python-の結果を参照する) には、スカラーの `key`（128 文字以内の識別子）と図の `name`（UTF-8 で 256 バイト以内）を使えます。キーは実行ごとに一意とし、図名は Matplotlib と NumPy の両方を通して一意にします。`wcad.publish_figure(fig, *, name=None)` は指定した Figure を描画後に閉じ、終了時の重複出力を防ぎます。
+
+[レポートの描画と HTML 書き出し](report-rendering.md) は登録先の文書に保持された全文実行結果を参照します。**Global Update** や **Local Update** で Python を実行するには、別途 **Run Once** での承認が必要です。
 
 [SQLite の保存処理](../../src/watcad/pyscript/persistence.py) は以下のデータを個別に検証します。新形式はコード以外のデータが必要なときだけ選びます。
 
 | テーブル | 保持するもの |
 |---|---|
 | `python_references` | 参照別名、対象キー、文書識別情報、数値データの利用設定 |
-| `python_results` | 出力、実行時刻・所要時間・環境、参照文書・実際の読取箇所・入力の検証値 |
+| `python_results` | 出力、実行時刻・所要時間・環境、参照文書・実際の読取箇所・入力の検証値。新規実行では `run_id`、名前付き出力があれば `outputs` にキー・図名から各出力の 0 始まりの位置への対応も保持 |
 | `python_values` | 名前、数値、単位、順序 |
 | `python_plots`、`python_plot_chunks` | 画像寸法、SHA-256、1 MiB ごとに圧縮した RGBA データ |
 
@@ -137,7 +141,7 @@ Part の物性は Measure Inertia と同じ扱いです。ブーリアン工具�
 | 実行 1 回の結果 | 数値 4,096 件、出力 1 MiB、メタデータ 4 MiB |
 | 実行 1 回の図 | 10 枚、各辺 4,096 px、RGBA 合計 64 MiB |
 | 文書内の参照・結果 | 文字情報 64 MiB、参照・結果・数値の合計 250,000 行、展開した画像 256 MiB |
-| Part・Product | モデルなどを含むファイル全体で各 64 MiB |
+| Part・Product | Part 形式 13・Product 形式 3 まではファイル全体で各 64 MiB。形式 14・4 はモデルなどの基本データが各 64 MiB まで。Python とレポートには独立した上限を適用 |
 
 ## 安全性とデータの受け渡し
 

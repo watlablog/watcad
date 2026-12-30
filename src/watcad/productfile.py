@@ -1,8 +1,7 @@
-"""SQLite .watProduct v1/v2. Part geometry stays in the referenced source files."""
+"""SQLite .watProduct v1–v4. Part geometry stays in the referenced source files."""
 
 from contextlib import closing, contextmanager
 from copy import deepcopy
-import hashlib
 import math
 import os
 from pathlib import Path
@@ -14,13 +13,14 @@ import numpy as np
 from . import __version__
 from .product import ProductDocument, ProductHistory, ROOT
 from .pyscript import library
+from .reports import persistence as reports
 from .session import _now
 from .storage import (APPLICATION_ID, MAX_BYTES, FileStamp, StorageError, _check_path, _decode,
-                      _encode, _read_image, _write_checked)
+                      _encode, _reader, _write_checked)
 from .viewdata import VIEW_MODES
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _FIELDS = ("kind", "document_id", "model_revision", "save_revision", "name", "created_at", "updated_at")
 _SECTIONS = ("metadata", "model", "view_state")
 _SCHEMA = (
@@ -32,7 +32,8 @@ _SCHEMA = (
     "CREATE TABLE operations (position INTEGER PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, "
     "payload TEXT NOT NULL) STRICT",
 )
-_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA + library.LEGACY_SCHEMA, 3: _SCHEMA + library.SCHEMA}
+_SCHEMAS = {1: _SCHEMA, 2: _SCHEMA + library.LEGACY_SCHEMA, 3: _SCHEMA + library.SCHEMA,
+            4: _SCHEMA + library.SCHEMA + reports.SCHEMA}
 
 
 @contextmanager
@@ -78,6 +79,7 @@ def _restore_document(record, path):
     if (head["kind"] != "Product" or any(not head[k] for k in _FIELDS)
             or type(meta["schema_version"]) is not int or meta["schema_version"] not in _SCHEMAS
             or ("scripts" in record) != (meta["schema_version"] >= 2)
+            or ("reports" in record) != (meta["schema_version"] >= 4)
             or type(meta["api_version"]) is not int or meta["api_version"] != 1
             or meta["units"] != "mm" or meta["coordinates"] != "right-handed"
             or meta["angles"] != "degrees"):
@@ -94,9 +96,14 @@ def _restore_document(record, path):
         raise StorageError("Invalid Product model.")
     doc = ProductDocument(name=head["name"], **deepcopy(model))
     if "scripts" in record:
-        if not isinstance(record["scripts"], library.ScriptLibrary) or not record["scripts"]:
+        if (not isinstance(record["scripts"], library.ScriptLibrary)
+                or not record["scripts"] and meta["schema_version"] < 4):
             raise StorageError("Missing Product Python Scripts.")
         doc.scripts = record["scripts"].copy()
+    if "reports" in record:
+        if not isinstance(record["reports"], reports.Library) or not record["reports"]:
+            raise StorageError("Missing Product reports.")
+        doc.reports = record["reports"].copy()
     links = record["references"]
     used = set()
     for node in doc.nodes:
@@ -132,19 +139,23 @@ def _restore_document(record, path):
     return doc
 
 
-def _serialize(record):
-    with closing(sqlite3.connect(":memory:")) as db:
+def _serialize(path, record):
+    with closing(sqlite3.connect(path)) as db:
         version = record["metadata"]["schema_version"]
         if type(version) is not int or version not in _SCHEMAS:
             raise StorageError("Unsupported WATCAD Product file version.")
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute(f"PRAGMA user_version={version}")
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES)
+        db.execute("PRAGMA foreign_keys=ON")
         head = record["document"]
         with db:
             for sql in _SCHEMAS[version]:
                 db.execute(sql)
             if version >= 2:
                 library.write(db, record["scripts"], extended=version >= 3)
+            if version >= 4:
+                reports.write(db, record["reports"])
             extra = {k: v for k, v in head.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1,?,?,?,?,?,?,?,?)",
                        (*(head[k] for k in _FIELDS), _encode(extra)))
@@ -156,33 +167,10 @@ def _serialize(record):
             for i, op in enumerate(record["operations"]):
                 db.execute("INSERT INTO operations VALUES (?,?,?)",
                            (i, op["operation_id"], _encode({k: v for k, v in op.items() if k != "operation_id"})))
-        image = db.serialize()
-        if len(image) > MAX_BYTES:
-            raise StorageError("This Product exceeds the 64 MiB file size limit.")
-        return image
 
 
 def _read(path):
-    image = _read_image(path)
-    if not image.startswith(b"SQLite format 3\0") or image[18:20] != b"\1\1":
-        raise StorageError("Select a complete .watProduct file.")
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
-        db.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
-        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES)
-        db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 16384)
-        db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-        db.deserialize(image)
-        db.execute("PRAGMA query_only=ON")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID or version not in _SCHEMAS:
-            raise StorageError("Unsupported WATCAD Product file version.")
-        schema = _SCHEMAS[version]
-        statements = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(schema) + 1)
-        if len(statements) != len(schema) or {s for s, in statements} != set(schema):
-            raise StorageError("Unsupported or damaged Product file structure.")
-        if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
-            raise StorageError("Product database integrity check failed.")
+    with _reader(path, _SCHEMAS, 4, "Product") as (db, version, digest):
         row, = db.execute("SELECT * FROM document")
         head = _decode(row[-1])
         if not isinstance(head, dict) or head.keys() & set(_FIELDS):
@@ -196,6 +184,8 @@ def _read(path):
             raise StorageError("The Product schema version is inconsistent.")
         if version >= 2:
             record["scripts"] = library.read(db, extended=version >= 3)
+        if version >= 4:
+            record["reports"] = reports.read(db)
         record["references"] = {
             key: dict(document_id=uid, relative_path=relative, model_revision=revision)
             for key, uid, relative, revision in db.execute('SELECT * FROM "references"')}
@@ -205,7 +195,7 @@ def _read(path):
             if i != len(ops) or "operation_id" in values:
                 raise StorageError("Invalid Product change record.")
             ops.append(dict(values, operation_id=op_id))
-    return record, FileStamp(head["document_id"], head["save_revision"], hashlib.sha256(image).hexdigest())
+    return record, FileStamp(head["document_id"], head["save_revision"], digest)
 
 
 def inspect_path(path):
@@ -248,23 +238,26 @@ def prepare_candidate(history, path, view_state):
                                          relative_path=os.path.relpath(location, path.parent))
         view = dict(active_id=history.active_id, camera={}, style="edges")
         view.update(view_state or {})
+        version = SCHEMA_VERSION if doc.reports else 3 if doc.scripts.extended else 2 if doc.scripts else 1
         record = dict(document=header,
-                      metadata=dict(schema_version=SCHEMA_VERSION if doc.scripts.extended else 2 if doc.scripts else 1,
+                      metadata=dict(schema_version=version,
                                     api_version=1, app_version=__version__,
                                     units="mm", coordinates="right-handed", angles="degrees"),
                       model=dict(nodes=doc.nodes, constraints=doc.constraints, applied=doc.applied, pending=doc.pending),
                       references=links, view_state=view, operations=list(session.operations))
         # Normalize tuples supplied by the camera before comparing the SQLite round trip.
         record = _decode(_encode(record))
-        if doc.scripts:
+        if doc.scripts or doc.reports:
             record["scripts"] = doc.scripts
+        if doc.reports:
+            record["reports"] = doc.reports
         _restore_document(record, path)
         return record
 
 
 def write_product(path, record, expected=None):
     with _errors("save"):
-        return _write_checked(path, record, expected, _serialize(record), _read, "Product")
+        return _write_checked(path, record, expected, _serialize, _read, "Product")
 
 
 def save_candidate(history, path, view_state, expected=None):

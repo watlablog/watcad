@@ -45,6 +45,9 @@ class ScriptTabs:
 
     @property
     def running_editor(self):
+        batch = getattr(self, "_update_editor", None)
+        if batch is not None and batch.runner.running:
+            return batch
         return next((e for e in self.editors() if e.runner.running), None)
 
     def _make_editor(self):
@@ -127,6 +130,8 @@ class ScriptTabs:
         self._label(editor)
         if editor.binding and not self.applying:
             self._refresh_owner(editor.binding.owner, draft_only=True, uid=editor.binding.uid)
+            if reports := vars(self.w).get("reports"):
+                reports.debounce.start()
         if editor is self.active_editor:
             self.sync_actions()
 
@@ -241,6 +246,8 @@ class ScriptTabs:
                 w.activate_document(ws.key)
             elif self.pages:
                 self.activate_page(next(reversed(self.pages)))
+            elif vars(w).get("reports") and w.reports.pages:
+                w.reports.activate(next(reversed(w.reports.pages)))
             elif w.manager._recent:
                 w.activate_document(w.manager._recent[-1])
             else:

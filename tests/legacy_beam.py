@@ -27,7 +27,9 @@ def legacy_beam(directory):
             data = {k: data[k] for k in ("source", "cases", "groups", "active_id", "view", "reference")}
             data["version"] = 1
             db.execute("UPDATE document SET definitions=?", (json.dumps(data),))
-        for table in ("python_plot_chunks", "python_plots", "python_values", "python_results",
+        for table in ("asset_usages", "markdown_bindings", "markdown_documents", "markdown_folders",
+                      "capture_views", "assets", "asset_chunks", "asset_blobs",
+                      "python_plot_chunks", "python_plots", "python_values", "python_results",
                       "python_references", "python_scripts", "python_folders"):
             db.execute(f"DROP TABLE IF EXISTS {table}")
         db.execute("PRAGMA user_version=1")

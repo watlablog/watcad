@@ -66,6 +66,18 @@ def validate_result(result):
         raise ValueError("Invalid Python metadata.") from exc
     if not isinstance(meta, dict):
         raise ValueError("Invalid Python metadata.")
+    if "outputs" in meta:
+        mapping = meta["outputs"]
+        if not isinstance(mapping, dict) or set(mapping) != {"values", "figures"}:
+            raise ValueError("Invalid published output names.")
+        for kind, rows in (("values", result.values), ("figures", result.plots)):
+            indices = mapping[kind]
+            if (not isinstance(indices, dict) or len(indices) > len(rows)
+                    or any(not _text(k, 512 if kind == "values" else 256)
+                           or kind == "values" and (not k.isidentifier() or len(k) > 128)
+                           or type(i) is not int or not 0 <= i < len(rows) for k, i in indices.items())
+                    or len(set(indices.values())) != len(indices)):
+                raise ValueError("Invalid published output index.")
     validate_values(result.values)
     total = 0
     for i, (width, height, data) in enumerate(result.plots):

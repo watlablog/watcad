@@ -8,6 +8,7 @@ import numpy as np
 
 from .materials import Material
 from .limits import validate_limits
+from .reports.library import Library as ReportLibrary, owners as report_owners
 from .pyscript.library import ScriptLibrary, owners as script_owners
 from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
 from .session import DocumentSession
@@ -145,6 +146,7 @@ class PartDocument:
     tree_order: list[int] = field(default_factory=list)
     material: Material | None = None
     scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
+    reports: ReportLibrary = field(default_factory=ReportLibrary)
 
     def _tree_members(self):
         # Older Parts have no explicit order. Pin PartBody ahead of the other
@@ -1009,6 +1011,18 @@ class History:
         scripts.validate(script_owners(self.document))
         updated = self.document.clone()
         updated.scripts = scripts.copy()
+        return self._commit_annotation(updated)
+
+    def commit_reports(self, reports: ReportLibrary, label=""):
+        """Text and presentation changes share Undo without advancing geometry."""
+        if reports == self.document.reports:
+            return False
+        reports.validate(report_owners(self.document))
+        updated = self.document.clone()
+        updated.reports = reports.copy()
+        return self._commit_annotation(updated)
+
+    def _commit_annotation(self, updated):
         self.session.record("commit", self.document, updated, scripts_only=True)
         self.undo_stack.append(self._entry((), scripts_only=True))
         self.redo_stack.clear()
@@ -1026,6 +1040,10 @@ class History:
             valid = script_owners(resolved)
             resolved.scripts.rescue(valid)
             resolved.scripts.validate(valid)
+        if resolved.reports:
+            valid = report_owners(resolved)
+            resolved.reports.rescue(valid)
+            resolved.reports.validate(valid)
         prior = self.document.source_versions
         if prior and resolved.source_versions[:len(prior)] != prior:
             raise ValueError("A saved Python source cannot be overwritten. Add a new version.")

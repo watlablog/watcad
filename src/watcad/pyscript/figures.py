@@ -87,20 +87,23 @@ class ImageWriter:
         if plt is None:
             return
         for number in plt.get_fignums():
-            fig = plt.figure(number)
-            # Match pyplot's usual blocking show lifecycle without a GUI loop.
-            # Users may keep a Figure and save it again at its original DPI.
-            dpi = fig.dpi
-            try:
-                fig.set_dpi(max(dpi, 180))
-                canvas = fig.canvas
-                width, height = canvas.get_width_height()
-                _checked_bytes(width, height, self.total, self.count)
-                canvas.draw()
-                self._write(width, height, canvas.buffer_rgba())
-            finally:
-                fig.set_dpi(dpi)
-            plt.close(fig)
+            self.publish_figure(plt.figure(number))
+
+    def publish_figure(self, fig):
+        import matplotlib.pyplot as plt
+        # Match pyplot's usual blocking show lifecycle without a GUI loop.
+        # Users may keep a Figure and save it again at its original DPI.
+        dpi = fig.dpi
+        try:
+            fig.set_dpi(max(dpi, 180))
+            canvas = fig.canvas
+            width, height = canvas.get_width_height()
+            _checked_bytes(width, height, self.total, self.count)
+            canvas.draw()
+            self._write(width, height, canvas.buffer_rgba())
+        finally:
+            fig.set_dpi(dpi)
+        plt.close(fig)
 
     def finish(self):
         if self.stream is not None:

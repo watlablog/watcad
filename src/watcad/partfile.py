@@ -9,6 +9,7 @@ from .document import evaluate
 from .partcodec import check_rebuild, decode_document, encode_document, replay_signature
 from .pyscript.library import owners as script_owners
 from .references import PLANES
+from .reports.library import owners as report_owners
 from .session import prepare_save, restore_history, validate_record
 from .storage import read_part, write_part
 from .viewdata import VIEW_MODES
@@ -58,6 +59,9 @@ def _decode(record):
     if "scripts" in record:
         record["scripts"].validate(script_owners(doc))
         doc.scripts = record["scripts"].copy()
+    if "reports" in record:
+        record["reports"].validate(report_owners(doc))
+        doc.reports = record["reports"].copy()
     validation = record["validation"]
     if record["metadata"]["schema_version"] >= 3:
         if validation.get("replay") != replay_signature(doc):
@@ -73,7 +77,7 @@ def prepare_candidate(history, path: Path, view_state):
     record = prepare_save(history, path, view_state)
     doc = _decode(record)
     if (encode_document(doc) != (record["model"], record["appearance"])
-            or doc.scripts != history.document.scripts):
+            or doc.scripts != history.document.scripts or doc.reports != history.document.reports):
         raise ValueError("Part definitions changed during the file format check.")
     check_rebuild(doc, history.snapshot, record["validation"])
     return record

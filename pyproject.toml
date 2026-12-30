@@ -8,7 +8,16 @@ version = "0.1.0"
 description = "SMLib geometry verification for WATCAD"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = ["numpy>=2,<3", "matplotlib>=3.9,<4", "scipy>=1.16,<2"]
+dependencies = [
+    "numpy>=2,<3",
+    "matplotlib>=3.9,<4",
+    "scipy>=1.16,<2",
+    "markdown-it-py>=4.3,<5",
+    "mdit-py-plugins>=0.8,<1",
+    "pillow>=11,<14",
+    "pygments>=2.19,<3",
+    "quickjs-ng>=0.18.0.2,<0.19",
+]
 
 [project.scripts]
 watcad = "watcad.cli:main"

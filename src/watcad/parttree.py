@@ -190,7 +190,7 @@ class PartTree(QObject):
 
         self._body_order.clear()
         expanded = {key: item.isExpanded() for key, item in w.items.items()
-                    if key[0] in ("feature", "body", "measures", "group", "folder", "script")}
+                    if key[0] in ("feature", "body", "measures", "group", "folder", "script", "markdown_folder", "captures")}
         with QSignalBlocker(self.tree):
             self.tree.set_linked(())
             self.tree.clear()
@@ -678,7 +678,7 @@ class PartTree(QObject):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         pending = any(kind == "body" and "pending" in w.history.document.body(i) for kind, i in keys)
         if w.state == "Idle":
-            if not any(k[0] in ("script", "folder") for k in keys):
+            if not any(k[0] in ("script", "folder", "markdown_folder", "markdown_document", "capture", "captures") for k in keys):
                 self._add_commands(menu, item, keys, pending)
                 w.appearance.add_edits(menu, keys)
             if scripts := vars(w).get("scripts"):

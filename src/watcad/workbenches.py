@@ -17,6 +17,7 @@ class Workbenches:
         self.current = "Part Design"
         self.insert = menus["Insert"]
         self.part_actions = self.insert.actions()
+        self.insert.addActions(w.reports.actions)
         self.insert.addActions(w.scripts.actions)
         self.add_child = w._action("New Product", lambda: w.active_product.new_child())
         self.add_child.setIcon(icon("Internal"))
@@ -55,8 +56,9 @@ class Workbenches:
         document = w.manager.active_document
         product = isinstance(document, ProductHistory)
         simulation = document is not None and document is not w.history
-        scripting = w.scripts.active_editor is not None
-        active = ("Python Script" if scripting else "Simulation" if simulation
+        report = w.reports.active_editor is not None
+        scripting = report or w.scripts.active_editor is not None
+        active = ("Markdown" if report else "Python Script" if scripting else "Simulation" if simulation
                   else "Assembly Design" if product else "Part Design")
         part = active == "Part Design"
         if self.current != active:
@@ -67,6 +69,7 @@ class Workbenches:
             if not scripting:
                 self.insert.addActions([self.add_child, self.insert_component] if product
                                        else w.simulation_tools.insert if simulation else self.part_actions)
+                self.insert.addActions(w.reports.actions)
                 self.insert.addActions(w.scripts.actions)
             w.simulation_tools.set_visible(bool(simulation))
             w.part_toolbar.setVisible(part)
@@ -78,14 +81,15 @@ class Workbenches:
                 action.setVisible(part or scripting)
         if w.state != "Sketcher":
             w.workbench.setText(f"  {active}  ")
-        self.button.setIcon(script_icon("script") if scripting else sim_icon(active) if simulation else icon(active))
+        self.button.setIcon(w.reports.actions[1].icon() if report else script_icon("script") if scripting
+                            else sim_icon(active) if simulation else icon(active))
         self.button.setToolTip(active)
         self.button.setAccessibleName(active)
         for kind, action in self.actions.items():
             action.setChecked(w.history is not None and kind == active)
             action.setEnabled(w.can_switch())
         self.button.setEnabled(w.can_switch())
-        for action in w.scripts.actions:
+        for action in (*w.reports.actions, *w.scripts.actions):
             action.setEnabled(w.scripts.can_edit())
         for action in (self.add_child, self.insert_component):
             action.setEnabled(product and w.can_switch())

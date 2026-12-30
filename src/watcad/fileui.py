@@ -177,6 +177,8 @@ class PartFiles:
         if exiting and w.state in ("Dependencies", "Deleting", "Repairing"):
             # Dismiss the modal review while its owning viewport still exists.
             w.escape()
+        if exiting and (reports := vars(w).get("reports")) and not reports.confirm_temporary():
+            return False
         return self._close(list(w.documents), exiting=exiting)
 
     def _pending_scripts(self, keys):
@@ -189,6 +191,9 @@ class PartFiles:
         for key in keys:
             ws = w.documents[key]
             owners = (ws.history, ws.simulation.doc) if ws.simulation else (ws.history,)
+            if reports := vars(w).get("reports"):
+                for page in reports.pending(*owners):
+                    drafts[key, id(page.owner), page.uid] = page.draft()
             for editor in scripts.pending(*owners):
                 b = editor.binding
                 drafts[key, id(b.owner), b.uid] = (editor.code.toPlainText(), editor.references.items,
@@ -206,7 +211,7 @@ class PartFiles:
             # losing tabs. File > Close All never touches temporary scripts.
             pending = self._pending_scripts(closed)
             if any(uid[0] in to_save or draft != reviewed.get(uid) for uid, draft in pending.items()):
-                w.statusBar().showMessage("Python script changed while saving. Review it before closing.", 6000)
+                w.statusBar().showMessage("Document content changed while saving. Review it before closing.", 6000)
                 return False
             if exiting:
                 allowed = w.confirm_script_exit(discard_bound=True) if pending else w.confirm_script_exit()
@@ -626,6 +631,19 @@ class PartFiles:
             if scripts and not scripts.flush(*(plan.entries[key].source for key in expected)):
                 self._finish("Save cancelled. The Python script could not be applied.")
                 return
+            if reports := vars(w).get("reports"):
+                from .reports.persistence import size_warning
+                owners = [plan.entries[k].source for k in expected]
+                if not reports.flush(*owners):
+                    self._finish("Save cancelled. Review the Markdown document.")
+                    return
+                for owner in owners:
+                    doc = reports.document(owner)
+                    if doc and getattr(doc, "reports", None):
+                        kind = "Product" if hasattr(doc, "nodes") else "Sim" if hasattr(doc, "cases") else "Part"
+                        warning = size_warning(doc.reports, kind=kind)
+                        if warning:
+                            QMessageBox.warning(w, "Large Document", warning)
             w.statusBar().showMessage(f"Saving {len(expected)} document(s)…")
             self._run(saved, execute, plan, expected)
 

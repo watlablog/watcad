@@ -15,6 +15,7 @@ import numpy as np
 
 from .. import materials
 from ..pyscript import records
+from ..reports.library import Library as ReportLibrary, owners as report_owners
 from ..pyscript.library import ScriptLibrary, owners
 from . import specification as spec
 from .part import Part, changed, face_key
@@ -184,6 +185,7 @@ class SimulationDocument:
         self.cases, self.groups = [], []
         self.specs = []
         self.scripts = ScriptLibrary()
+        self.reports = ReportLibrary()
         self.mesh_errors, self.last_mesh, self.generating = {}, {}, set()
         self.active_id = None
         self.view = {}
@@ -200,12 +202,12 @@ class SimulationDocument:
         return _lookup(self.cases, self.active_id) if self.active_id is not None else None
 
     def _state(self):
-        return deepcopy((self.cases, self.groups, self.specs, self.scripts, self.active_id))
+        return deepcopy((self.cases, self.groups, self.specs, self.scripts, self.reports, self.active_id))
 
     @property
     def dirty(self):
         return (self._generation != self._saved_generation
-                or (self.cases, self.groups, self.specs, self.scripts) != self._saved[:4])
+                or (self.cases, self.groups, self.specs, self.scripts, self.reports) != self._saved[:5])
 
     def mark_saved(self):
         self._saved = self._state()
@@ -254,11 +256,12 @@ class SimulationDocument:
                     owner["settings"] = deepcopy(case["mesh"])
             _validate(self.cases, self.groups, self.active_id, self.specs)
             self.scripts.validate(owners(self))
+            self.reports.validate(report_owners(self))
         except (KeyError, TypeError, AttributeError, OverflowError, ValueError) as exc:
-            self.cases, self.groups, self.specs, self.scripts, self.active_id = deepcopy(self._current)
+            self.cases, self.groups, self.specs, self.scripts, self.reports, self.active_id = deepcopy(self._current)
             raise ValueError(f"Invalid simulation edit. {exc}") from exc
         state = self._state()
-        if state[:4] == self._current[:4]:
+        if state[:5] == self._current[:5]:
             self._current = state
             return False
         self._undo.append(self._current)
@@ -274,13 +277,23 @@ class SimulationDocument:
         self._undo.append(self._current)
         self._redo.clear()
         self.scripts = scripts.copy()
-        self._current = (*self._current[:3], scripts.copy(), self.active_id)
+        self._current = (*self._current[:3], scripts.copy(), self._current[4], self.active_id)
+        return True
+
+    def commit_reports(self, reports, label=""):
+        reports.validate(report_owners(self))
+        if reports == self._current[4]:
+            return False
+        self._undo.append(self._current)
+        self._redo.clear()
+        self.reports = reports.copy()
+        self._current = (*self._current[:4], reports.copy(), self.active_id)
         return True
 
     def scripts_only_step(self, redo=False):
         source = self._redo if redo else self._undo
         return bool(source and source[-1][:3] == self._current[:3]
-                    and source[-1][3] != self._current[3])
+                    and source[-1][3:5] != self._current[3:5])
 
     def _restore(self, source, target):
         if not source:
@@ -288,11 +301,12 @@ class SimulationDocument:
         target.append(self._current)
         if self.scripts_only_step(source is self._redo):
             # Preserve the active study and any live views into its definitions.
-            self._current = (*source.pop()[:4], self.active_id)
+            self._current = (*source.pop()[:5], self.active_id)
             self.scripts = self._current[3].copy()
+            self.reports = self._current[4].copy()
             return True
         self._accept(source.pop())
-        self.cases, self.groups, self.specs, self.scripts, self.active_id = deepcopy(self._current)
+        self.cases, self.groups, self.specs, self.scripts, self.reports, self.active_id = deepcopy(self._current)
         return True
 
     def undo(self):
@@ -312,7 +326,7 @@ class SimulationDocument:
         ids = {old_id: new_id}
 
         def redirect(state):
-            return (*state[:3], records.redirect(state[3], ids), state[4])
+            return (*state[:3], records.redirect(state[3], ids), *state[4:])
 
         # Staging uses a shallow copy of the document. Replace, never mutate,
         # libraries and stacks shared with the live tab.
@@ -323,12 +337,14 @@ class SimulationDocument:
         self._redo = [redirect(s) for s in self._redo]
 
     def _copy_scripts(self, source, target, *kinds, members=None):
-        if source and self.scripts:
+        if source and (self.scripts or self.reports):
             mapping = {(kind, source): (kind, target) for kind in kinds}
             keys = {f"{k}:{source}": f"{k}:{target}" for k in kinds}
             keys.update(members or {})
+            copied = {}
             self.scripts.import_from(self.scripts.subset(set(mapping)), mapping,
-                                     remap=lambda ref: records.remap(ref, keys))
+                                     ids=copied, remap=lambda ref: records.remap(ref, keys))
+            self.reports.import_from(self.reports.subset(set(mapping)), mapping, scripts=copied, same=True)
 
     def _new_mesh(self, settings, name=None, *, copy_id=None):
         spec.validate(settings)
@@ -378,6 +394,7 @@ class SimulationDocument:
             self._link(case, self.spec(replacement))
         self.specs.remove(item)
         self.scripts.rescue(owners(self))
+        self.reports.rescue(report_owners(self))
         self.commit()
 
     def mesh_case(self, uid):
@@ -432,6 +449,7 @@ class SimulationDocument:
         if self.active_id == uid:
             self.active_id = self.cases[min(index, len(self.cases) - 1)]["id"] if self.cases else None
         self.scripts.rescue(owners(self))
+        self.reports.rescue(report_owners(self))
         self.commit()
 
     def bind(self, history, *, relink=False):
@@ -604,7 +622,7 @@ class SimulationDocument:
         return data
 
     @classmethod
-    def from_dict(cls, data, *, scripts=None):
+    def from_dict(cls, data, *, scripts=None, reports=None):
         doc = cls()
         try:
             if type(data["version"]) is not int or data["version"] not in (1, 2, 3):
@@ -653,6 +671,9 @@ class SimulationDocument:
             if scripts is not None:
                 scripts.validate(owners(doc))
                 doc.scripts = scripts.copy()
+            if reports is not None:
+                reports.validate(report_owners(doc))
+                doc.reports = reports.copy()
         except (AttributeError, KeyError, TypeError, OverflowError, ValueError) as exc:
             raise ValueError(f"Invalid simulation document. {exc}") from exc
         doc._current = doc._state()

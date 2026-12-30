@@ -5,7 +5,7 @@ from PySide6.QtCore import QItemSelectionModel, Qt, QSignalBlocker
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMenu, QTreeWidgetItem
 
-from ..chrome import SpecificationTree
+from ..chrome import UPDATE_ROLE, SpecificationTree
 from .icons import LABELS, sim_icon
 from .study import RESTRAINTS, resolve_vertex
 from .mesh_panel import resolve_conflicts, supports
@@ -83,6 +83,7 @@ class SimulationTree(SpecificationTree):
                 state_text = doc.mesh_status(uid)
                 node = row(root, "spec", f"{mesh['name']}  ·  {state_text}", uid, icon="mesh",
                            error=state_text in ("Failed", "Broken Reference"), expanded=False)
+                node.setData(0, UPDATE_ROLE, state_text)
                 if uid in doc.mesh_errors:
                     node.setToolTip(0, doc.mesh_errors[uid])
                 order = "TET4" if settings["order"] == 1 else "TET10"
@@ -103,6 +104,7 @@ class SimulationTree(SpecificationTree):
                 active = uid == doc.active_id
                 node = row(root, "case", f"{case['name']}  ·  {status}", uid, uid, expanded=active,
                            error=status in ("Needs selection", "Error", "Missing Part"))
+                node.setData(0, UPDATE_ROLE, status)
                 if uid in doc.errors:
                     node.setToolTip(0, doc.errors[uid])
                 if active:

@@ -14,8 +14,9 @@ import tempfile
 from uuid import UUID
 
 from .pyscript import library
+from .reports import persistence as reports
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -54,7 +55,8 @@ _SCHEMA_V5 = (*_SCHEMA_V2,
 )
 _SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, 4: _SCHEMA_V2,
             **dict.fromkeys(range(5, 12), _SCHEMA_V5),
-            12: _SCHEMA_V5 + library.LEGACY_SCHEMA, 13: _SCHEMA_V5 + library.SCHEMA}
+            12: _SCHEMA_V5 + library.LEGACY_SCHEMA, 13: _SCHEMA_V5 + library.SCHEMA,
+            14: _SCHEMA_V5 + library.SCHEMA + reports.SCHEMA}
 
 
 class StorageError(ValueError):
@@ -78,7 +80,7 @@ def _errors(action):
         raise StorageError(f"Could not {action} the part. {error.strerror or error}") from error
     except (sqlite3.Error, ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
         if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
-            raise StorageError("This part exceeds the 64 MiB file size limit.") from error
+            raise StorageError("Not enough disk space or the Part exceeds its database limits.") from error
         raise StorageError(f"Could not {action} the part. Invalid or damaged WATCAD data.") from error
 
 
@@ -128,12 +130,16 @@ def _check_record(record, *, file_version=None):
         check_solids(record["solids"])
     if version >= 12:
         sections.add("scripts")
+    if version >= 14:
+        sections.add("reports")
     if set(record) != sections:
         raise StorageError("Unexpected sections in the part file.")
     for section in record:
         expected = list if section in ("appearance", "operations") else dict
         if section == "scripts":
             expected = library.ScriptLibrary
+        elif section == "reports":
+            expected = reports.Library
         if not isinstance(record[section], expected):
             raise StorageError(f"Invalid {section} section in the part file.")
     document = record["document"]
@@ -266,14 +272,16 @@ def _read_code(db, model):
                 raise StorageError("A Python binding does not match its source outputs.")
 
 
-def _serialize(record):
+def _serialize(path, record):
     _check_record(record)
     version = record["metadata"]["schema_version"]
-    with closing(sqlite3.connect(":memory:")) as db:
+    with closing(sqlite3.connect(path)) as db:
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute(f"PRAGMA user_version={version}")
         db.execute("PRAGMA foreign_keys=ON")
-        db.execute(f"PRAGMA max_page_count={MAX_BYTES // db.execute('PRAGMA page_size').fetchone()[0]}")
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES)
+        if version < 14:
+            db.execute(f"PRAGMA max_page_count={MAX_BYTES // db.execute('PRAGMA page_size').fetchone()[0]}")
         with db:
             for statement in _SCHEMAS[version]:
                 db.execute(statement)
@@ -281,6 +289,8 @@ def _serialize(record):
                 db.executemany("INSERT INTO solids VALUES (?, ?)", record["solids"].items())
             if version >= 12:
                 library.write(db, record["scripts"], extended=version >= 13)
+            if version >= 14:
+                reports.write(db, record["reports"])
             doc = record["document"]
             extra = {k: v for k, v in doc.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -296,35 +306,79 @@ def _serialize(record):
                 db.execute("INSERT INTO operations VALUES (?, ?, ?)", (i, oid, _encode(fields)))
                 db.executemany("INSERT INTO operation_targets VALUES (?, ?, ?)",
                                ((oid, j, _encode(t)) for j, t in enumerate(operation["targets"])))
-        return db.serialize()
 
 
-def _deserialize(image):
-    if not image.startswith(b"SQLite format 3\0") or image[18:20] != b"\1\1":
-        raise StorageError("Select a complete, single-file WATCAD part.")
-    # Read the exact bytes that were stamped. No SQL, triggers or extensions
-    # supplied by a file are used as a loading protocol.
-    with closing(sqlite3.connect(":memory:")) as db:
+@contextmanager
+def _reader(path, schemas, report_version, kind):
+    """Read without materializing the file. Always stamp the same generation.
+
+    WATCAD publishes by replacing a closed file. SQLite must never create
+    journals or replay a source WAL. A changed generation aborts the read.
+    """
+    path = path.absolute()
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise StorageError("Select a regular WATCAD file.")
+    with path.open("rb") as stream:
+        header = stream.read(100)
+        if info.st_size > MAX_BYTES and int.from_bytes(header[60:64], "big") != report_version:
+            raise StorageError("This document exceeds the 64 MiB file size limit.")
+        if not header.startswith(b"SQLite format 3\0") or header[18:20] != b"\1\1":
+            raise StorageError(f"Select a complete, single-file WATCAD {kind}.")
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def unchanged():
+        current = path.lstat()
+        if (not os.path.samestat(info, current) or info.st_size != current.st_size
+                or info.st_mtime_ns != current.st_mtime_ns or info.st_ctime_ns != current.st_ctime_ns):
+            raise StorageError("The file changed while reading. Try again.")
+
+    unchanged()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
         db.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES)
         db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 16384)
         db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-        db.deserialize(image)
         db.execute("PRAGMA query_only=ON")
         if db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise StorageError("This is not a WATCAD file.")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in _SCHEMAS:
-            raise StorageError("Unsupported WATCAD file version.")
-        schema = _SCHEMAS[version]
+        if version not in schemas:
+            raise StorageError(f"Unsupported WATCAD {kind} file version.")
+        schema = schemas[version]
         statements = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(schema) + 1)
         if len(statements) != len(schema) or {s for s, in statements} != set(schema):
-            raise StorageError("Unsupported or damaged WATCAD file structure.")
+            raise StorageError(f"Unsupported or damaged WATCAD {kind} structure.")
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
-            raise StorageError("The part failed the database integrity check.")
+            raise StorageError(f"The {kind} failed the database integrity check.")
         if db.execute("PRAGMA foreign_key_check").fetchone():
-            raise StorageError("The part contains an orphaned record.")
+            raise StorageError(f"The {kind} contains an orphaned record.")
+        if info.st_size > MAX_BYTES:
+            # Report images may span GiBs. Bound the original CAD records
+            # before allocating any lists, including models with many rows.
+            _check_core_size(db, kind)
+        yield db, version, digest
+    unchanged()
+
+
+def _check_core_size(db, kind):
+    tables = ("document", "metadata", "model", "view_state", "operations", "references")
+    if kind == "Part":
+        tables += ("appearance", "validation", "solids", "operation_targets",
+                   "code_sources", "code_versions", "code_bindings")
+    remaining = MAX_BYTES
+    for table in tables:
+        columns = db.execute(f'PRAGMA table_info("{table}")')
+        terms = "+".join(f'coalesce(length(CAST("{row[1]}" AS BLOB)),0)' for row in columns)
+        remaining -= db.execute(f'SELECT coalesce(sum(16+{terms}),0) FROM "{table}"').fetchone()[0]
+        if remaining < 0:
+            raise StorageError(f"The {kind} model data exceeds the 64 MiB size limit.")
+
+
+def _read(path):
+    with _reader(path, _SCHEMAS, 14, "Part") as (db, version, digest):
         if db.execute('SELECT 1 FROM "references" LIMIT 1').fetchone():
             raise StorageError("External documents are not supported by this version.")
 
@@ -355,28 +409,10 @@ def _deserialize(image):
             _read_code(db, record["model"])
         if version >= 12:
             record["scripts"] = library.read(db, extended=version >= 13)
+        if version >= 14:
+            record["reports"] = reports.read(db)
         _check_record(record, file_version=version)
-        return record
-
-
-def _read_image(path):
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise StorageError("Select a regular WATCAD file.")
-    if info.st_size > MAX_BYTES:
-        raise StorageError("This document exceeds the 64 MiB file size limit.")
-    with path.open("rb") as stream:
-        image = stream.read(info.st_size + 1)
-    if len(image) != info.st_size:
-        raise StorageError("The file changed while reading. Try again.")
-    return image
-
-
-def _read(path):
-    image = _read_image(path)
-    record = _deserialize(image)
-    doc = record["document"]
-    return record, FileStamp(doc["document_id"], doc["save_revision"], hashlib.sha256(image).hexdigest())
+        return record, FileStamp(doc["document_id"], doc["save_revision"], digest)
 
 
 def inspect_path(path: Path) -> FileStamp | None:
@@ -416,7 +452,7 @@ def _publish(temp, path, expected, kind):
         original = os.fstat(stream.fileno())
         if not original.st_mode & 0o222:
             raise StorageError(f"This {kind.lower()} is read-only. Choose Save As.")
-        if (kind != "Sim" and original.st_size > MAX_BYTES) or hashlib.file_digest(stream, "sha256").hexdigest() != expected.digest:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected.digest:
             raise StorageError(conflict)
         temp.chmod(stat.S_IMODE(original.st_mode) & 0o777)
         current = path.lstat()
@@ -432,21 +468,22 @@ def write_part(path: Path, record: dict, expected: FileStamp | None) -> FileStam
     """Publish a validated snapshot, replacing only an explicitly accepted file."""
     with _errors("save"):
         _check_path(path)
-        image = _serialize(record)
-        return _write_checked(path, record, expected, image, _read, "Part")
+        return _write_checked(path, record, expected, _serialize, _read, "Part")
 
 
-def _write_checked(path, record, expected, image, reader, kind):
+def _write_checked(path, record, expected, writer, reader, kind):
     """Share the same validated, atomic publication protocol across document types."""
-    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".watcad-", delete=False)
-    temp = Path(stream.name)
+    if record.get("reports"):
+        reports.check_space(path, record["reports"])
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".watcad-", delete=False) as stream:
+        temp = Path(stream.name)
     try:
-        with stream as output:
-            output.write(image)
-            output.flush()
+        writer(temp, record)
+        with temp.open("rb") as output:
             os.fsync(output.fileno())
+            digest = hashlib.file_digest(output, "sha256").hexdigest()
         restored, stamp = reader(temp)
-        if restored != record or stamp.digest != hashlib.sha256(image).hexdigest():
+        if restored != record or stamp.digest != digest:
             raise StorageError(f"The temporary file failed verification. The {kind.lower()} was not saved.")
         _publish(temp, path, expected, kind)
         return stamp

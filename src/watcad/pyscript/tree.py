@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..assemblyicons import _swirl
-from ..chrome import _GOLD, _INK, _path, render_icon
+from ..chrome import UPDATE_ROLE, _GOLD, _INK, _path, render_icon
 from .library import ROOT
 from .snapshot import Snapshot
 
@@ -26,6 +26,7 @@ _HINTS = {
     "Update Required": "The code or a tracked input has changed. Check inputs and run the script again.",
     "Broken Reference": "Open References in the editor and rebind the missing inputs.",
     "Environment Mismatch": "The current Python environment differs from the saved run.",
+    "Error": "The last full run failed. Any stored output is from an earlier successful run.",
 }
 
 
@@ -50,7 +51,7 @@ def icon(kind, status=""):
                   + _path("M21 17V22M21 26v.1", _INK, 2.5))
     elif status == "Running":
         shape += _path("M14 9L31 20L14 31Z", _INK, 1.8, "#62e8a6")
-    return render_icon(shape, error=status == "Broken Reference")
+    return render_icon(shape, error=status in ("Broken Reference", "Error"))
 
 
 def anchor_from_key(key):
@@ -91,11 +92,12 @@ def _show_status(entry, row, status, running, pending):
     flags = []
     if running:
         flags.append("Running")
-    if entry.result or entry.keep_results or status == "Broken Reference":
+    if entry.result or entry.keep_results or status in ("Broken Reference", "Error"):
         flags.append(status)
     if pending:
         flags.append("Unapplied Changes")
     state = " · ".join(flags) if flags else status
+    row.setData(0, UPDATE_ROLE, status if entry.keep_results else None)
     if state == row.data(0, _DISPLAY_STATUS):
         return False
     row.setData(0, _DISPLAY_STATUS, state)
@@ -104,7 +106,7 @@ def _show_status(entry, row, status, running, pending):
     if changed:
         row.setText(0, title)
     warning = status in ("Update Required", "Environment Mismatch")
-    error = status == "Broken Reference"
+    error = status in ("Broken Reference", "Error")
     badge = status if error or warning else "Running" if running else ""
     color = QColor("#ff897d") if error else QColor("#ffb553") if warning else None
     tip = f"<b>{state}</b><br>{_HINTS[status]}<br>"
@@ -132,6 +134,8 @@ def refresh_status(window, tree, rows, doc, *, draft_only=False, uid=None):
     if not entries or (uid is not None and uid not in entries):
         return
     scripts = vars(window).get("scripts")
+    reports = vars(window).get("reports")
+    failures = reports.update.failures_for(doc) if reports else {}
     editors = {b.uid: editor for editor in (scripts.editors() if scripts else ())
                if (b := editor.binding) and getattr(b.owner, "document", b.owner) is doc}
     suffix = (None,) if ("root", None, None) in rows else ()
@@ -163,6 +167,10 @@ def refresh_status(window, tree, rows, doc, *, draft_only=False, uid=None):
                 refs = editor.references
                 inputs = refs.records if records is None else records
                 status = Snapshot(inputs, refs.items).status(editor.code.toPlainText(), entry.result)
+            if failures.get(entry.uid) == "Running":
+                running = True
+            elif entry.uid in failures and status != "Broken Reference":
+                status = failures[entry.uid]
             changed |= _show_status(entry, row, status, running, pending)
     if changed:
         tree.schedule_mask()
@@ -171,6 +179,9 @@ def refresh_status(window, tree, rows, doc, *, draft_only=False, uid=None):
 def refresh_rows(window, tree, rows, doc, expanded=None, select=()):
     """Only rebuild script rows when changing code. Preserve the CAD tree and viewport."""
     tree.script_commands = vars(window).get("scripts")
+    if hasattr(doc, "reports"):
+        from ..reports.tree import rebuild
+        rebuild(tree, rows, doc.reports, expanded, select)
     selected = set()
     if expanded is None:
         expanded = {}
@@ -212,7 +223,7 @@ def refresh_rows(window, tree, rows, doc, expanded=None, select=()):
             if entry.uid in select or not select and key in selected:
                 row.setSelected(True)
 
-    if select:
+    if select and any(uid in doc.scripts.items for uid in select):
         tree.clearSelection()
     for key, row in list(rows.items()):
         if (anchor := anchor_from_key(key)) in index:

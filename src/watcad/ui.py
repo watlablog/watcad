@@ -415,6 +415,8 @@ class ViewerWindow(QMainWindow):
         menus["Tools"].addAction(self.script_action)
         from .pyscript.controller import ScriptController
         self.scripts = ScriptController(self)
+        from .reports.controller import ReportController
+        self.reports = ReportController(self)
         menus["Help"].addAction(self.samples_action)
         menus["Help"].addAction(self._action("Navigation", lambda: QMessageBox.information(
             self, "Navigation", "Select multiple objects with Ctrl or Command + click. Click again with the same key to remove one.\n"
@@ -603,7 +605,8 @@ class ViewerWindow(QMainWindow):
         self.units.setVisible(has_document)
         for bar in (self.appearance.toolbar, self.part_toolbar):
             bar.setEnabled(has_document)
-        self.view_toolbar.setEnabled(has_document or self.scripts.active_editor is not None)
+        self.view_toolbar.setEnabled(has_document or self.scripts.active_editor is not None
+                                     or self.reports.active_editor is not None)
         self.appearance.refresh()
         if busy and self.history:
             self.preselection.clear()
@@ -648,6 +651,8 @@ class ViewerWindow(QMainWindow):
         self.simulation_tools.refresh()
         if scripts := vars(self).get("scripts"):
             scripts.sync_actions()
+        if reports := vars(self).get("reports"):
+            reports.sync_actions()
         if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel, GeometryPanel)):
             self.panel.set_busy(busy)
 
@@ -769,6 +774,8 @@ class ViewerWindow(QMainWindow):
         return part.key
 
     def save_page(self):
+        if page := self.reports.active_editor:
+            return page.save()
         editor = self.scripts.active_editor
         if editor:
             editor.save()
@@ -776,12 +783,16 @@ class ViewerWindow(QMainWindow):
             self.files.save()
 
     def close_page(self, key):
+        if key in self.reports.pages:
+            return self.reports.close(key)
         if key in self.scripts.pages:
             self.scripts.close_page(key)
         else:
             self.files.close_document(key)
 
     def activate_document(self, key):
+        if key in self.reports.pages:
+            return self.reports.activate(key)
         if key in self.scripts.pages:
             return self.scripts.activate_page(key)
         if key not in self.documents:
@@ -814,13 +825,18 @@ class ViewerWindow(QMainWindow):
     def remove_documents(self, keys):
         if self.panel is not None:
             self._end_panel()
+        report = self.reports.active_editor
         active_editor = self.scripts.active_editor
         next_key = self.manager.remove(keys)
         self.scripts.sync()
-        if active_editor and active_editor in self.scripts.editors():
+        if report and report in self.reports.pages.values():
+            self.reports.activate(report.page_key)
+        elif active_editor and active_editor in self.scripts.editors():
             self.scripts.activate_page(active_editor.page_key)
         elif next_key is not None:
             self.activate_document(next_key)
+        elif self.reports.pages:
+            self.reports.activate(next(reversed(self.reports.pages)))
         elif self.scripts.pages:
             self.scripts.activate_page(next(reversed(self.scripts.pages)))
         else:
@@ -968,7 +984,9 @@ class ViewerWindow(QMainWindow):
         self.appearance.refresh()
         if self.busy:
             return
-        if self.scripts.active_editor:
+        if self.reports.active_editor:
+            text = "Markdown"
+        elif self.scripts.active_editor:
             text = "Python Script"
         elif not self.history:
             text = "Ready"
@@ -1236,6 +1254,8 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
+        if self.reports.edit(kind, identifier):
+            return
         if kind == "script_output":
             return self.scripts.open(identifier, "output")
         if kind == "script":
@@ -1887,6 +1907,8 @@ class ViewerWindow(QMainWindow):
         self.part_tree.set_visibility([("body", body_id)])
 
     def delete_selected(self):
+        if vars(self).get("reports") and self.reports.selected():
+            return self.reports.delete()
         if vars(self).get("scripts") and self.scripts.selected():
             return self.scripts.delete()
         if self.active_simulation:
@@ -2005,6 +2027,8 @@ class ViewerWindow(QMainWindow):
         dialog.open()
 
     def properties(self, body_id=None):
+        if body_id is None and vars(self).get("reports") and self.reports.selected():
+            return self.reports.properties()
         if body_id is None and vars(self).get("scripts") and self.scripts.selected():
             return self.scripts.properties()
         if self.active_simulation:
@@ -2071,6 +2095,10 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
+        if (reports := vars(self).get("reports")) and reports.update.running:
+            reports.update.stop()
+            event.ignore()
+            return
         # Stop first. A retry after the worker exits must not repeat a CAD
         # prompt or discard a pending edit if the user chooses Keep Running.
         running = self.scripts.running_editor
@@ -2095,6 +2123,8 @@ def run(holes=None):
     if holes not in (None, 4):
         raise ValueError("The CAD workbench provides the four-hole sample only.")
     QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedStates))
+    from .reports.preview import prepare_preview
+    prepare_preview()
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("WATCAD")
     app.setWindowIcon(application_icon())

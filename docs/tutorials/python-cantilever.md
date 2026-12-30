@@ -78,3 +78,5 @@ x, fem = data["distance_mm"], data["displacement_z"]
 | 50 N | −0.048768 mm | −0.048780 mm |
 
 高さを 2 倍にすると $I$ は 8 倍、理論上のたわみは 1/8 です。FEM の値はメッシュにより末尾が変わります。このコードは毎回 `beam.bounds_mm` から中心線を求めるので、高さを変えると評価位置も Z = 5 から Z = 10 mm に移ります。ツリーで別途作った固定座標の Probe や Path は [S01 の手順](analysis-cantilever.md#長さと高さを変える) で更新してください。
+
+次は [梁の解析レポートを作る](cantilever-report.md) に進みます。保存した比較値とグラフを、同じ `.watSim` の技術レポートから参照します。
