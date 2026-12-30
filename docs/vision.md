@@ -33,6 +33,11 @@ WATCAD が着目したのは、次の二つの言葉に共通する **Design** �
 > - **A** — Artificial Intelligence（人工知能）<br>AI が設計者の発想や作図、解析、技術的な判断を支える環境を目指します。
 > - **T** — Traceability（追跡可能性）<br>要求仕様から形状、解析条件、計算結果、設計判断までの経緯をたどれるようにします。
 > - **CAD** — Computer-Aided Design（コンピューター支援設計）
+>
+> <picture>
+>   <source media="(prefers-color-scheme: dark)" srcset="brand/wat-aside-dark.svg">
+>   <img src="brand/wat-aside.svg" alt="By the way, wat loves Alcohol and Travel.">
+> </picture>
 
 ## 設計とシミュレーションの関係
 

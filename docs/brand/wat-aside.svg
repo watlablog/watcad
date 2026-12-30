@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="20" viewBox="0 0 280 20"
+     role="img" aria-labelledby="title" xml:lang="en">
+  <title id="title">By the way, wat loves Alcohol and Travel.</title>
+  <style>
+    text { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1F2328; }
+    .initial { fill: #0969DA; font-weight: 700; }
+  </style>
+  <text x="1" y="15">By the way, <tspan class="initial">w</tspan>at loves <tspan class="initial">A</tspan>lcohol and <tspan class="initial">T</tspan>ravel.</text>
+</svg>
