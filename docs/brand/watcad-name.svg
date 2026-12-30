@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="52" viewBox="0 0 460 52"
+     role="img" aria-labelledby="title" xml:lang="en">
+  <title id="title">WATCAD aims to integrate Verification &amp; Validation, AI, and Traceability into Computer-Aided Design.</title>
+  <style>
+    text { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 17px; fill: #1F2328; }
+    .initial { fill: #0969DA; font-weight: 700; }
+  </style>
+  <text x="1" y="19">WATCAD aims to integrate <tspan class="initial">V</tspan>erification &amp; <tspan class="initial">V</tspan>alidation,</text>
+  <text x="1" y="44"><tspan class="initial">A</tspan>I, and <tspan class="initial">T</tspan>raceability into <tspan class="initial">C</tspan>omputer-<tspan class="initial">A</tspan>ided <tspan class="initial">D</tspan>esign.</text>
+</svg>

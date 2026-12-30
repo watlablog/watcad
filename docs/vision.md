@@ -21,6 +21,19 @@ WATCAD が着目したのは、次の二つの言葉に共通する **Design** �
 
 **WATCAD は、シミュレーションを設計の中心に据えることで、CAD という言葉そのものを再定義することを目指しています。**
 
+> [!NOTE]
+> **WATCAD の名前に込めた意味**
+>
+> <picture>
+>   <source media="(prefers-color-scheme: dark)" srcset="brand/watcad-name-dark.svg">
+>   <img src="brand/watcad-name.svg" alt="WATCAD aims to integrate Verification &amp; Validation, AI, and Traceability into Computer-Aided Design.">
+> </picture>
+>
+> - **W** — Verification & Validation（検証と妥当性確認）<br>2 つの V を組み合わせて W に見立てました。計算が正しいか、モデルが実際の現象を適切に表しているか。両方の確認を重視します。
+> - **A** — Artificial Intelligence（人工知能）<br>AI が設計者の発想や作図、解析、技術的な判断を支える環境を目指します。
+> - **T** — Traceability（追跡可能性）<br>要求仕様から形状、解析条件、計算結果、設計判断までの経緯をたどれるようにします。
+> - **CAD** — Computer-Aided Design（コンピューター支援設計）
+
 ## 設計とシミュレーションの関係
 
 構想段階で製品の性能を見積もり、組立や部品の仕様を決める。部品や組立を評価したら、その結果を構想に戻し、製品全体の性能をもう一度確かめる。WATCAD が目指す設計の流れを V 字図に示します。
