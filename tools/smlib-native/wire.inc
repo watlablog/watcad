@@ -63,7 +63,7 @@ Curve edge_segment(SmEdge* edge)
 BrepOwner support_brep(const py::dict& spec)
 {
     if (spec["kind"].cast<std::string>() == "Solid")
-        return import_solid(1, spec["solid"].cast<std::string>());
+        return import_solid(0, spec["solid"].cast<std::string>());
     return sheet(spec);
 }
 

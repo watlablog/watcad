@@ -2,7 +2,6 @@
 
 from contextlib import closing
 from copy import deepcopy
-import fcntl
 import os
 from pathlib import Path
 import sqlite3
@@ -13,7 +12,7 @@ import pytest
 from watcad.assembly import capture_lock, solve_product
 from watcad.product import ProductHistory
 from watcad.productfile import inspect_path, mark_saved, read_product, save_candidate
-from watcad.storage import APPLICATION_ID, StorageError, read_part
+from watcad.storage import APPLICATION_ID, StorageError, _lock_stream, read_part
 
 
 VIEW = dict(style="soft", camera=dict(position=[20, 10, 40], focal_point=[1, 0, 0], up=[0, 1, 0],
@@ -185,7 +184,7 @@ def test_overwrite_requires_acceptance_and_keeps_old_bytes_on_failure(tmp_path, 
     with pytest.raises(StorageError, match="changed"):
         save_candidate(h, path, VIEW, None)
     with path.open("r+b") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        _lock_stream(stream)
         with pytest.raises(StorageError):
             save_candidate(h, path, VIEW, original)
     alias = tmp_path / "Alias.watProduct"
@@ -218,6 +217,7 @@ def test_part_and_product_extension_and_schema_both_matter(tmp_path):
     part.write_bytes(product.read_bytes())
     with pytest.raises(StorageError):
         read_part(part)
-    product.write_bytes(Path("docs/m24/Plate R1.watPart").read_bytes())
+    example = Path(__file__).resolve().parents[1] / "docs" / "m24" / "Plate R1.watPart"
+    product.write_bytes(example.read_bytes())
     with pytest.raises(StorageError):
         read_product(product)

@@ -2,7 +2,7 @@
 
 from contextlib import closing
 from copy import deepcopy
-import fcntl
+import os
 import sqlite3
 from uuid import uuid4
 
@@ -51,7 +51,9 @@ def test_movable_closed_file_and_change_records(tmp_path, record):
     assert _execute(path, "PRAGMA application_id") == [(storage.APPLICATION_ID,)]
     assert _execute(path, "SELECT count(*) FROM operation_targets") == [(3,)]
     assert _execute(path, 'SELECT * FROM "references"') == []
-    path = path.rename(tmp_path / "moved #2 ?.WATPART")
+    # Exercise URI escaping, including '?' where the filesystem permits it.
+    label = "移動 #2 %3f.WATPART" if os.name == "nt" else "moved #2 ?.WATPART"
+    path = path.rename(tmp_path / label)
     assert inspect_path(path) == stamp
     assert read_part(path) == (record, stamp)
     record["document"]["save_revision"] = _uuid()
@@ -88,7 +90,7 @@ def test_concurrent_writer_and_newer_schema_both_protect_the_existing_file(tmp_p
     stamp = write_part(path, record, None)
     record["document"]["save_revision"] = _uuid()
     with path.open("r+b") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        storage._lock_stream(stream)
         with pytest.raises(StorageError):
             write_part(path, record, stamp)
     assert inspect_path(path) == stamp
@@ -96,6 +98,32 @@ def test_concurrent_writer_and_newer_schema_both_protect_the_existing_file(tmp_p
     with pytest.raises(StorageError, match="changed"):
         write_part(path, record, stamp)
     assert _execute(path, "PRAGMA user_version") == [(2,)]
+
+
+def test_other_save_cannot_interleave_between_validation_and_replace(tmp_path, record, monkeypatch):
+    path = tmp_path / "Race #1.watPart"
+    stamp = write_part(path, record, None)
+    record["document"]["save_revision"] = _uuid()
+    other = deepcopy(record)
+    other["document"]["save_revision"] = _uuid()
+    replace = os.replace
+    attempts = []
+
+    def publish(temp, target):
+        # On Windows the destination stream has already been closed here.
+        attempts.append(target)
+        if len(attempts) == 1:
+            alias = path.with_name(path.name.lower()) if os.name == "nt" else path
+            with pytest.raises(StorageError):
+                write_part(alias, other, stamp)
+            assert path.read_bytes()  # target still exists
+        replace(temp, target)
+
+    monkeypatch.setattr(os, "replace", publish)
+    new = write_part(path, record, stamp)
+    assert attempts == [path]
+    assert read_part(path) == (record, new)
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_unrecognized_truncated_or_oversize_input(tmp_path, record):
@@ -163,6 +191,20 @@ def test_failed_save_preserves_exact_bytes_and_cleans_up(tmp_path, record, monke
         write_part(path, record, stamp)
     assert path.read_bytes() == image
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_fsync_uses_writable_handle(tmp_path, record, monkeypatch):
+    fsync = os.fsync
+    flushed = []
+
+    def check(fd):
+        os.write(fd, b"")  # _commit / FlushFileBuffers requires write access.
+        fsync(fd)
+        flushed.append(fd)
+
+    monkeypatch.setattr(os, "fsync", check)
+    write_part(tmp_path / "Sync.watPart", record, None)
+    assert len(flushed) == 1
 
 
 def test_wrong_suffix_sidecar_or_symlink_cannot_redirect_a_save(tmp_path, record):

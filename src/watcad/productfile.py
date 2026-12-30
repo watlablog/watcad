@@ -116,7 +116,7 @@ def _restore_document(record, path):
         uid, relative, revision = target["document_id"], target["relative_path"], target["model_revision"]
         UUID(uid)
         UUID(revision)
-        if (uid == head["document_id"] or not relative or Path(relative).is_absolute()
+        if (uid == head["document_id"] or not relative or Path(relative).anchor
                 or Path(relative).suffix.lower() != ".wat" + node["kind"].lower()):
             raise StorageError("Invalid or circular Product file link.")
         node.update(path=os.path.abspath(path.parent / relative), document_id=uid, revision=revision)
@@ -235,7 +235,7 @@ def prepare_candidate(history, path, view_state):
                 if Path(location) == path:
                     raise StorageError("A Product cannot reference itself.")
                 links[node["id"]] = dict(document_id=uid, model_revision=revision,
-                                         relative_path=os.path.relpath(location, path.parent))
+                                         relative_path=Path(os.path.relpath(location, path.parent)).as_posix())
         view = dict(active_id=history.active_id, camera={}, style="edges")
         view.update(view_state or {})
         version = SCHEMA_VERSION if doc.reports else 3 if doc.scripts.extended else 2 if doc.scripts else 1

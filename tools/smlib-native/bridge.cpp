@@ -49,8 +49,19 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#ifdef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <io.h>
+#include <random>
+#include <share.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
+#endif
 #include <vector>
+
+#include "identifiers.h"
 
 namespace py = pybind11;
 namespace
@@ -346,7 +357,7 @@ py::dict snapshot(SmBrep* brep)
     return result;
 }
 
-BrepOwner read_brep(const std::string& path)
+BrepOwner read_brep(const std::filesystem::path& path)
 {
     SmBrep* raw = nullptr;
     const auto status = SmApiReadBrepFromFile(path.c_str(), TRUE, TRUE, raw);
@@ -355,6 +366,7 @@ BrepOwner read_brep(const std::string& path)
     return result;
 }
 
+#include "tags.inc"
 #include "modeler.inc"
 #include "sheets.inc"
 #include "wire.inc"
@@ -365,6 +377,7 @@ PYBIND11_MODULE(_watcad_native, m)
     SmApiCreateContext();
     m.attr("kernel_commit") = WATCAD_KERNEL_COMMIT;
     m.attr("linear_limits") = true;
+    m.attr("_narrow_tags") = watcad::narrow_tags;
     py::class_<sheets::ResolvedCurve>(m, "_ResolvedCurve");
     m.def("wire_boundaries", &sheets::boundaries);
     m.def("wire_piece", &sheets::curve_piece);
@@ -392,15 +405,16 @@ PYBIND11_MODULE(_watcad_native, m)
         py::dict result = snapshot(body.get());
         if (save_path)
         {
-            check(SmApiWriteBrepToFile(body.get(), save_path->c_str(), TRUE), "SmApiWriteBrepToFile");
+            const auto path = std::filesystem::u8path(*save_path);
+            check(SmApiWriteBrepToFile(body.get(), path.c_str(), TRUE), "SmApiWriteBrepToFile");
             body.reset(); // Read independently after destroying the original BRep.
-            auto restored = read_brep(*save_path);
+            auto restored = read_brep(path);
             result["restored"] = snapshot(restored.get());
         }
         return result;
     }, py::arg("hole_count"), py::arg("save_path") = std::nullopt);
     m.def("load_brep", [](const std::string& path) {
-        auto body = read_brep(path);
+        auto body = read_brep(std::filesystem::u8path(path));
         return snapshot(body.get());
     });
 }

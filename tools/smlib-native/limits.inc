@@ -16,7 +16,7 @@ LimitPlanes resolve_limits(const py::dict& feature, const Source& source, py::di
         const auto ref = data["limit_plane"].cast<py::dict>();
         try
         {
-            auto* body = ref.contains("feature") ? source(ref["feature"].cast<long>()) : nullptr;
+            auto* body = ref.contains("feature") ? source(ref["feature"].cast<Id>()) : nullptr;
             limits[side] = resolve_frame(ref, body);
         }
         catch (const std::exception&)
@@ -72,7 +72,7 @@ LinearSpan linear_span(const py::dict& data, const std::optional<Frame>& plane, 
 // were already tagged from their original profile, including circles/arcs.
 // The cutter is centred on the projected bounds and spans a full diagonal
 // beyond the section so no finite cutter edge can be imprinted on the tool.
-void trim_cap(SmBrep* tool, const Frame& plane, Point outward, long id, long role, long copy_index)
+void trim_cap(SmBrep* tool, const Frame& plane, Point outward, Id id, Id role, Id copy_index)
 {
     const auto n = mul(unit(plane.n()), dot(plane.n(), outward) > 0 ? 1. : -1.);
     SmPoint3d low, high;
@@ -103,7 +103,7 @@ void trim_cap(SmBrep* tool, const Frame& plane, Point outward, long id, long rol
         const auto tilt = cross(unit(xyz(normal)), n);
         if (dot(tilt, tilt) > kAngleTol*kAngleTol ||
             std::abs(dot(sub(xyz(p), origin), n)) > kDistanceTol) continue;
-        tag_face(tool, face, id, role, copy_index);
+        tag_face(face, id, role, copy_index);
         found = true;
     }
     if (!found) throw std::runtime_error("The sweep could not be trimmed to the chosen plane.");

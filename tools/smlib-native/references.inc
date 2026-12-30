@@ -1,6 +1,5 @@
 // Feature references are resolved on the BRep immediately preceding each
 // operation. No persistent reference uses a mesh index or a native pointer.
-using FaceKey = std::array<long, 2>;
 using EdgeKey = std::array<FaceKey, 2>;
 using PlanePoint = std::array<double, 2>;
 using PlaneLine = std::array<PlanePoint, 2>;
@@ -26,7 +25,7 @@ py::list edge_refs(const SmTArray<SmEdge*>& edges, const py::list& faces)
     for (auto value : faces)
     {
         const auto face = py::cast<py::dict>(value);
-        const FaceKey key{face["feature"].cast<long>(), face["role"].cast<long>()};
+        const FaceKey key{face["feature"].cast<Id>(), face["role"].cast<Id>()};
         ++counts[key];
         if (key[0] > 0 && key[1] > 0 && face["planar"].cast<bool>())
             normals[key] = read_frame(face["frame"].cast<py::dict>()).n();
@@ -45,11 +44,7 @@ py::list edge_refs(const SmTArray<SmEdge*>& edges, const py::list& faces)
             continue;
         EdgeKey key{};
         for (int j = 0; j < 2; ++j)
-        {
-            const auto* tag = static_cast<SmTagAttribute*>(adjacent[j]->FindAttribute(SM_AI_TAG));
-            if (tag)
-                key[j] = {tag->m_lPrimaryID, tag->m_lSecondaryID};
-        }
+            key[j] = source_key(adjacent[j]);
         if (key[1] < key[0]) std::swap(key[0], key[1]);
         if (counts[key[0]] != 1 || counts[key[1]] != 1 || !normals.count(key[0]) || !normals.count(key[1]))
             continue;

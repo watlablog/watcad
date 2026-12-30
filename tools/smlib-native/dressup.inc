@@ -1,16 +1,10 @@
 // Dress-up operations are evaluated against the current body's live BRep.
 // Resolve topology from the owning feature and face role, never a mesh index.
-FaceKey source_key(const SmFace* face)
-{
-    auto* tag = static_cast<const SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
-    return tag ? FaceKey{tag->m_lPrimaryID, tag->m_lSecondaryID} : FaceKey{};
-}
-
 struct DressEdge
 {
     SmEdge* edge;
     EdgeKey faces;
-    long owner, role;
+    Id owner, role;
     double offset0, offset1;
 };
 
@@ -23,7 +17,7 @@ void fillet_edges(SmBrep* body, SmTArray<SmEdge*>& edges, double radius,
 {
     // A failed merge may already have consumed topology. Only compare handles
     // against this pre-operation index, never dereference them after failure.
-    struct Vertex { Point point; std::vector<long> roles; };
+    struct Vertex { Point point; std::vector<Id> roles; };
     std::map<const SmVertex*, Vertex> vertices;
     for (const auto& target : selected)
     {
@@ -53,7 +47,7 @@ void fillet_edges(SmBrep* body, SmTArray<SmEdge*>& edges, double radius,
     else if (ready_to_stitch || code == SM_FILERR_BAD_MERGE) stage = "merge";
     else if (code == SM_FILERR_VERTEX_PROBLEM) stage = "corner";
     else if (code == SM_FILERR_EDGE_PROBLEM) stage = "surface";
-    std::vector<long> roles;
+    std::vector<Id> roles;
     py::dict detail;
     if (auto found = vertices.find(info->m_pFilletedVertex); found != vertices.end())
     {
@@ -70,7 +64,7 @@ void fillet_edges(SmBrep* body, SmTArray<SmEdge*>& edges, double radius,
     detail["status"] = static_cast<int>(status);
     detail["stage"] = stage;
     detail["roles"] = roles;
-    detail["message"] = code == SM_FILERR_OK ? "Cannot fillet these edges." : info->m_cComment;
+    detail["message"] = code == SM_FILERR_OK ? "Cannot fillet these edges." : smos_FromTChar(info->m_cComment);
     throw FilletFailure{detail};
 }
 
@@ -105,8 +99,8 @@ void check_blend_radius(const SmFace* face, double radius, bool joint)
 }
 
 // Python assigns 62-bit stable edge roles. Reserve the next bit for corners.
-constexpr long kCornerRole = 1L << 62;
-using JointCorners = std::map<std::set<long>, FaceKey>;
+constexpr Id kCornerRole = Id{1} << 62;
+using JointCorners = std::map<std::set<Id>, FaceKey>;
 
 // A fillet or bevel shares its two rails with the two original faces. The
 // kernel copies their SM_AI_TAG values, but creates the new faces untagged.
@@ -124,10 +118,10 @@ void tag_dress_faces(SmBrep* body, const std::vector<DressEdge>& selected,
         edge->GetFaces(pair);
         if (pair.GetSize() != 2 || pair[0] == pair[1]) continue;
         for (int i = 0; i < 2; ++i)
-            if (!pair[i]->FindAttribute(SM_AI_TAG)) adjacent[pair[i]].insert(pair[1-i]);
+            if (!source_key(pair[i])[0]) adjacent[pair[i]].insert(pair[1-i]);
     }
     std::map<SmFace*, FaceKey> assigned;
-    std::set<long> used;
+    std::set<Id> used;
     std::map<SmFace*, FaceKey> corners;
     for (const auto& [face, neighbors] : adjacent)
     {
@@ -148,7 +142,7 @@ void tag_dress_faces(SmBrep* body, const std::vector<DressEdge>& selected,
     for (const auto& [face, neighbors] : adjacent)
     {
         if (assigned.count(face)) continue;
-        std::set<long> meeting, owners;
+        std::set<Id> meeting, owners;
         for (auto* neighbor : neighbors)
             if (assigned.count(neighbor))
             {
@@ -168,9 +162,9 @@ void tag_dress_faces(SmBrep* body, const std::vector<DressEdge>& selected,
             joints.erase(joint);
             continue;
         }
-        unsigned long hash = 14695981039346656037UL;
-        for (long role : meeting) hash = (hash ^ static_cast<unsigned long>(role)) * 1099511628211UL;
-        const long role = kCornerRole | (hash & (kCornerRole - 1));
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (Id role : meeting) hash = (hash ^ static_cast<std::uint64_t>(role)) * 1099511628211ULL;
+        const Id role = kCornerRole | (hash & (kCornerRole - 1));
         if (meeting.size() < 2 || !used.insert(role).second)
             throw std::runtime_error("A corner could not be identified. Try fewer edges.");
         corners.emplace(face, FaceKey{*owners.begin(), role});
@@ -178,13 +172,13 @@ void tag_dress_faces(SmBrep* body, const std::vector<DressEdge>& selected,
     if (!joints.empty()) throw std::runtime_error("A shared fillet corner is missing.");
     assigned.merge(corners);
     for (const auto& [face, key] : assigned)
-        face->AddAttribute(new (*body->GetContext()) SmTagAttribute(SM_AI_TAG, key[0], 0, SM_TI_ORDINAL, key[1]));
+        set_source_key(face, key);
 }
 
-void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& previous,
-                 const std::map<long, long>& ranks)
+void dress_solid(SmBrep* body, const py::dict& feature, const std::set<Id>& previous,
+                 const std::map<Id, Id>& ranks)
 {
-    const auto id = feature["id"].cast<long>();
+    const auto id = feature["id"].cast<Id>();
     const bool fillet = feature["kind"].cast<std::string>() == "EdgeFillet";
     const double radius = fillet ? feature["radius"].cast<double>() : 0;
     const auto valid = [body](double value) {
@@ -206,12 +200,12 @@ void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& pr
     }
     std::vector<DressEdge> selected;
     SmTArray<SmEdge*> edges;
-    std::set<long> roles;
+    std::set<Id> roles;
     for (auto item : feature["edges"].cast<py::list>())
     {
         auto ref = py::cast<py::dict>(item);
         auto key = ref["faces"].cast<EdgeKey>();
-        const auto role = ref["role"].cast<long>();
+        const auto role = ref["role"].cast<Id>();
         if (key[1] < key[0]) std::swap(key[0], key[1]);
         const auto it = lookup.find({key, ref["kind"].cast<std::string>()});
         if (it == lookup.end()) throw std::runtime_error("The selected edge is missing after an earlier edit.");
@@ -222,7 +216,7 @@ void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& pr
             throw std::runtime_error("Select a sharp edge between two faces.");
         if (role <= 0 || role >= kCornerRole || !roles.insert(role).second || edges.IsIn(match))
             throw std::runtime_error("Remove duplicate edge selections.");
-        const long owner = ref.contains("owner_id") ? ref["owner_id"].cast<long>() : id;
+        const Id owner = ref.contains("owner_id") ? ref["owner_id"].cast<Id>() : id;
         if (owner != id && !previous.count(owner))
             throw std::runtime_error("Unknown fillet owner.");
         DressEdge target{match, key, owner, role, radius, radius};
@@ -251,8 +245,8 @@ void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& pr
     JointCorners joints;
     if (!previous.empty())
     {
-        std::map<long, long> rail_owners;
-        std::set<long> participants;
+        std::map<Id, Id> rail_owners;
+        std::set<Id> participants;
         for (const auto& edge : selected)
         {
             rail_owners.emplace(edge.role, edge.owner);
@@ -264,16 +258,16 @@ void dress_solid(SmBrep* body, const py::dict& feature, const std::set<long>& pr
         for (auto item : feature["joint_corners"].cast<py::list>())
         {
             const auto joint = py::cast<py::dict>(item);
-            const auto rails = joint["meeting"].cast<std::vector<long>>();
-            const auto role = joint["role"].cast<long>();
-            const auto owner = joint.contains("owner_id") ? joint["owner_id"].cast<long>() : id;
+            const auto rails = joint["meeting"].cast<std::vector<Id>>();
+            const auto role = joint["role"].cast<Id>();
+            const auto owner = joint.contains("owner_id") ? joint["owner_id"].cast<Id>() : id;
             // A face perimeter can include the end arc of one earlier
             // round. Its patch joins that exact rail to two new rails.
             const bool from_arc = joint.contains("arc_owner");
-            const auto arc_rail = from_arc ? joint["arc_owner"].cast<long>() : 0L;
-            const std::set<long> meeting(rails.begin(), rails.end());
+            const auto arc_rail = from_arc ? joint["arc_owner"].cast<Id>() : Id{0};
+            const std::set<Id> meeting(rails.begin(), rails.end());
             int owned = 0;
-            for (long rail : meeting)
+            for (Id rail : meeting)
             {
                 auto found = rail_owners.find(rail);
                 if (found == rail_owners.end() || !participants.count(owner)

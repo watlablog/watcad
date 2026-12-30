@@ -8,10 +8,9 @@ std::vector<FaceKey> incident_roles(const T* item)
     std::vector<FaceKey> roles;
     for (auto* face : faces)
     {
-        const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
-        if (!tag || tag->m_lPrimaryID <= 0 || tag->m_lSecondaryID <= 0)
-            return {};
-        roles.push_back({tag->m_lPrimaryID, tag->m_lSecondaryID});
+        const auto key = source_key(face);
+        if (key[0] <= 0 || key[1] <= 0) return {};
+        roles.push_back(key);
     }
     std::sort(roles.begin(), roles.end());
     return roles;
@@ -34,7 +33,7 @@ EdgeSamples edge_samples(const SmEdge* edge)
 
 // At a half revolution both caps lie in the same plane. The rotation
 // axis separates the already validated profile from its rotated copy.
-long half_turn_cap(const SmFace* face, const Frame& frame, const Axis& axis, const py::list& entities)
+Id half_turn_cap(const SmFace* face, const Frame& frame, const Axis& axis, const py::list& entities)
 {
     const auto side = cross(frame.n(), axis.d);
     double source = 0;
@@ -65,11 +64,11 @@ long half_turn_cap(const SmFace* face, const Frame& frame, const Axis& axis, con
 // Before a Boolean the source curve lies on its own wall, also for a
 // full revolution whose generating edge is a seam. Match in the sketch
 // frame to distinguish several hole walls owned by a single Pocket.
-long curved_wall_role(const SmFace* face, const Frame& frame, const py::list& entities)
+Id curved_wall_role(const SmFace* face, const Frame& frame, const py::list& entities)
 {
     SmTArray<SmEdge*> edges;
     face->GetEdges(edges);
-    long role = 0;
+    Id role = 0;
     for (const auto* edge : edges)
     {
         const auto samples = edge_samples(edge);
@@ -78,7 +77,7 @@ long curved_wall_role(const SmFace* face, const Frame& frame, const py::list& en
             })) continue;
         const auto mid = sub(samples[1], frame.o);
         const double x = dot(mid, frame.u), y = dot(mid, frame.v);
-        auto match = [&](long candidate) {
+        auto match = [&](Id candidate) {
             if (role && candidate != role) return false;
             role = candidate;
             return true;
@@ -87,7 +86,7 @@ long curved_wall_role(const SmFace* face, const Frame& frame, const py::list& en
         {
             const auto e = py::cast<py::dict>(value);
             const auto kind = e["kind"].cast<std::string>();
-            const long base = 100 + e["id"].cast<long>() * 1000;
+            const Id entity = e["id"].cast<Id>();
             if (kind == "circle" || kind == "arc")
             {
                 const auto c = e["center"].cast<PlanePoint>();
@@ -103,7 +102,7 @@ long curved_wall_role(const SmFace* face, const Frame& frame, const py::list& en
                     if (theta + 2*kPi*std::ceil((start-theta)/(2*kPi)) > e["end"].cast<double>())
                         continue;
                 }
-                if (!match(base)) return 0;
+                if (!match(wall_role(entity))) return 0;
             }
             else
             {
@@ -122,7 +121,7 @@ long curved_wall_role(const SmFace* face, const Frame& frame, const py::list& en
                     if (std::any_of(samples.begin(), samples.end(), [&](Point p) {
                             return std::abs(dot(sub(p, start), side)) > kDistanceTol*length;
                         })) continue;
-                    if (!match(base + static_cast<long>(j))) return 0;
+                    if (!match(wall_role(entity, j))) return 0;
                 }
             }
         }
@@ -192,8 +191,8 @@ py::list dressup_refs(const SmTArray<SmEdge*>& edges)
         std::vector<FaceKey> roles;
         for (auto* face : adjacent)
         {
-            const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
-            if (tag) roles.push_back({tag->m_lPrimaryID, tag->m_lSecondaryID});
+            const auto key = source_key(face);
+            if (key[0]) roles.push_back(key);
         }
         std::sort(roles.begin(), roles.end());
         ref["faces"] = roles;
@@ -209,8 +208,7 @@ py::list dressup_refs(const SmTArray<SmEdge*>& edges)
         bool valid = true;
         for (auto* face : adjacent)
         {
-            const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
-            const int side = FaceKey{tag->m_lPrimaryID, tag->m_lSecondaryID} == roles[0] ? 0 : 1;
+            const int side = source_key(face) == roles[0] ? 0 : 1;
             const auto* use = edge->GetEdgeuseOfFace(face);
             SmVector3d direction;
             if (!use || use->EvaluateBinormal(edge->GetInterval().Evaluate(.5), TRUE, point, direction) != SM_SUCCESS)
