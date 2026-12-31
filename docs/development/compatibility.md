@@ -37,6 +37,23 @@ ctest --test-dir "$work/tags" -R '^watcad_tags$' --no-tests=error --output-on-fa
 - Mac で `uv build --wheel` に `-Ccmake.define.WATCAD_FORCE_NARROW_TAGS=ON` を加えると、一時番号への変換を強制できます。通常版とファイル名が同じなので、別のビルド先、出力先、仮想環境を使います。これは変換処理の検査です。MSVC の ABI や Windows の DLL・ファイル操作は Windows で確認します。
 - [転送手順の単体テスト](../../tests/test_ci_compatibility.py)は破損、誤った SHA、run、カーネル、重複や欠落を検出し、模擬データで全経路を数えます。OS 間の成功件数には算入しません。
 
+## フィレット再構築時の境界検査
+
+[Windows の実行記録](https://github.com/watlablog/watcad/actions/runs/52888873719/job/163735779939)では、旧版の `Plate R1.watPart` を再構築する際に、SMLib の `SmFilletStandardSolver.cpp` 3328 行でアクセス違反が起きました。面の識別子とは別に、曲線の区間を指す添字にも OS 間の型幅の違いが影響します。
+
+フィレットの境界曲線で、許容差内のノットをまとめた後に正の長さの区間がないと、最長区間の終点 `lMaxSpan` は 0 のままです。`ULONG` の減算 `lMaxSpan - 1` は Windows では 4,294,967,295 になり、配列の範囲を外れます。他の OS でも無効な添字です。
+
+[ビルド時の差分](../../tools/smlib-native/cmake/FilletSpan.cmake)は固定版のソースを照合し、円弧断面とブレンド断面の両方で、区間がなければ添字計算の前に既存の `SM_ERR` を返します。変更対象はビルド先のコピーだけです。上流への修正提案は、両箇所にこの境界検査を追加し、[縮退した曲線の最小再現例](../../tools/smlib-native/fillet_tests.cpp)を回帰試験に加えることです。上流版を更新する際は、この試験と旧版プレートの読み込みを再確認し、修正済みならコピー処理を外します。
+
+CI は各 Wheel のビルド時に `watcad_fillet_span` を実行します。単独で検査する場合は、ビルド用の空のディレクトリで次の手順を使います。
+
+```sh
+work=$(mktemp -d)
+cmake -S tools/smlib-native -B "$work" -DCMAKE_BUILD_TYPE=Release -DWATCAD_TEST_FILLET=ON
+cmake --build "$work" --target watcad_fillet_tests --parallel 2
+ctest --test-dir "$work" -R '^watcad_fillet_span$' --no-tests=error --output-on-failure
+```
+
 ## 4 モデルの再編集
 
 [compatibility.py](../../tools/ci/compatibility.py) が各 OS 上で新しい試験用 Part を生成します。数値の単位は mm と度です。

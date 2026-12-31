@@ -112,8 +112,10 @@ def installed_wheel(host, work, narrow=False):
     dist = work / ("narrow" if narrow else "dist")
     build_dir = work / ("native-narrow" if narrow else "native")
     run("uv", "build", "--wheel", "--python", sys.executable, "--out-dir", dist,
+        "-Ccmake.define.WATCAD_TEST_FILLET=ON",
         *(["-Ccmake.define.WATCAD_CI_SYMBOLS=ON"] if host == "windows" else []),
         f"-Cbuild-dir={build_dir}", "-Ccmake.define.WATCAD_FORCE_NARROW_TAGS=" + ("ON" if narrow else "OFF"))
+    run("ctest", "--test-dir", build_dir, "-R", "^watcad_fillet_span$", "--no-tests=error", "--output-on-failure")
     wheel, = dist.glob("*.whl")
     venv = dist / "venv"
     python = venv / ("Scripts/python.exe" if host == "windows" else "bin/python")
