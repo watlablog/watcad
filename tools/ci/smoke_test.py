@@ -31,10 +31,12 @@ def check_parts(output, package):
     ]
     parts = []
     for source, schema, faces, volume, role in fixtures:
+        print(f"Reading {source.name}", flush=True)
         path = shutil.copyfile(source, output / source.name)
         record, _ = read_part(path)
         require(record["metadata"]["schema_version"] == schema, f"{path.name}: unexpected schema")
         # This verifies the saved topology, sketch supports and measured geometry on rebuild.
+        print(f"Rebuilding {source.name} (schema {schema})", flush=True)
         history, _ = load_history(path)
         snap = history.snapshot
         metrics = snap["metrics"]
@@ -52,7 +54,7 @@ def check_parts(output, package):
 def check_cli(output, kernel):
     target = output / "verify"
     process = subprocess.run(
-        [sys.executable, "-IB", "-X", "utf8", "-m", "watcad.cli", "verify", "--output", target],
+        [sys.executable, "-IB", "-X", "utf8", "-X", "faulthandler", "-m", "watcad.cli", "verify", "--output", target],
         cwd=output, env={**os.environ, "MPLBACKEND": "Agg", "MPLCONFIGDIR": str(output / ".matplotlib")},
     )
     report, = target.glob("*/measurements.json")
@@ -87,6 +89,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--narrow", action="store_true")
+    parser.add_argument("--windows-trace", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -98,6 +101,11 @@ def main():
     package = Path(watcad.__file__).resolve().parent
     require(package.is_relative_to(Path(sys.prefix).resolve()), "Expected an installed WATCAD package")
     require(native._narrow_tags is (args.narrow or sys.platform == "win32"), "Unexpected native tag mode")
+    if args.windows_trace:
+        import ctypes
+        trace = ctypes.CDLL(str(output.parent / "windows_trace.dll"))
+        trace.enable_trace.argtypes = [ctypes.c_wchar_p]
+        require(trace.enable_trace(str(output.parent / "native/bin")), "Cannot initialize native traceback")
     summary = {"narrow_tags": native._narrow_tags, "parts": check_parts(output, package),
                "plate_holes": check_cli(output, native.kernel_commit)}
     (output / "smoke-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

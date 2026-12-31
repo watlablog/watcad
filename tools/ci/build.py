@@ -112,6 +112,7 @@ def installed_wheel(host, work, narrow=False):
     dist = work / ("narrow" if narrow else "dist")
     build_dir = work / ("native-narrow" if narrow else "native")
     run("uv", "build", "--wheel", "--python", sys.executable, "--out-dir", dist,
+        *(["-Ccmake.define.WATCAD_CI_SYMBOLS=ON"] if host == "windows" else []),
         f"-Cbuild-dir={build_dir}", "-Ccmake.define.WATCAD_FORCE_NARROW_TAGS=" + ("ON" if narrow else "OFF"))
     wheel, = dist.glob("*.whl")
     venv = dist / "venv"
@@ -197,11 +198,17 @@ def main():
         return
     if args.stage in ("create", "candidate"):
         check_tags(work)
+        if host == "windows":
+            # Keep the traceback helper and PDBs out of wheels and artifacts.
+            run("cl", "/nologo", "/LD", "/MD", "/O2", TOOLS / "windows_trace.cpp",
+                "dbghelp.lib", "/link", "/OUT:windows_trace.dll", cwd=work)
     run("uv", "export", "--locked", "--no-emit-project", "--quiet", "--output-file", work / "requirements.txt")
     python, wheel = installed_wheel(host, work)
     tests = dict(wheel=wheel.name, stage=args.stage)
     if args.stage in ("create", "candidate"):
-        run(python, "-IB", "-X", "utf8", TOOLS / "smoke_test.py", "--output", work / "smoke", cwd=work)
+        run(python, "-IB", "-X", "utf8", "-X", "faulthandler",
+            TOOLS / "smoke_test.py", "--output", work / "smoke",
+            *(["--windows-trace"] if host == "windows" else []), cwd=work)
         tests["smoke"] = json.loads((work / "smoke/smoke-summary.json").read_text(encoding="utf-8"))
         tests["passed"] = regress(python, work)
         if host == "macos":

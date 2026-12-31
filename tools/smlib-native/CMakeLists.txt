@@ -60,6 +60,15 @@ target_include_directories(SM_API PUBLIC "${source_root}/source/SM_API/inc")
 target_compile_definitions(SM_API PRIVATE SM_API_EXPORTS)
 target_link_libraries(SM_API PUBLIC SMLib)
 
+if(MSVC)
+    # Match the upstream Windows projects. Each DLL has its own StdAfx.h
+    # and export definitions. Do not share either header with the bridge.
+    foreach(kernel_target IN ITEMS SMLib SM_API)
+        target_precompile_headers(${kernel_target} PRIVATE
+            "${source_root}/source/${kernel_target}/inc/StdAfx.h")
+    endforeach()
+endif()
+
 message(STATUS "USD BRep ${source_commit}, Release, ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}")
 enable_testing()
 if(NOT WATCAD_BUILD_PYTHON)
