@@ -75,7 +75,7 @@ ctest --test-dir "$work" -R '^watcad_fillet_span$' --no-tests=error --output-on-
 | `edit` | 他 OS の原本からコピーを作り、読込・変更・上書き・再読込。文書 ID が同じで、形状版・保存版・定義・ファイルのハッシュが変わったことを検査 | 編集した Part と変更前後の記録を含む `manifest.json` |
 | `check` | 作成元で返却分を読み、再構築後の参照と寸法を検査。さらにメモリ上で元の寸法に編集して再検査 | `compatibility-summary.json` の `passed` と `count` |
 
-Artifact 受領時はコミット SHA、run 識別子、対象 OS 一覧、工程、カーネル版、必要な全経路、部品ごとの SHA-256 を確認します。OS 名は作成元と編集先を分けます。例えば Mac → Windows → Mac と Windows → Mac → Windows は別経路です。
+[部分再実行時の生成元と依存関係](github-actions.md#部分再実行)を確認します。Artifact 受領時はコミット SHA、Run ID と生成時の Attempt、対象 OS 一覧、工程、カーネル版、必要な全経路、部品ごとの SHA-256 を確認します。OS 名は作成元と編集先を分けます。例えば Mac → Windows → Mac と Windows → Mac → Windows は別経路です。
 
 - **1 OS** は同じ環境で 4 モデルの保存・編集・戻しを試します。
 - **2 OS** は 2 方向 × 4 モデルの 8 件です。

@@ -79,7 +79,7 @@ flowchart TD
 | 投影・操作状態　`sketchprojection.py`、`navigation.py` | Medium・単体 | `test_sketchprojection.py`、`test_navigation.py` | 傾斜時の座標、クリックとドラッグの境界。実操作は別途 GUI |
 | CAD カーネル　`geometry.py`、`tools/smlib-native/modeler.inc` | High・結合 | `test_geometry.py`、`test_solid_native.py`、`test_multibody_native.py` | 実 SMLib で形状、体積、面識別、別プロセスでの復元 |
 | [OS 間の互換性](compatibility.md)　`tools/smlib-native/identifiers.h`、`tags.inc`、`tools/ci/compatibility.py` | High・単体・結合 | CTest `watcad_tags`、`test_native_portability.py`、`test_ci_compatibility.py` | 下位 32 bit が同じ ID、保存値、再構築後の面・辺。実 OS 間で 4 モデルを往復 |
-| [試験用 Wheel と検証フロー](github-actions.md)　`tools/ci/check_wheel.py`、`tools/ci/run_status.py`、`.github/workflows/build.yml` | High・単体・結合 | `test_ci_wheel.py`、`test_ci_candidate.py`、`test_ci_run_status.py` | 同梱物、読込先、SHA・run の対応、修正上限、実行権限。実行前にブランチと公開範囲を確認 |
+| [試験用 Wheel と検証フロー](github-actions.md)　`tools/ci/check_wheel.py`、`tools/ci/lineage.py`、`tools/ci/artifact_io.py`、`tools/ci/run_status.py`、`.github/workflows/build.yml` | High・単体・結合 | `test_ci_wheel.py`、`test_ci_candidate.py`、`test_ci_run_status.py`、`test_ci_lineage.py`、`test_ci_artifact_io.py`、`ci_workflow.test.cjs` | 同梱物、読込先、SHA・run の対応、修正上限、実行権限。実行前にブランチと公開範囲を確認 |
 | 加工履歴　`document.py`、`dependencies.py`、`references.py`、`rebuild.py` | High・結合 | `test_document.py`、`test_dependencies.py`、`test_references.py`、`test_rebuild_references.py` | 後続加工、参照消失、循環、再計算失敗時の復旧 |
 | ShapeSet　`geohistory.py` | High・結合 | `test_geohistory.py`、`test_geometry_incremental.py`、`test_shapeset_fast_paths.py` | 部分更新と全履歴再計算の一致 |
 | 組立　`assembly.py`、`product.py`、`productlinks.py` | High・結合 | `test_assembly.py`、`test_product_model.py`、`test_product_links.py`、`test_productfile.py` | 同一部品の複数配置、参照切れ、Update 前後 |

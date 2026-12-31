@@ -35,6 +35,7 @@
 
 - [対象環境と合格条件](docs/development/platform-support.md)・[識別子と文書の互換性](docs/development/compatibility.md)を確認する。Windows の `long` への切り詰めを最優先で検査する。Mac での狭幅タグ試験と、実際の各 OS 間での再編集・再保存を区別する。
 - [GitHub Actions の手順](docs/development/github-actions.md)に従う。開発者が Web から初回登録し、Codex は許可された範囲でのみ `codex/cross-platform-mvp` にコミット・push して検証する。対象 SHA と run を突き合わせる。main への直接 push、force push、自動マージ、権限の無断変更、自動リリース、PyPI 公開は禁止。
+- [部分再実行と Artifact の追跡](docs/development/github-actions.md#部分再実行)を維持する。Run ID と生成時の Attempt を分け、成功ジョブ・入力の ID とダイジェスト・全経路を照合する。権限は再実行時も検査し、候補版には同じ SHA の独立した合格 verify が必要。自動の部分再実行は許可された diagnostics／verify のランナー未割当だけとし、同一 Run・ジョブにつき最大 2 回。
 - 失敗ログから原因を分類し、同一原因で修正失敗が 3 回連続、または自動修正が累計 10 回に達したら停止し、原因・試行・対応案を報告する。試験用 Wheel の Artifact 保存は開発者が選んだ合格 SHA を管理者が手動実行した場合に限り 7 日間。自動修正中には保存しない。
 
 ## 作業報告

@@ -22,8 +22,12 @@ TESTS = (
     "native_portability", "geometry", "partfile", "solid_native", "multibody_native",
     "dressup_native", "boolean_native", "variable_pattern", "references", "partcodec",
     "session", "rebuild_references", "productfile", "storage_io", "ci_compatibility",
-    "ci_run_status", "ci_wheel", "ci_candidate", "ci_build",
+    "ci_run_status", "ci_wheel", "ci_candidate", "ci_build", "ci_lineage", "ci_artifact_io",
 )
+
+
+def phase(value):
+    print("WATCAD_CI_PHASE=" + value, flush=True)
 
 
 def run(*cmd, cwd=ROOT):
@@ -102,20 +106,25 @@ def prepare(host):
 
 
 def check_tags(work):
+    phase("build")
     tags = work / "tags"
     run("cmake", "-S", ROOT / "tools/smlib-native", "-B", tags, "-DCMAKE_BUILD_TYPE=Release")
     run("cmake", "--build", tags, "--target", "watcad_tag_tests", "--parallel", "2")
+    phase("test")
     run("ctest", "--test-dir", tags, "-R", "^watcad_tags$", "--no-tests=error", "--output-on-failure")
 
 
 def installed_wheel(host, work, narrow=False):
+    phase("build")
     dist = work / ("narrow" if narrow else "dist")
     build_dir = work / ("native-narrow" if narrow else "native")
     run("uv", "build", "--wheel", "--python", sys.executable, "--out-dir", dist,
         "-Ccmake.define.WATCAD_TEST_FILLET=ON",
         *(["-Ccmake.define.WATCAD_CI_SYMBOLS=ON"] if host == "windows" else []),
         f"-Cbuild-dir={build_dir}", "-Ccmake.define.WATCAD_FORCE_NARROW_TAGS=" + ("ON" if narrow else "OFF"))
+    phase("test")
     run("ctest", "--test-dir", build_dir, "-R", "^watcad_fillet_span$", "--no-tests=error", "--output-on-failure")
+    phase("build")
     wheel, = dist.glob("*.whl")
     venv = dist / "venv"
     python = venv / ("Scripts/python.exe" if host == "windows" else "bin/python")
@@ -123,6 +132,7 @@ def installed_wheel(host, work, narrow=False):
     run("uv", "pip", "install", "--python", python, "--require-hashes", "-r", work / "requirements.txt")
     run("uv", "pip", "install", "--python", python, "--no-deps", wheel)
     run("uv", "pip", "check", "--python", python)
+    phase("test")
     run(python, "-IB", "-X", "utf8", TOOLS / "check_wheel.py", "--wheel", wheel, "--platform", host,
         *(["--narrow"] if narrow else []), cwd=work)
     return python, wheel
@@ -143,20 +153,48 @@ def dump(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def build_context(args, info):
+    if args.provenance is None:
+        if os.getenv("GITHUB_ACTIONS") == "true" or args.stage == "candidate":
+            raise RuntimeError("Missing authenticated job context")
+        return dict(run_id="local", run_attempt=1, stage=args.stage)
+    data = json.loads(args.provenance.read_text(encoding="utf-8"))
+    expected_stage = "create" if args.stage == "diagnostics" else args.stage
+    if (data["stage"] != expected_stage or data["schema_version"] != 2
+            or data["run_id"] != os.environ["GITHUB_RUN_ID"]
+            or data["run_attempt"] != int(os.environ["GITHUB_RUN_ATTEMPT"])
+            or data["platforms"] != sorted(args.platforms.split(","))
+            or any(data[k] != info[k] for k in ("platform", "sha", "kernel_commit", "python", "architecture"))
+            or data["abi"] != "cp312" or not data["kernel_patches"]):
+        raise RuntimeError("Build does not match authenticated job context")
+    return data
+
+
 def package_candidate(work, wheel, info, tests):
     report = json.loads((work / "input/compatibility-summary.json").read_text(encoding="utf-8"))
     peers = set(HOSTS.values()) - {info["platform"]}
     expected = {(info["platform"], p, m) for p in peers for m in ("plate", "fillet", "boolean", "pattern")}
     routes = {(r["origin"], r["editor"], r["model"]) for r in report["passed"]}
-    if (routes != expected or report["count"] != len(expected) or len(report["passed"]) != len(expected)
+    # The report came from this run's effective check, possibly an earlier
+    # attempt. Its producing job and all sibling routes were validated by lineage.
+    refs = [r for r in info["inputs"] if r["platform"] == info["platform"]]
+    shared = ("schema_version", "repository", "repository_id", "workflow", "workflow_id", "workflow_blob",
+              "mode", "verified", "run_id", "sha", "kernel_commit", "kernel_patches", "abi",
+              "platform", "architecture", "python")
+    if (info["stage"] != "candidate" or info["mode"] != "candidate" or len(refs) != 1
+            or len(info["inputs"]) != len(HOSTS)
+            or {r["platform"] for r in info["inputs"] if r["stage"] == "check"} != set(HOSTS.values())
+            or refs[0]["stage"] != "check"
+            or any(report.get(k) != refs[0][k] for k in ("job_id", "run_attempt"))
+            or routes != expected or report["count"] != len(expected) or len(report["passed"]) != len(expected)
             or report["stage"] != "check" or report["platforms"] != sorted(HOSTS.values())
-            or any(report[k] != info[k] for k in ("sha", "platform", "run_id", "kernel_commit"))):
+            or any(report.get(k) != info[k] for k in shared)):
         raise RuntimeError("Incomplete round trip report for this candidate")
     dest = work / "candidate"
     dest.mkdir()
     shutil.copyfile(wheel, dest / wheel.name)
     shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", dest / "THIRD_PARTY_NOTICES.md")
-    dump(dest / "compatibility-summary.json", report)
+    shutil.copyfile(work / "input/compatibility-summary.json", dest / "compatibility-summary.json")
     dump(dest / "build-info.json", info)
     dump(dest / "test-summary.json", tests)
     (dest / "EXPERIMENTAL.txt").write_text(
@@ -173,6 +211,7 @@ def main():
     parser.add_argument("stage", choices=("diagnostics", "create", "edit", "check", "candidate"))
     parser.add_argument("--platform", required=True, choices=HOSTS.values())
     parser.add_argument("--platforms", help="Comma-separated list of runner hosts, default local only")
+    parser.add_argument("--provenance", type=Path, help="Validated GitHub job context")
     parser.add_argument("--work", required=True, type=Path, help="Fresh external folder, optionally with input/")
     args = parser.parse_args()
     work = args.work.resolve()
@@ -181,6 +220,7 @@ def main():
     work.mkdir(exist_ok=True, parents=True)
     start = time.monotonic()
     host = args.platform
+    phase("build")
     info = prepare(host)
     if host == "windows":
         # The storage safety tests exercise real links. A restricted runner must
@@ -194,16 +234,18 @@ def main():
             except OSError as exc:
                 raise RuntimeError("This runner cannot exercise the required symlink tests") from exc
         info["symlink_test"] = "passed"
-    info["run_id"] = os.getenv("GITHUB_RUN_ID", "local") + "-" + os.getenv("GITHUB_RUN_ATTEMPT", "1")
+    info.update(build_context(args, info))
     dump(work / "build-info.json", info)
     if args.stage == "diagnostics":
         return
     if args.stage in ("create", "candidate"):
         check_tags(work)
         if host == "windows":
+            phase("build")
             # Keep the traceback helper and PDBs out of wheels and artifacts.
             run("cl", "/nologo", "/LD", "/MD", "/O2", TOOLS / "windows_trace.cpp",
                 "dbghelp.lib", "/link", "/OUT:windows_trace.dll", cwd=work)
+    phase("build")
     run("uv", "export", "--locked", "--no-emit-project", "--quiet", "--output-file", work / "requirements.txt")
     python, wheel = installed_wheel(host, work)
     tests = dict(wheel=wheel.name, stage=args.stage)
@@ -217,8 +259,10 @@ def main():
             narrow, _ = installed_wheel(host, work, narrow=True)
             tests["narrow_passed"] = regress(narrow, work, narrow=True)
     if args.stage != "candidate":
+        phase("test")
         run(python, "-IB", "-X", "utf8", TOOLS / "compatibility.py", args.stage, "--platform", host,
             "--platforms", args.platforms or host, "--sha", info["sha"], "--run-id", info["run_id"],
+            *(["--provenance", args.provenance] if args.provenance else []),
             "--input", work / "input", "--output", work / "out", cwd=work)
         if args.stage == "check":
             report = json.loads((work / "out/compatibility-summary.json").read_text(encoding="utf-8"))
@@ -226,6 +270,7 @@ def main():
     tests["seconds"] = round(time.monotonic() - start, 2)
     dump(work / "test-summary.json", tests)
     if args.stage == "candidate":
+        phase("artifact")
         package_candidate(work, wheel, info, tests)
     print(json.dumps(tests, indent=2))
     if os.getenv("GITHUB_STEP_SUMMARY"):

@@ -41,3 +41,25 @@ def test_visual_studio_discovery(tmp_path, monkeypatch, version, architecture):
     else:
         with pytest.raises(RuntimeError, match="activate"):
             build.msvc()
+
+
+def test_authenticated_build_context(monkeypatch, tmp_path):
+    import json
+    from argparse import Namespace
+
+    args = Namespace(stage="check", platforms="windows,linux,macos", provenance=tmp_path / "context.json")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_RUN_ID", "234")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    info = dict(sha="a"*40, kernel_commit=build.KERNEL, python="3.12.16", platform="linux", architecture="x86_64")
+    context = dict(info, stage="check", schema_version=2, run_id="234", run_attempt=2,
+                   platforms=["linux", "macos", "windows"], abi="cp312", kernel_patches={"test": "f"*64})
+    args.provenance.write_text(json.dumps(context))
+    assert build.build_context(args, info) == context
+    for key in context:
+        args.provenance.write_text(json.dumps(context | {key: None}))
+        with pytest.raises(RuntimeError):
+            build.build_context(args, info)
+    args.provenance = None
+    with pytest.raises(RuntimeError, match="Missing"):
+        build.build_context(args, info)

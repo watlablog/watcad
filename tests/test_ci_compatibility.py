@@ -13,7 +13,7 @@ spec.loader.exec_module(ci)
 
 PLATFORMS = ["macos", "windows", "linux"]
 SHA = "1" * 40
-RUN_ID = "115-1"
+RUN_ID = "115"
 
 
 def test_plate_reopens_and_keeps_identity_through_edit_and_return(tmp_path, monkeypatch):
@@ -31,7 +31,8 @@ def test_plate_reopens_and_keeps_identity_through_edit_and_return(tmp_path, monk
         ci.check(edited, "macos", revision)
 
 
-def test_full_matrix_routes_all_models_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize("partial", [False, True])
+def test_full_matrix_routes_all_models_once(tmp_path, monkeypatch, partial):
     def fake_create(output, origin):
         return {key: {"origin": origin} for key in ci.TOPOLOGY}
 
@@ -53,11 +54,24 @@ def test_full_matrix_routes_all_models_once(tmp_path, monkeypatch):
     previous = None
     for stage in ("create", "edit", "check"):
         for host in PLATFORMS:
-            ci.run(stage, host, PLATFORMS, SHA, RUN_ID, previous, tmp_path / stage / host)
+            from_job = dict(schema_version=2, repository="watlablog/watcad", repository_id=15,
+                            workflow=".github/workflows/build.yml", workflow_id=17, workflow_blob="e"*40,
+                            mode="verify", verified=None, run_id=RUN_ID, sha=SHA, kernel_patches={"p": "0"*64},
+                            platforms=sorted(PLATFORMS), kernel_commit=ci._watcad_native.kernel_commit,
+                            platform=host, stage=stage, python="3.12.10", abi="cp312", job_id=PLATFORMS.index(host)+1,
+                            run_attempt=2 if stage == "check" and host == "macos" else 1,
+                            inputs=[] if not previous else [
+                                dict(stage=previous.name, platform=p, run_attempt=1, job_id=i+1)
+                                for i, p in enumerate(PLATFORMS)])
+            ci.run(stage, host, PLATFORMS, SHA, RUN_ID, previous, tmp_path / stage / host,
+                   from_job if partial else None)
         previous = tmp_path / stage
     assert len(visits) == 24
     for host in PLATFORMS:
         summary = json.loads((previous / host / "compatibility-summary.json").read_text())
+        if partial:
+            assert summary["run_attempt"] == (2 if host == "macos" else 1)
+            assert summary["run_id"] == RUN_ID and len(summary["inputs"]) == 3
         assert summary["count"] == len(summary["passed"]) == 8
         assert {(row["origin"], row["editor"], row["model"]) for row in summary["passed"]} == {
             (host, editor, model) for editor in PLATFORMS if editor != host for model in ci.TOPOLOGY}

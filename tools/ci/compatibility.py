@@ -230,7 +230,7 @@ def check(folder, origin, files):
         verify_geometry(history, model, False)
 
 
-def manifests(folder, expected, common):
+def manifests(folder, expected, common, inputs=None):
     found = {}
     require(folder is not None and folder.is_dir(), "Missing input directory")
     for path in folder.rglob("manifest.json"):
@@ -240,6 +240,11 @@ def manifests(folder, expected, common):
         host = data["platform"]
         platforms = set(common["platforms"])
         require(host in platforms and host not in found, "Duplicate or unknown platform")
+        if inputs is not None:
+            refs = [i for i in inputs if i["platform"] == host]
+            require(len(refs) == 1 and refs[0]["stage"] == expected
+                    and all(data.get(k) == refs[0][k] for k in ("run_attempt", "job_id")),
+                    "Unexpected artifact producer")
         models = data["models"]
         expected_origins = {host} if expected == "create" else platforms - {host}
         require(set(models) == expected_origins and all(set(items) == set(TOPOLOGY)
@@ -250,7 +255,7 @@ def manifests(folder, expected, common):
     return found
 
 
-def run(stage, host, platforms, sha, run_id, source, output):
+def run(stage, host, platforms, sha, run_id, source, output, provenance=None):
     require(len(set(platforms)) == len(platforms) and host in platforms
             and set(platforms) <= set(HOSTS.values()), "Invalid platform list")
     require(re.fullmatch("[0-9a-f]{40}", sha) and run_id, "Expected a full commit SHA and run ID")
@@ -259,6 +264,11 @@ def run(stage, host, platforms, sha, run_id, source, output):
     common = {"platforms": sorted(platforms), "sha": sha, "run_id": run_id,
               "kernel_commit": _watcad_native.kernel_commit}
     report = dict(common, stage=stage, platform=host)
+    if provenance is not None:
+        require(all(provenance[k] == v for k, v in report.items()), "Unexpected job context")
+        common.update({k: provenance[k] for k in ("schema_version", "repository", "repository_id",
+                       "workflow", "workflow_id", "workflow_blob", "mode", "verified", "kernel_patches", "abi")})
+        report.update(provenance)
     name = "manifest.json"
     if stage == "create":
         models = create(output, host)
@@ -269,7 +279,9 @@ def run(stage, host, platforms, sha, run_id, source, output):
                 check(Path(tmp), host, files)
     else:
         require(len(platforms) >= 2, "Peer verification needs two or more platforms")
-        previous = manifests(source, "create" if stage == "edit" else "edit", common)
+        print("WATCAD_CI_PHASE=artifact", flush=True)
+        previous = manifests(source, "create" if stage == "edit" else "edit", common, report.get("inputs"))
+        print("WATCAD_CI_PHASE=test", flush=True)
         peers = {peer: pair for peer, pair in previous.items() if peer != host}
         if stage == "edit":
             report["models"] = {peer: edit(folder, output, peer, models[peer])
@@ -293,12 +305,15 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--input", type=Path)
+    parser.add_argument("--provenance", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     require(HOSTS.get(platform.system()) == args.platform, "Incorrect runner OS")
     expected = {"arm64", "aarch64"} if args.platform == "macos" else {"amd64", "x86_64"}
     require(platform.machine().lower() in expected, "Incorrect runner architecture")
-    run(args.stage, args.platform, args.platforms.split(","), args.sha, args.run_id, args.input, args.output)
+    provenance = json.loads(args.provenance.read_text(encoding="utf-8")) if args.provenance else None
+    run(args.stage, args.platform, args.platforms.split(","), args.sha, args.run_id, args.input, args.output,
+        provenance)
 
 
 if __name__ == "__main__":
