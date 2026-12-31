@@ -31,9 +31,9 @@ py::list face_metadata(SmBrep* body, const py::dict& data)
     for (ULONG i=0;i<faces.GetSize();++i)
     {
         auto* face=faces[i]; py::dict item; item["index"]=i;
-        auto* tag=static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
-        item["feature"]=tag ? tag->m_lPrimaryID : 0;
-        item["role"]=tag ? tag->m_lSecondaryID : 0;
+        const auto key = source_key(face);
+        item["feature"] = key[0];
+        item["role"] = key[1];
         SmPoint3d p; SmVector3d normal;
         const bool planar=bool(face->GetSurface()->IsPlanar(1e-6,&p,&normal));
         item["planar"]=planar;
@@ -68,7 +68,7 @@ Frame resolve_frame(const py::dict& support, SmBrep* body)
         throw std::runtime_error("Unknown reference plane.");
     }
     if (!body) throw std::runtime_error("Sketch support is missing. Select its face again.");
-    const long source=support["feature"].cast<long>(), role=support["role"].cast<long>();
+    const Id source=support["feature"].cast<Id>(), role=support["role"].cast<Id>();
     if (source <= 0 || role <= 0)
         throw std::runtime_error("The reference face is missing or ambiguous. Select its face again.");
     auto metadata=face_metadata(body,mesh(body));
@@ -76,7 +76,7 @@ Frame resolve_frame(const py::dict& support, SmBrep* body)
     for (auto value:metadata)
     {
         auto face=py::cast<py::dict>(value);
-        if(face["feature"].cast<long>()==source && face["role"].cast<long>()==role)
+        if(face["feature"].cast<Id>()==source && face["role"].cast<Id>()==role)
         {
             if(!face["planar"].cast<bool>()) throw std::runtime_error("Select a planar face for the sketch.");
             match=face["frame"].cast<py::dict>(); ++count;
@@ -95,26 +95,25 @@ Point rotate_vector(Point v, Point axis, double angle)
     return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v)*(1.-c)));
 }
 
-void tag_face(SmBrep* tool, SmFace* face, long feature, long role, long copy_index)
+void tag_face(SmFace* face, Id feature, Id role, Id copy_index)
 {
     // One feature owns all copies. Preserve both the profile role and
     // the angular ordinal so references survive changes to the count.
     if (copy_index && role > 0)
     {
-        if (role > (std::numeric_limits<long>::max() >> 9))
+        if (role > (std::numeric_limits<Id>::max() >> 9))
             throw std::runtime_error("Pattern face identifier out of range.");
         role = (role << 9) | copy_index;
     }
-    if(auto* old=face->FindAttribute(SM_AI_TAG)) face->RemoveAttribute(old);
-    face->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,feature,0,SM_TI_ORDINAL,role));
+    set_source_key(face, {feature, role});
 }
 
 #include "limits.inc"
 
 // Tag semantic cap/edge roles before Boolean operations. SMLib copies tags on
 // topology copy/split. Resolving a split role requires exactly one face.
-void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entities,
-              bool linear, const Axis& axis, double extent, long copy_index)
+void tag_tool(SmBrep* tool, Id feature, const Frame& f, const py::list& entities,
+              bool linear, const Axis& axis, double extent, Id copy_index)
 {
     const double radians = extent*kPi/180.;
     const bool capped = linear || extent < 359.99999;
@@ -125,7 +124,7 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
     SmTArray<SmFace*> faces; check(SmApiGetFaces(tool,faces),"SmApiGetFaces");
     for (ULONG i=0;i<faces.GetSize();++i)
     {
-        auto item=metadata[i].cast<py::dict>(); long role=0;
+        auto item=metadata[i].cast<py::dict>(); Id role=0;
         if(item["planar"].cast<bool>())
         {
             const auto frame=item["frame"].cast<py::dict>();
@@ -157,14 +156,14 @@ void tag_tool(SmBrep* tool, long feature, const Frame& f, const py::list& entiti
                         const auto a=world(f,points[j][0],points[j][1]);
                         const auto b=world(f,points[(j+1)%points.size()][0],points[(j+1)%points.size()][1]);
                         if(std::abs(dot(sub(a,p),n))<1e-5 && std::abs(dot(sub(b,p),n))<1e-5)
-                            role=100+e["id"].cast<long>()*1000+static_cast<long>(j);
+                            role=wall_role(e["id"].cast<Id>(), j);
                     }
                 }
             }
         }
         else
             role = curved_wall_role(faces[i], f, entities);
-        tag_face(tool, faces[i], feature, role, copy_index);
+        tag_face(faces[i], feature, role, copy_index);
     }
 }
 
@@ -186,8 +185,7 @@ Axis pattern_center(SmBrep* body, const std::string& kind, const std::vector<Fac
         check(SmApiGetFaces(body, faces), "Reading pattern faces");
         for (auto* face : faces)
         {
-            const auto* tag = static_cast<SmTagAttribute*>(face->FindAttribute(SM_AI_TAG));
-            if (!tag || FaceKey{tag->m_lPrimaryID, tag->m_lSecondaryID} != roles.front()) continue;
+            if (source_key(face) != roles.front()) continue;
             ++matches;
             metrology::curved_face(face->GetSurface(), item);
             if (item["kind"].cast<std::string>() != "cylinder")
@@ -225,7 +223,7 @@ Axis pattern_center(SmBrep* body, const std::string& kind, const std::vector<Fac
 // two disjoint copies of the same cap must retain different identities.
 void bind_pattern_planes(SmBrep* result, SmBrep* original, const Axis& axis,
                          const std::vector<double>& angles, const std::vector<size_t>& redundant,
-                         long id, const std::map<FaceKey, long>& roles)
+                         Id id, const std::map<FaceKey, Id>& roles)
 {
     struct Source { SmFace* face; Point origin, normal; FaceKey key; SmExtent3d bounds; };
     SmTArray<SmFace*> inputs, outputs;
@@ -292,14 +290,12 @@ void bind_pattern_planes(SmBrep* result, SmBrep* original, const Axis& axis,
                     return !source.bounds.AreDisjoint(SmExtent3d(point), kDistanceTol) &&
                            inside(source.face, point);
                 })) continue;
-                owner = i ? FaceKey{id, (roles.at(source.key) << 9) | static_cast<long>(i)} : source.key;
+                owner = i ? FaceKey{id, (roles.at(source.key) << 9) | static_cast<Id>(i)} : source.key;
                 break;
             }
         }
         if (!owner[0] || owner == source_key(face)) continue;
-        if (auto* old = face->FindAttribute(SM_AI_TAG)) face->RemoveAttribute(old);
-        face->AddAttribute(new(*result->GetContext())
-            SmTagAttribute(SM_AI_TAG, owner[0], 0, SM_TI_ORDINAL, owner[1]));
+        set_source_key(face, owner);
     }
 }
 
@@ -313,7 +309,7 @@ public:
     SmBrep* solid() const { return body.get(); }
     py::object bounds() const { return last_metrics["bounds"]; }
 
-    void seed(long id, const py::dict& item)
+    void seed(Id id, const py::dict& item)
     {
         if (body) throw std::runtime_error("A result solid must be the first solid in its body.");
         if (id <= 0 || !item.contains("data") || !py::isinstance<py::bytes>(item["data"]))
@@ -333,7 +329,7 @@ public:
         }
     }
 
-    void dress(const py::dict& feature, const std::set<long>& previous, const std::map<long, long>& ranks)
+    void dress(const py::dict& feature, const std::set<Id>& previous, const std::map<Id, Id>& ranks)
     {
         if (!body) throw std::runtime_error("Select an edge of an existing solid.");
         dress_solid(body.get(), feature, previous, ranks);
@@ -346,20 +342,20 @@ public:
     py::list repeat_solid(const py::dict& feature, const Axis& axis,
                           const std::vector<double>& angles, py::dict& warnings)
     {
-        const long id = feature["id"].cast<long>();
+        const Id id = feature["id"].cast<Id>();
         const auto original = copy_solid(body.get());
         // Store a compact role per source (feature, face), leaving nine bits
         // for the angular ordinal. Copies of a history remap the source keys
         // but keep the roles so subsequent operations follow the same faces.
-        constexpr long max_role = std::numeric_limits<long>::max() >> 9;
-        std::map<FaceKey, long> preserved, roles;
-        std::set<long> used;
+        constexpr Id max_role = std::numeric_limits<Id>::max() >> 9;
+        std::map<FaceKey, Id> preserved, roles;
+        std::set<Id> used;
         if (feature.contains("role_map"))
             for (auto value : feature["role_map"].cast<py::list>())
             {
                 auto record = py::cast<py::dict>(value);
                 const auto key = record["source"].cast<FaceKey>();
-                const auto role = record["role"].cast<long>();
+                const auto role = record["role"].cast<Id>();
                 if (role <= 0 || role > max_role || !preserved.emplace(key, role).second || !used.insert(role).second)
                     throw std::runtime_error("Invalid circular pattern face mapping.");
             }
@@ -384,9 +380,8 @@ public:
                             throw std::runtime_error("Ambiguous circular pattern face mapping.");
                         roles.emplace(key, role);
                     }
-                    const long role = (roles.at(key) << 9) | static_cast<long>(i);
-                    face->RemoveAttribute(face->FindAttribute(SM_AI_TAG));
-                    face->AddAttribute(new(*tool->GetContext()) SmTagAttribute(SM_AI_TAG,id,0,SM_TI_ORDINAL,role));
+                    const Id role = (roles.at(key) << 9) | static_cast<Id>(i);
+                    set_source_key(face, {id, role});
                 }
                 // A symmetric placement can be wholly inside the accumulated
                 // solid. Discard the union in that case: even an identical
@@ -436,10 +431,10 @@ public:
         return result;
     }
 
-    void apply(const py::dict& feature, Frame f, Axis axis, const LimitPlanes& limits, long copy_index = 0)
+    void apply(const py::dict& feature, Frame f, Axis axis, const LimitPlanes& limits, Id copy_index = 0)
     {
         const auto kind=feature["kind"].cast<std::string>();
-        const long id=feature["id"].cast<long>();
+        const Id id=feature["id"].cast<Id>();
         const auto sketch=feature["sketch"].cast<py::dict>();
         auto entities=sketch["entities"].cast<py::list>();
         const bool linear = kind == "Pad" || kind == "Pocket";
@@ -608,8 +603,9 @@ public:
 // faces and edges from these exact bodies and must be destroyed first.
 class MeasureContext
 {
-    std::map<long, BodyState> bodies;
-    std::map<long, metrology::Topology> topology;
+    std::unique_ptr<TagTable> tags;
+    std::map<Id, BodyState> bodies;
+    std::map<Id, metrology::Topology> topology;
     bool populated = false;
 
 public:
@@ -618,9 +614,11 @@ public:
     MeasureContext& operator=(const MeasureContext&) = delete;
     bool ready() const { return populated; }
 
-    void capture(std::map<long, BodyState>& owners, std::map<long, metrology::Topology>& indices)
+    void capture(std::map<Id, BodyState>& owners, std::map<Id, metrology::Topology>& indices,
+                 std::unique_ptr<TagTable> table)
     {
         if (populated) throw std::runtime_error("Measurement context already in use.");
+        tags = std::move(table);
         bodies.swap(owners);
         topology.swap(indices);
         populated = true;
@@ -628,7 +626,7 @@ public:
 
     // ShapeSet operations consume exact faces and edge roles. The topology
     // already stores edges in pick order, so no new tessellation is needed.
-    py::dict sheet_support(long owner) const
+    py::dict sheet_support(Id owner) const
     {
         const auto it = bodies.find(owner);
         if (it == bodies.end() || !it->second.solid())
@@ -657,7 +655,7 @@ public:
 
     // Keep the final material regions and their shells separate. A void
     // contributes an inner boundary to its solid, never a volume to fill.
-    py::dict analysis_surface(long owner, double size_mm) const
+    py::dict analysis_surface(Id owner, double size_mm) const
     {
         const auto it = bodies.find(owner);
         if (it == bodies.end() || !it->second.solid())
@@ -710,22 +708,24 @@ public:
 };
 
 py::dict evaluate_document(const py::list& features, const py::list& sketches, const py::object& resolve_dressup,
-                           const std::vector<long>& export_bodies, const py::object& measure_pairs,
+                           const std::vector<Id>& export_bodies, const py::object& measure_pairs,
                            MeasureContext* measure_context)
 {
     if (measure_context && measure_context->ready())
         throw std::runtime_error("Measurement context already in use.");
+    auto tags = std::make_unique<TagTable>();
+    TagScope scope(*tags);
     // Rank can differ from ID when editing inside a Boolean's operand subtree.
     // IDs remain unchanged so all external references retain their identity.
     struct Step { py::dict item; bool sketch; };
-    std::map<long, Step> history;
-    std::map<long, long> ranks;
+    std::map<Id, Step> history;
+    std::map<Id, Id> ranks;
     auto collect = [&](const py::list& items, bool sketch) {
         for (auto value : items)
         {
             const auto item = py::cast<py::dict>(value);
-            const long id = item["id"].cast<long>();
-            const long rank = item.contains("_rank") ? item["_rank"].cast<long>() : id;
+            const Id id = item["id"].cast<Id>();
+            const Id rank = item.contains("_rank") ? item["_rank"].cast<Id>() : id;
             if (!ranks.emplace(id, rank).second || !history.emplace(rank, Step{item, sketch}).second)
                 throw std::runtime_error("Duplicate document identifiers or history ranks.");
         }
@@ -733,23 +733,23 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     collect(sketches, true);
     collect(features, false);
 
-    std::map<long, BodyState> bodies;
-    struct PatternSeed { py::dict feature; Frame frame; Axis direction; long owner; LimitPlanes limits; };
-    std::map<long, PatternSeed> seeds;
-    std::map<long, long> feature_owners, sketch_owners;
+    std::map<Id, BodyState> bodies;
+    struct PatternSeed { py::dict feature; Frame frame; Axis direction; Id owner; LimitPlanes limits; };
+    std::map<Id, PatternSeed> seeds;
+    std::map<Id, Id> feature_owners, sketch_owners;
     py::dict frames, resolved_refs, resolved_limits, input_bounds, regions, warnings, sources, role_maps, pattern_roles;
-    auto source = [&](long feature) {
+    auto source = [&](Id feature) {
         const auto it = feature_owners.find(feature);
         if (it == feature_owners.end())
             throw std::runtime_error("Choose an earlier feature. The referenced feature is missing or later in history.");
         return bodies.at(it->second).solid();
     };
-    std::set<long> deferred;
+    std::set<Id> deferred;
     for (const auto& [rank, step] : history)
     {
         const auto& item = step.item;
-        const auto id = item["id"].cast<long>();
-        const auto owner = item.contains("body_id") ? item["body_id"].cast<long>() : 0;
+        const auto id = item["id"].cast<Id>();
+        const auto owner = item.contains("body_id") ? item["body_id"].cast<Id>() : 0;
         const auto name = item.contains("name") ? item["name"].cast<std::string>() : std::to_string(id);
         auto& target = bodies[owner];
         auto validation_failure = [&, feature_id = id](const std::string& message) {
@@ -771,7 +771,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             if (step.sketch)
             {
                 const auto support = item["support"].cast<py::dict>();
-                auto* solid = support.contains("feature") ? source(support["feature"].cast<long>()) : nullptr;
+                auto* solid = support.contains("feature") ? source(support["feature"].cast<Id>()) : nullptr;
                 frames[py::int_(id)] = frame_dict(resolve_frame(support, solid));
                 sketch_owners.emplace(id, owner);
                 continue;
@@ -784,7 +784,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                 SmBrep* tool = nullptr;
                 if (kind != "RemoveLump")
                 {
-                    const auto other = item["tool_body_id"].cast<long>();
+                    const auto other = item["tool_body_id"].cast<Id>();
                     if (owner == other) throw std::runtime_error("Select a different tool body.");
                     tool = bodies[other].solid();
                 }
@@ -797,15 +797,15 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
             {
                 if (!target.solid()) throw std::runtime_error("The pattern needs an earlier solid in this body.");
                 const bool current = item["seed_id"].is_none();
-                const auto seed_it = current ? seeds.end() : seeds.find(item["seed_id"].cast<long>());
+                const auto seed_it = current ? seeds.end() : seeds.find(item["seed_id"].cast<Id>());
                 if (!current && (seed_it == seeds.end() || seed_it->second.owner != owner))
                     throw std::runtime_error("Choose an earlier Pad or Pocket in this body.");
-                const auto count = item["instances"].cast<long>();
+                const auto count = item["instances"].cast<int>();
                 const auto angles = item["angles"].cast<std::vector<double>>();
                 if (count < 2 || count > 360 || angles.size() != static_cast<size_t>(count) || angles[0] != 0.)
                     throw std::runtime_error("Invalid circular pattern angle or count.");
                 const double direction = item["reverse"].cast<bool>() ? -1. : 1.;
-                for (long i = 1; i < count; ++i)
+                for (int i = 1; i < count; ++i)
                     if (!std::isfinite(angles[i]) || direction * (angles[i]-angles[i-1]) <= 0.
                         || std::abs(angles[i]) >= 360.)
                         throw std::runtime_error("Invalid circular pattern placement.");
@@ -854,7 +854,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                 const auto& seed = seed_it->second;
                 auto copy = seed.feature.attr("copy")().cast<py::dict>();
                 copy["id"] = id;
-                for (long i = 1; i < count; ++i)
+                for (int i = 1; i < count; ++i)
                 {
                     const auto rotate = [&](Point v) { return rotate_vector(v, axis.d, angles[i]*kPi/180.); };
                     const auto place = [&](Point p) { return add(axis.o, rotate(sub(p, axis.o))); };
@@ -885,16 +885,16 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                     // Check each link: no intervening operation or sketch may
                     // observe a deferred solid, even on a different body.
                     const auto next = history.upper_bound(rank);
-                    const auto final_rank = ranks.at(item["defer_to"].cast<long>());
+                    const auto final_rank = ranks.at(item["defer_to"].cast<Id>());
                     if (kind != "EdgeFillet" || next == history.end() || next->second.sketch
                         || next->first > final_rank
                         || next->second.item["kind"].cast<std::string>() != kind
-                        || next->second.item["body_id"].cast<long>() != owner
+                        || next->second.item["body_id"].cast<Id>() != owner
                         || next->second.item["radius"].cast<double>() != item["radius"].cast<double>())
                         throw std::runtime_error("Invalid combined fillet sequence.");
                     const auto& following = next->second.item;
                     if (following.contains("defer_to") != (next->first < final_rank)
-                        || (next->first < final_rank && ranks.at(following["defer_to"].cast<long>()) != final_rank))
+                        || (next->first < final_rank && ranks.at(following["defer_to"].cast<Id>()) != final_rank))
                         throw std::runtime_error("Inconsistent combined fillet destination.");
                     deferred.insert(id);
                 }
@@ -907,7 +907,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                 feature_owners.emplace(id, owner);
                 continue;
             }
-            const auto sid = item["sketch"].cast<py::dict>()["id"].cast<long>();
+            const auto sid = item["sketch"].cast<py::dict>()["id"].cast<Id>();
             if (!sketch_owners.count(sid) || sketch_owners.at(sid) != owner)
                 throw std::runtime_error("Choose an earlier profile sketch from this body.");
             const auto f = sketch_frame(frames, py::int_(sid));
@@ -919,7 +919,7 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
                 const auto ref = item[field].cast<py::dict>();
                 const auto type = ref["kind"].cast<std::string>();
                 if (type == "face")
-                    solid = source(ref["feature"].cast<long>());
+                    solid = source(ref["feature"].cast<Id>());
                 else if (type == "edge")
                 {
                     const auto faces = ref["faces"].cast<EdgeKey>();
@@ -964,8 +964,8 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
         }
     }
     py::dict result, snapshots, exports;
-    std::map<long, metrology::Topology> topology;
-    std::set<long> requested(export_bodies.begin(), export_bodies.end());
+    std::map<Id, metrology::Topology> topology;
+    std::set<Id> requested(export_bodies.begin(), export_bodies.end());
     for (const auto& [owner, body] : bodies)
     {
         const bool requested_solid = body.solid() && requested.erase(owner);
@@ -993,6 +993,6 @@ py::dict evaluate_document(const py::list& features, const py::list& sketches, c
     }
     // A failed attempt, including a retryable fillet failure, must never
     // publish partial geometry. Transfer ownership only at the successful exit.
-    if (measure_context) measure_context->capture(bodies, topology);
+    if (measure_context) measure_context->capture(bodies, topology, std::move(tags));
     return result;
 }

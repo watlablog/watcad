@@ -78,6 +78,8 @@ flowchart TD
 | スケッチ幾何・拘束　`sketch.py`、`smartpick.py` | Medium・単体・結合 | `test_sketch.py`、`test_smartpick.py` | 自由度、対称、吸着、寸法編集。拘束解法の変更は数値も照合 |
 | 投影・操作状態　`sketchprojection.py`、`navigation.py` | Medium・単体 | `test_sketchprojection.py`、`test_navigation.py` | 傾斜時の座標、クリックとドラッグの境界。実操作は別途 GUI |
 | CAD カーネル　`geometry.py`、`tools/smlib-native/modeler.inc` | High・結合 | `test_geometry.py`、`test_solid_native.py`、`test_multibody_native.py` | 実 SMLib で形状、体積、面識別、別プロセスでの復元 |
+| [OS 間の互換性](compatibility.md)　`tools/smlib-native/identifiers.h`、`tags.inc`、`tools/ci/compatibility.py` | High・単体・結合 | CTest `watcad_tags`、`test_native_portability.py`、`test_ci_compatibility.py` | 下位 32 bit が同じ ID、保存値、再構築後の面・辺。実 OS 間で 4 モデルを往復 |
+| [試験用 Wheel と検証フロー](github-actions.md)　`tools/ci/check_wheel.py`、`tools/ci/lineage.py`、`tools/ci/artifact_io.py`、`tools/ci/run_status.py`、`.github/workflows/build.yml` | High・単体・結合 | `test_ci_wheel.py`、`test_ci_candidate.py`、`test_ci_run_status.py`、`test_ci_lineage.py`、`test_ci_artifact_io.py`、`ci_workflow.test.cjs` | 同梱物、読込先、SHA・run の対応、修正上限、実行権限。実行前にブランチと公開範囲を確認 |
 | 加工履歴　`document.py`、`dependencies.py`、`references.py`、`rebuild.py` | High・結合 | `test_document.py`、`test_dependencies.py`、`test_references.py`、`test_rebuild_references.py` | 後続加工、参照消失、循環、再計算失敗時の復旧 |
 | ShapeSet　`geohistory.py` | High・結合 | `test_geohistory.py`、`test_geometry_incremental.py`、`test_shapeset_fast_paths.py` | 部分更新と全履歴再計算の一致 |
 | 組立　`assembly.py`、`product.py`、`productlinks.py` | High・結合 | `test_assembly.py`、`test_product_model.py`、`test_product_links.py`、`test_productfile.py` | 同一部品の複数配置、参照切れ、Update 前後 |
@@ -131,7 +133,7 @@ flowchart TD
 | Release Candidate（RC） | 全回帰、System、E2E、Native GUI、数値、性能、後方互換性、インストール、主要シナリオを対象 OS で検証 | 候補版のリリース必須項目がすべて完了し、基準を満たす |
 | Release | 配布物の導入・削除、初回起動、同梱品、マニュアル、既知不具合、互換性、精度の記録、Release Notes を照合 | 配布する実物で最終確認を完了。RC 後の差分は影響範囲を再検証 |
 
-対象 OS はリリースごとの正式な対応状況で決めます。現在の[ビルド環境](build.md)は Apple Silicon 搭載 Mac です。Windows・Linux は対応時に検証対象に加えます。必須項目の未実行、スキップ、失敗があれば当該条件は未達です。次に検証する環境や時期を残します。
+対象 OS はリリースごとの正式な対応状況で決めます。現在の[開発環境](build.md)は Apple Silicon 搭載 Mac です。[Phase 0〜3 の検証](platform-support.md)では Windows・Linux も対象に含め、ネイティブビルド、インストール、Part の往復、実機での GUI 確認を区別します。必須項目の未実行、スキップ、失敗があれば当該条件は未達です。次に検証する環境や時期を残します。
 
 ## 回帰テストと不安定なテスト
 
@@ -179,7 +181,7 @@ CAD・CAE の Verification and Validation（V&V）では、次の三つを区別
 
 ## 今後の自動化
 
-**現在使える手段** は [pytest の明示指定、既存の CLI、CTest と個別の計測手順](testing.md) です。以下は将来の CI/CD 構想です。専用ランナー、GitHub Actions、Nightly のスケジュールは未導入です。
+**現在使える手段** は [pytest の明示指定、既存の CLI、CTest と個別の計測手順](testing.md) です。OS 間の検証には、初回登録後に手動で起動する [GitHub Actions のワークフロー](github-actions.md)を用意しています。以下はその先の CI/CD 構想です。常時実行の PR 検査や Nightly は未導入です。
 
 1. pytest marker で階層、GUI 要件、計算負荷を分類し、実行時間を計測します（Test Execution Time Profiling）。fixture の初期化を見直し、確認済みの Headless 対象を記録します。
 2. 差分と依存関係による TIA を自動化し、選択理由を出力します。pytest-xdist などの並列実行は CPU・メモリに応じて割り当て、内部並列との競合を避けます（Resource-aware Scheduling）。

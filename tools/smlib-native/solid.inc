@@ -2,19 +2,42 @@
 // worker, including when the input bytes come from a saved part.
 class SolidFile
 {
-    std::string path = std::filesystem::temp_directory_path() / "watcad-solid-XXXXXX";
+    std::filesystem::path path;
 
 public:
     SolidFile()
     {
-        const int fd = mkstemp(path.data());
+        const auto directory = std::filesystem::temp_directory_path();
+#ifdef _WIN32
+        // Wide paths match TCHAR in the Windows SMLib build. Create atomically
+        // and close the handle before the file-based kernel reopens it.
+        std::random_device random;
+        for (int i = 0; i < 16; ++i)
+        {
+            path = directory / (L"watcad-solid-" + std::to_wstring(random()) + L"-" + std::to_wstring(random()));
+            int fd = -1;
+            const auto error = _wsopen_s(&fd, path.c_str(), _O_CREAT | _O_EXCL | _O_BINARY | _O_RDWR,
+                                         _SH_DENYRW, _S_IREAD | _S_IWRITE);
+            if (!error) { _close(fd); return; }
+            if (error != EEXIST) break;
+        }
+        throw std::runtime_error("Cannot create a temporary solid file.");
+#else
+        auto name = (directory / "watcad-solid-XXXXXX").string();
+        const int fd = mkstemp(name.data());
         if (fd == -1) throw std::runtime_error("Cannot create a temporary solid file.");
         close(fd);
+        path = std::move(name);
+#endif
     }
     SolidFile(const SolidFile&) = delete;
     SolidFile& operator=(const SolidFile&) = delete;
-    ~SolidFile() { unlink(path.c_str()); }
-    const char* name() const { return path.c_str(); }
+    ~SolidFile()
+    {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+    const std::filesystem::path& name() const { return path; }
 };
 
 constexpr size_t kMaxSolidBytes = 64 * 1024 * 1024;
@@ -51,7 +74,7 @@ py::dict export_solid(SmBrep* body, const SmTArray<SmEdge*>& edges, const std::v
                 faces[i]->SetUserIndex1(values[i]);
         }
     } saved{faces, {}};
-    std::vector<long> roles;
+    std::vector<Id> roles;
     for (ULONG i = 0; i < faces.GetSize(); ++i)
     {
         saved.values.push_back(faces[i]->GetUserIndex1());
@@ -65,7 +88,7 @@ py::dict export_solid(SmBrep* body, const SmTArray<SmEdge*>& edges, const std::v
         point_roles.append(exported_roles(vertex, 3));
 
     SolidFile file;
-    check(SmApiWriteBrepToFile(body, file.name(), TRUE), "SmApiWriteBrepToFile");
+    check(SmApiWriteBrepToFile(body, file.name().c_str(), TRUE), "SmApiWriteBrepToFile");
     std::ifstream input(file.name(), std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
     if (size <= 0 || size > static_cast<std::streamoff>(kMaxSolidBytes))
@@ -73,6 +96,15 @@ py::dict export_solid(SmBrep* body, const SmTArray<SmEdge*>& edges, const std::v
     std::string data(static_cast<size_t>(size), '\0');
     if (!input.seekg(0).read(data.data(), size))
         throw std::runtime_error("Cannot read the exported solid.");
+#ifdef _WIN32
+    // The kernel writes in text mode. Canonicalize its newlines before
+    // hashing so the saved payload has the same ASCII format everywhere.
+    size_t length = 0;
+    for (size_t i = 0; i < data.size(); ++i)
+        if (data[i] != '\r' || i + 1 == data.size() || data[i+1] != '\n')
+            data[length++] = data[i];
+    data.resize(length);
+#endif
     py::dict result;
     result["data"] = py::bytes(data);
     result["roles"] = roles;
@@ -81,7 +113,7 @@ py::dict export_solid(SmBrep* body, const SmTArray<SmEdge*>& edges, const std::v
     return result;
 }
 
-BrepOwner import_solid(long feature, const std::string& data)
+BrepOwner import_solid(Id feature, const std::string& data)
 {
     const auto header = "Version " + std::to_string(SM_CURRENT_DATABASE_VERSION)
                       + "\nHealer Version " + std::to_string(SM_HEALER_VERSION) + "\n//Brep Starts\n";
@@ -102,7 +134,8 @@ BrepOwner import_solid(long feature, const std::string& data)
         const auto role = face->GetUserIndex1();
         if (role == 0 || role > faces.GetSize() || !roles.insert(role).second)
             throw std::runtime_error("Missing or ambiguous result solid face.");
-        face->AddAttribute(new (*body->GetContext()) SmTagAttribute(SM_AI_TAG, feature, 0, SM_TI_ORDINAL, role));
+        // ShapeSet extracts read the persisted UserIndex1 directly.
+        if (feature) set_source_key(face, {feature, static_cast<Id>(role)});
     }
     return body;
 }

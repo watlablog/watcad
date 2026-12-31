@@ -97,7 +97,7 @@ BrepOwner join(const py::dict& spec, int depth)
             if (!solid || payload.ptr() != part["solid"].ptr())
             {
                 payload = part["solid"];
-                solid = import_solid(1, payload.cast<std::string>());
+                solid = import_solid(0, payload.cast<std::string>());
             }
             pieces.push_back(copy_face(solid.get(), part["face"].cast<long>(), false));
         }

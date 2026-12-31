@@ -270,11 +270,7 @@ public:
                 // The kernel can retain either surface. Prefer the target's
                 // identity independent of the order in which edges merged.
                 if (source_key(survivor) != group.source)
-                {
-                    if (auto* old = survivor->FindAttribute(SM_AI_TAG)) survivor->RemoveAttribute(old);
-                    survivor->AddAttribute(new (*body->GetContext())
-                        SmTagAttribute(SM_AI_TAG, group.source[0], 0, SM_TI_ORDINAL, group.source[1]));
-                }
+                    set_source_key(survivor, group.source);
             }
             if (!preserves_target(target, backup.get(), body.get()))
                 throw std::runtime_error("Lost a protected boundary during cleanup.");

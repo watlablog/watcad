@@ -239,9 +239,9 @@ struct Target
     }
 };
 
-Target select(const std::map<long, Topology>& topology, const py::dict& input)
+Target select(const std::map<Id, Topology>& topology, const py::dict& input)
 {
-    const auto& body = topology.at(input["body"].cast<long>());
+    const auto& body = topology.at(input["body"].cast<Id>());
     const auto index = input["index"].cast<ULONG>();
     const auto kind = input["kind"].cast<std::string>();
     if (kind == "face" && index < body.faces.GetSize()) return {body.faces[index], nullptr};
@@ -351,7 +351,7 @@ Closest to_curve(const Target& target, const py::dict& input)
     throw std::runtime_error("No verified curve distance.");
 }
 
-py::list solve_pairs(const std::map<long, Topology>& topology, const py::object& requests)
+py::list solve_pairs(const std::map<Id, Topology>& topology, const py::object& requests)
 {
     py::list results;
     for (auto value : requests)

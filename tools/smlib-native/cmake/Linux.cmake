@@ -1,0 +1,10 @@
+if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    message(FATAL_ERROR "Use GCC on Linux x86_64.")
+endif()
+set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+set(CMAKE_INSTALL_RPATH "$ORIGIN")
+target_compile_options(watcad_smlib_settings INTERFACE -O2 -fexceptions -frtti -ffp-contract=off -Wall)
+# SmLineSegClass.h uses smTol.h while upstream tracks SmTol.h.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/compat")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/compat/smTol.h" CONTENT "#include <SmTol.h>\n")
+target_include_directories(watcad_smlib_settings INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/compat")

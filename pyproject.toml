@@ -43,10 +43,8 @@ cache-dir = ".local/uv-cache"
 cmake.source-dir = "tools/smlib-native"
 cmake.build-type = "Release"
 cmake.define.WATCAD_BUILD_PYTHON = "ON"
-cmake.define.CMAKE_OSX_ARCHITECTURES = "arm64"
 build-dir = ".local/m1-build/{wheel_tag}"
 build.targets = ["_watcad_native"]
-build.tool-args = ["-j4"]
 wheel.packages = ["src/watcad"]
 install.components = ["python"]
 

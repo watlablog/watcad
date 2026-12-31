@@ -8,6 +8,8 @@
 |---|---|
 | Mac に WATCAD を導入する | [初回ビルド](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) |
 | 指定版のソースを確認する、ネイティブ拡張を更新する、起動できない原因を調べる | [ビルドと更新](build.md) |
+| macOS・Linux・Windows での検証範囲と残る課題を調べる | [プラットフォーム対応状況](platform-support.md) · [64 bit 識別子と Part の往復試験](compatibility.md) |
+| 検証用ブランチでビルドし、失敗を調べ、試験用 Wheel を確認する | [GitHub Actions の初回登録と運用](github-actions.md) |
 | 変更内容から必要なテストと合格条件を決める | [テスト戦略と品質保証方針](testing-policy.md) · [画面を使うテストの制限](testing-policy.md#画面を使うテスト) |
 | 環境を準備し、テストや計測、マニュアル撮影を再現する | [テストと計測の実行方法](testing.md) · [画面を使わない日常の検証](testing.md#日常の変更を画面なしで確認する) |
 | 解析をコマンドで再現する | [梁と 4 穴プレートの計算と 3D 表示](../manual/simulation.md#1-サンプルを計算する) · [Quick と Full の使い分け](../manual/verification.md#コマンドで再現する) |

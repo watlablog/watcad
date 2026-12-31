@@ -309,13 +309,13 @@ RetainedMaterial retain_cells(SmBrep* partition, const std::vector<BooleanCell>&
 
 using BooleanLineage = std::pair<FaceKey, std::set<FaceKey>>;
 
-long boolean_role(const BooleanLineage& lineage)
+Id boolean_role(const BooleanLineage& lineage)
 {
     // Match the fillet convention. Inserting a new patch earlier in topology
     // order must never reassign an old sketch support to a different patch.
-    unsigned long hash = 14695981039346656037UL;
+    std::uint64_t hash = 14695981039346656037ULL;
     auto mix = [&](const FaceKey& key) {
-        for (long item : key) hash = (hash ^ static_cast<unsigned long>(item)) * 1099511628211UL;
+        for (Id item : key) hash = (hash ^ static_cast<std::uint64_t>(item)) * 1099511628211ULL;
     };
     mix(lineage.first);
     for (const auto& neighbor : lineage.second) mix(neighbor);
@@ -326,7 +326,7 @@ long boolean_role(const BooleanLineage& lineage)
 // copied tool face or split target face now belongs to this Boolean.
 py::list tag_boolean(SmBrep* result, SmBrep* target, const py::dict& feature, py::list& role_map)
 {
-    const auto id = feature["id"].cast<long>();
+    const auto id = feature["id"].cast<Id>();
     std::set<FaceKey> owned;
     SmTArray<SmFace*> faces;
     if (target)
@@ -358,15 +358,15 @@ py::list tag_boolean(SmBrep* result, SmBrep* target, const py::dict& feature, py
     }
     // A copied history has new feature IDs. Its remapped source tags retain
     // the old roles already used by later operations on the copied body.
-    std::map<BooleanLineage, long> preserved;
-    std::set<long> used;
+    std::map<BooleanLineage, Id> preserved;
+    std::set<Id> used;
     if (feature.contains("role_map"))
         for (auto value : feature["role_map"].cast<py::list>())
         {
             const auto record = py::cast<py::dict>(value);
             auto adjacent = record["neighbors"].cast<std::vector<FaceKey>>();
             BooleanLineage key{record["source"].cast<FaceKey>(), {adjacent.begin(), adjacent.end()}};
-            const auto role = record["role"].cast<long>();
+            const auto role = record["role"].cast<Id>();
             if (role <= 0 || !preserved.emplace(key, role).second || !used.insert(role).second)
                 throw std::runtime_error("Invalid Boolean face mapping.");
         }
@@ -374,7 +374,7 @@ py::list tag_boolean(SmBrep* result, SmBrep* target, const py::dict& feature, py
     for (const auto& [lineage, patches] : groups)
     {
         const bool copied = preserved.count(lineage);
-        const long role = copied ? preserved.at(lineage) : boolean_role(lineage);
+        const Id role = copied ? preserved.at(lineage) : boolean_role(lineage);
         if (!copied && !used.insert(role).second)
             throw std::runtime_error("Ambiguous Boolean face mapping.");
         py::dict record;
@@ -390,11 +390,7 @@ py::list tag_boolean(SmBrep* result, SmBrep* target, const py::dict& feature, py
         source["source_role"] = lineage.first[1];
         sources.append(source);
         for (auto* face : patches)
-        {
-            if (auto* old = face->FindAttribute(SM_AI_TAG)) face->RemoveAttribute(old);
-            face->AddAttribute(new (*result->GetContext())
-                SmTagAttribute(SM_AI_TAG, id, 0, SM_TI_ORDINAL, role));
-        }
+            set_source_key(face, {id, role});
     }
     return sources;
 }
@@ -403,7 +399,7 @@ BrepOwner combine_material(SmBrep* a, SmBrep* b, const py::dict& feature, py::di
                            py::dict& warnings, py::dict& sources, py::dict& role_maps)
 {
     const auto kind = feature["kind"].cast<std::string>();
-    const auto id = feature["id"].cast<long>();
+    const auto id = feature["id"].cast<Id>();
     const auto fid = py::int_(id);
     const bool lumps = kind == "RemoveLump";
     const bool trim = kind == "UnionTrim";

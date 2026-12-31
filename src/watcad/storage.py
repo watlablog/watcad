@@ -87,6 +87,8 @@ def _errors(action):
 def _check_path(path, kind="Part"):
     if path.suffix.lower() != ".wat" + kind.lower():
         raise StorageError(f"Select a .wat{kind} file.")
+    if os.name == "nt" and (path.is_reserved() or ":" in path.name):
+        raise StorageError("Choose an ordinary file name on a local drive.")
     if path.is_symlink():
         raise StorageError(f"Select the original {kind.lower()} file instead of a symbolic link.")
     if any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
@@ -428,6 +430,38 @@ def read_part(path: Path) -> tuple[dict, FileStamp]:
         return _read(path)
 
 
+@contextmanager
+def _publication_lock(path):
+    """Keep Windows writers serialized after closing the target for replacement.
+
+    Use a short, directory-local key so drive aliases and case variants share
+    a lock. Exclusive creation never truncates an existing file. Windows
+    removes the lock on last close, including after a worker crash.
+    """
+    if os.name != "nt":
+        yield
+        return
+    key = hashlib.sha256(os.fsencode(os.path.normcase(path.resolve().name))).hexdigest()
+    lock = path.with_name(f".watcad-{key}.lock")
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY, 0o600)
+    except FileExistsError as exc:
+        raise StorageError("Another writer is saving this document. Try again.") from exc
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+def _lock_stream(stream):
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def _publish(temp, path, expected, kind):
     _check_path(path, kind)
     conflict = "The file changed outside WATCAD. Choose Save As to keep your changes."
@@ -442,13 +476,8 @@ def _publish(temp, path, expected, kind):
         raise StorageError(conflict)
     # Serialize the compare-and-replace step between WATCAD writers. Verify
     # the locked inode is still at this path and all its bytes are unchanged.
-    with path.open("r+b") as stream:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with _publication_lock(path), path.open("r+b") as stream:
+        _lock_stream(stream)
         original = os.fstat(stream.fileno())
         if not original.st_mode & 0o222:
             raise StorageError(f"This {kind.lower()} is read-only. Choose Save As.")
@@ -479,7 +508,8 @@ def _write_checked(path, record, expected, writer, reader, kind):
         temp = Path(stream.name)
     try:
         writer(temp, record)
-        with temp.open("rb") as output:
+        # Windows _commit requires a handle opened for writing.
+        with temp.open("r+b") as output:
             os.fsync(output.fileno())
             digest = hashlib.file_digest(output, "sha256").hexdigest()
         restored, stamp = reader(temp)

@@ -54,3 +54,11 @@ coverage.xml
 # Local design notes and legacy instructions. AGENTS.md is shared.
 /DESIGN.md
 /AGENT.md
+
+# Native artifacts on Windows
+*.dll
+*.pdb
+*.obj
+*.lib
+*.exp
+*.ilk

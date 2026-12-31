@@ -5,6 +5,7 @@
 - [初回ビルド](../../README.md#初回ビルド)　WATCAD と USD BRep を取得して起動する
 - [静解析の導入](../../README.md#静解析を試す任意)　解析条件を変えて再計算する
 - [ネイティブ拡張の再ビルド](#ネイティブ拡張を再ビルドする)　以前のバージョンから更新する
+- [OS 別のビルド条件](platform-support.md) · [GitHub Actions の手順](github-actions.md) · [Part の互換性試験](compatibility.md)
 - [エラーへの対処](#つまずいたとき)
 
 ## Mac の環境を確かめる
@@ -42,7 +43,7 @@ git -C usd-brep diff --stat HEAD
 最初の出力が `watcad/usd-brep` を指し、HEAD が
 `9701dd0cf4b8f4fe379290b3032e9407deb220df`（Release 1.0.2）で、
 最後のコマンドが空なら構成時のコミット・差分検査に適合します。
-`??` のみで表示される生成物はこの差分検査の対象外です。
+さらに、`source/SMLib` と `source/SM_API` の `inc`・`src` に未追跡ファイルがあると構成が止まります。無視対象ファイルも含め、ビルドに別の入力が混じることを防ぐためです。対象外のディレクトリにある `??` の生成物はこの検査に影響しません。
 追跡ファイルに変更があるときはその作業を保全し、別の場所に新しいコピーを用意します。
 CMake の単体構成では `-DWATCAD_USD_BREP_SOURCE_DIR=/absolute/path/to/usd-brep` で場所を指定できます。
 

@@ -175,13 +175,14 @@ def _rollback(published, retained):
     for result, backup in reversed(published):
         path = result.path
         try:
-            if path.is_symlink() or digest(path) != result.stamp.digest:
-                raise OSError("Changed during rollback")
-            if backup:
-                os.replace(backup, path)
-            else:
-                path.unlink()
-        except OSError:
+            with storage._publication_lock(path):
+                if path.is_symlink() or digest(path) != result.stamp.digest:
+                    raise OSError("Changed during rollback")
+                if backup:
+                    os.replace(backup, path)
+                else:
+                    path.unlink()
+        except (OSError, storage.StorageError):
             if backup and backup.exists():
                 # Even if further writes to the directory fail, keep the
                 # original inode available after ExitStack unwinds.

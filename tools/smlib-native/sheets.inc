@@ -199,7 +199,7 @@ BrepOwner extract(const py::dict& spec, int depth)
 {
     const bool from_sheet = spec.contains("source");
     auto solid = from_sheet ? sheet(spec["source"].cast<py::dict>(), depth + 1)
-                            : import_solid(1, spec["solid"].cast<std::string>());
+                            : import_solid(0, spec["solid"].cast<std::string>());
     return copy_face(solid.get(), spec["face"].cast<long>(), from_sheet);
 }
 
