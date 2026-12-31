@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: watcad-native-mvp
@@ -35,68 +36,95 @@ jobs:
   authorize:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
     outputs:
       matrix: ${{ steps.scope.outputs.matrix }}
       platforms: ${{ steps.scope.outputs.platforms }}
       multi: ${{ steps.scope.outputs.multi }}
     steps:
-      - name: Check administrator, revision and reviewed workflow
+      - &auth
+        name: Check administrator, revision and reviewed workflow
         id: scope
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        env:
+        env: &authEnv
           MODE: ${{ inputs.mode }}
           TARGET: ${{ inputs.platform }}
           EXPECT: ${{ inputs.expected_sha }}
           VERIFIED: ${{ inputs.verified_run_id }}
           TRIGGER: ${{ github.triggering_actor }}
-        with:
+        with: &authScript
           script: |
-            const { MODE, TARGET, EXPECT, VERIFIED, TRIGGER } = process.env
+            const {MODE, TARGET, EXPECT, VERIFIED, TRIGGER, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT} = process.env
             const branch = 'codex/cross-platform-mvp'
+            const path = '.github/workflows/build.yml'
             const repo = context.repo
             const requireCheck = (ok, message) => { if (!ok) throw new Error(message) }
             requireCheck(process.env.GITHUB_REPOSITORY === 'watlablog/watcad' &&
-              process.env.GITHUB_RUN_ATTEMPT === '1' && context.ref === 'refs/heads/' + branch &&
-              /^[a-f0-9]{40}$/.test(EXPECT) && context.sha === EXPECT, 'Unexpected ref, SHA or attempt')
+              context.ref === 'refs/heads/' + branch && /^[a-f0-9]{40}$/.test(EXPECT) &&
+              context.sha === EXPECT, 'Unexpected repository, ref or SHA')
             const runners = {macos: 'macos-15', linux: 'ubuntu-24.04', windows: 'windows-2025'}
             const hosts = TARGET === 'all' ? Object.keys(runners) :
               TARGET === 'macos-linux' ? ['macos','linux'] : [TARGET]
             requireCheck(['verify','diagnostics','candidate'].includes(MODE) &&
               hosts.every(h => Object.hasOwn(runners, h)), 'Unknown operation')
-            for (const username of new Set([context.actor, TRIGGER])) {
-              const access = await github.rest.repos.getCollaboratorPermissionLevel({...repo, username})
-              requireCheck(access.data.permission === 'admin', 'Administrator required')
+            const {actions, repos, git} = github.rest
+            const wf = (await actions.getWorkflow({...repo, workflow_id: 'build.yml'})).data
+            requireCheck(wf.path === path && wf.state === 'active', 'Unexpected workflow')
+            const admins = new Set()
+            const getRun = async (id, scope) => {
+              requireCheck(/^[1-9][0-9]*$/.test(id), 'Invalid run ID')
+              const run = (await actions.getWorkflowRun({...repo, run_id: id})).data
+              requireCheck(String(run.id) === id && run.workflow_id === wf.id &&
+                Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0 &&
+                run.event === 'workflow_dispatch' && run.head_branch === branch &&
+                run.head_sha === EXPECT && run.display_title === 'WATCAD ' + scope + ' ' + EXPECT,
+                'Unexpected run, workflow, ref, SHA or operation')
+              for (const username of [run.actor?.login, run.triggering_actor?.login]) {
+                requireCheck(username, 'Missing actor')
+                if (admins.has(username)) continue
+                const access = await repos.getCollaboratorPermissionLevel({...repo, username})
+                requireCheck(access.data.permission === 'admin', 'Administrator required')
+                admins.add(username)
+              }
+              return run
             }
-            const head = await github.rest.git.getRef({...repo, ref: 'heads/' + branch})
+            // A job rerun may reuse the original authorize job. Check the current initiator here too.
+            const current = await getRun(GITHUB_RUN_ID, MODE + ' ' + TARGET)
+            requireCheck(String(current.run_attempt) === GITHUB_RUN_ATTEMPT &&
+              current.actor.login === context.actor && current.triggering_actor.login === TRIGGER,
+              'Unexpected attempt or initiator')
+            const head = await git.getRef({...repo, ref: 'heads/' + branch})
             requireCheck(head.data.object.sha === EXPECT, 'Branch advanced')
-            const workflow = async ref => (await github.rest.repos.getContent({
-              ...repo, path: '.github/workflows/build.yml', ref
-            })).data.sha
+            const workflow = async ref => (await repos.getContent({...repo, path, ref})).data.sha
             const reviewed = await workflow('main')
             requireCheck(reviewed && reviewed === await workflow(EXPECT), 'Review workflow on main first')
             if (MODE === 'candidate') {
-              requireCheck(TARGET === 'all' && /^[1-9][0-9]*$/.test(VERIFIED), 'Supply verify all run ID')
-              const q = {...repo, run_id: VERIFIED}
-              const wf = (await github.rest.actions.getWorkflow({...repo, workflow_id: 'build.yml'})).data
-              const run = (await github.rest.actions.getWorkflowRun(q)).data
-              requireCheck(run.workflow_id === wf.id && run.run_attempt === 1 &&
-                run.event === 'workflow_dispatch' && run.head_branch === branch &&
-                run.head_sha === EXPECT && run.conclusion === 'success' &&
-                run.display_title === 'WATCAD verify all ' + EXPECT, 'Not the approved verification')
-              const jobs = (await github.rest.actions.listJobsForWorkflowRun({...q, per_page: 100})).data.jobs
-              const names = ['MVP gate', ...hosts.flatMap(h =>
+              requireCheck(TARGET === 'all' && VERIFIED !== GITHUB_RUN_ID, 'Supply separate verify all run ID')
+              const run = await getRun(VERIFIED, 'verify all')
+              requireCheck(run.status === 'completed' && run.conclusion === 'success', 'Verification not successful')
+              // The developer approved the verification as it stood before this candidate was requested.
+              requireCheck(Date.parse(run.updated_at) <= Date.parse(current.created_at),
+                'Verification changed after candidate approval')
+              // This proof authorizes a new build. Never import artifacts from the verification run.
+              const {data} = await github.request(
+                'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                {...repo, run_id: VERIFIED, attempt_number: run.run_attempt, per_page: 100})
+              const names = ['authorize', 'MVP gate', ...hosts.flatMap(h =>
                 ['create','edit','check'].map(s => s + ' (' + h + ')'))]
-              requireCheck(names.every(name => jobs.some(j => j.name === name &&
-                j.conclusion === 'success')), 'Missing verification jobs')
+              requireCheck(data.total_count === data.jobs.length && names.every(name => {
+                const matches = data.jobs.filter(j => j.name === name)
+                const job = matches[0]
+                return matches.length === 1 && job.run_id === run.id && job.head_sha === EXPECT &&
+                  job.run_attempt === run.run_attempt && job.status === 'completed' && job.conclusion === 'success'
+              }), 'Missing verification jobs or inconsistent attempt')
+              core.setOutput('verified_attempt', String(run.run_attempt))
             } else {
               requireCheck(!VERIFIED, 'Run ID is for candidates only')
             }
             core.setOutput('matrix', JSON.stringify({include: hosts.map(host => ({host, runner: runners[host]}))}))
             core.setOutput('platforms', hosts.join(','))
             core.setOutput('multi', MODE !== 'diagnostics' && hosts.length > 1 ? 'yes' : 'no')
+            core.setOutput('workflow_id', String(wf.id))
+            core.setOutput('workflow_blob', reviewed)
 
   create:
     name: create (${{ matrix.host }})
@@ -108,7 +136,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps: &native
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - *auth
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -118,7 +148,8 @@ jobs:
           ref: 9701dd0cf4b8f4fe379290b3032e9407deb220df
           path: usd-brep
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - &python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
@@ -131,18 +162,17 @@ jobs:
       - name: Select Xcode on this runner
         if: runner.os == 'macOS'
         run: echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Collect peer Parts from this run
-        if: github.job == 'edit' || github.job == 'check'
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          pattern: ${{ github.job == 'edit' && 'create' || 'edit' }}-*-${{ github.run_id }}
-          path: ${{ runner.temp }}/watcad/input
-      - name: Fetch this host's passed routes
-        if: github.job == 'candidate'
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: check-${{ matrix.host }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/watcad/input
+      - name: Validate artifact lineage and fetch inputs
+        id: lineage
+        env: &lineageEnv
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          VERIFIED: ${{ inputs.verified_run_id }}
+          VERIFIED_ATTEMPT: ${{ steps.scope.outputs.verified_attempt }}
+          WORKFLOW_ID: ${{ steps.scope.outputs.workflow_id }}
+          WORKFLOW_BLOB: ${{ steps.scope.outputs.workflow_blob }}
+          PLATFORMS: ${{ steps.scope.outputs.platforms }}
+        run: python -IB -X utf8 tools/ci/lineage.py --host ${{ matrix.host }}
       - name: Verify native installation and document identity
         env:
           CMAKE_GENERATOR: Ninja
@@ -150,24 +180,30 @@ jobs:
           PYTHONUTF8: '1'
         run: >-
           python -IB tools/ci/build.py ${{ inputs.mode == 'diagnostics' && 'diagnostics' || github.job }}
-          --platform ${{ matrix.host }} --platforms ${{ needs.authorize.outputs.platforms }}
+          --platform ${{ matrix.host }} --platforms ${{ steps.scope.outputs.platforms }}
+          --provenance "${{ runner.temp }}/watcad-context.json"
           --work "${{ runner.temp }}/watcad"
       - name: Share synthetic Parts or route report for one day
         if: needs.authorize.outputs.multi == 'yes' && github.job != 'candidate'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: ${{ github.job }}-${{ matrix.host }}-${{ github.run_id }}
+          name: ${{ steps.lineage.outputs.artifact_name }}
           path: |
             ${{ runner.temp }}/watcad/out/*.watPart
             ${{ runner.temp }}/watcad/out/manifest.json
             ${{ runner.temp }}/watcad/out/compatibility-summary.json
           if-no-files-found: error
           retention-days: 1
+      - name: Recheck administrator before candidate upload
+        if: github.job == 'candidate' && inputs.mode == 'candidate'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env: *authEnv
+        with: *authScript
       - name: Retain administrator-requested trial build only
         if: github.job == 'candidate' && inputs.mode == 'candidate'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: EXPERIMENTAL-${{ matrix.host }}-${{ github.sha }}
+          name: ${{ steps.lineage.outputs.artifact_name }}
           path: ${{ runner.temp }}/watcad/candidate/
           if-no-files-found: error
           retention-days: 7
@@ -204,8 +240,9 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [authorize, create, edit, check, candidate]
     if: always()
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
+      - *auth
       - name: Require all selected jobs
         env:
           AUTH: ${{ needs.authorize.result }}
@@ -219,3 +256,9 @@ jobs:
           test "$AUTH" = success && test "$CREATE" = success || exit 1
           test "$EDIT" = "$EXCHANGE" && test "$CHECK" = "$EXCHANGE" || exit 1
           test "$CANDIDATE" = "$RETAIN"
+      - *checkout
+      - *python
+      - name: Validate final artifact lineage
+        if: steps.scope.outputs.multi == 'yes'
+        env: *lineageEnv
+        run: python -IB -X utf8 tools/ci/lineage.py --gate
