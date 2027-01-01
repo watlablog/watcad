@@ -28,7 +28,7 @@ Markdown のプレビューと HTML 書き出しには同じパーサーとス�
 
 ## 依存関係
 
-通常のビルドでは [pyproject.toml](../../pyproject.toml) と [uv.lock](../../uv.lock) の指定を使用します。GUI には既存の `gui` オプションが必要です。手順は [ビルドと更新](build.md) にあります。
+通常のビルドでは [pyproject.toml](../../pyproject.toml) と [uv.lock](../../uv.lock) の指定を使用します。GUI の依存も標準で入ります。手順は [ビルドと更新](build.md) にあります。
 
 | 用途 | パッケージ | ライセンス |
 |---|---|---|

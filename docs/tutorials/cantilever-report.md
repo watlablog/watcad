@@ -1,4 +1,4 @@
-[WATCAD の導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) · [チュートリアル一覧](README.md) · [Markdown の操作](../manual/reports.md)
+[WATCAD の導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [Markdown の操作](../manual/reports.md)
 
 # MD01　片持ち梁の設計判断を Markdown に残す
 
@@ -260,4 +260,4 @@ Python は梁の寸法を読み直して中心線を求めます。一方、S01 
 
 ---
 
-[← PY01 Python で比較](python-cantilever.md) · [画像の管理](../manual/report-images.md) · [チュートリアル一覧](README.md) · [WATCAD の導入](../../README.md#初回ビルド)
+[← PY01 Python で比較](python-cantilever.md) · [画像の管理](../manual/report-images.md) · [チュートリアル一覧](README.md) · [WATCAD の導入](../../README.md#インストール)

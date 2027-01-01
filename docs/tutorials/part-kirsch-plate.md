@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # P04　中央に穴のある引張試験片を作る
 
@@ -107,4 +107,4 @@
 
 [← P03 Cantilever Beam](part-cantilever-beam.md) · [次の部品 P05 Kirsch Plate Quarter →](part-kirsch-quarter.md) · [この板を解析する S02 →](analysis-kirsch.md#解析を始める)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

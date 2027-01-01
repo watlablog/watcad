@@ -1,4 +1,4 @@
-[使い方](../README.md) · [レポートを作る](reports.md) · [チュートリアル一覧](../tutorials/README.md) · [WATCAD の導入](../../README.md#初回ビルド)
+[使い方](../README.md) · [レポートを作る](reports.md) · [チュートリアル一覧](../tutorials/README.md) · [WATCAD の導入](../../README.md#インストール)
 
 # 3D ビューを記録し、仕様変更後に更新する
 

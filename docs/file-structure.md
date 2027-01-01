@@ -1,4 +1,4 @@
-← [構想](vision.md)　｜　[WATCAD トップ](../README.md)　｜　[導入](../README.md#初回ビルド) →
+← [構想](vision.md)　｜　[WATCAD トップ](../README.md)　｜　[導入](../README.md#インストール) →
 
 # ファイル構成
 
@@ -93,4 +93,4 @@ flowchart TD
 
 ---
 
-← [構想](vision.md)　｜　[WATCAD トップ](../README.md)　｜　[導入](../README.md#初回ビルド) →
+← [構想](vision.md)　｜　[WATCAD トップ](../README.md)　｜　[導入](../README.md#インストール) →

@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # S03　円孔板の 1/4 を解析し、板幅の影響を調べる
 
@@ -10,7 +10,7 @@
 
 ## 白紙から始める
 
-1. [静解析の導入](../../README.md#静解析を試す任意)を済ませて起動します。
+1. WATCAD を起動します。静解析は標準で使えます。
 2. [P05　1/4 円孔板を作る](part-kirsch-quarter.md) で左下を原点に合わせ、矩形と穴の円を完全拘束にします。`KirschPlateQuarter.watPart` を保存し、部品を開いたままここに戻ります。
 
 すでに保存した場合は **File** → **Open** で `KirschPlateQuarter.watPart` を開きます。長さ 100 mm、幅 50 mm、厚さ 1 mm、原点を中心に R5 の切り欠きがある形です。全板での作業と比べたいときは [S02 全板の一様引張](analysis-kirsch.md) を参照してください。
@@ -322,4 +322,4 @@
 
 ---
 
-[← S02 全板](analysis-kirsch.md) · [P05 部品を作り直す](part-kirsch-quarter.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#初回ビルド)
+[← S02 全板](analysis-kirsch.md) · [P05 部品を作り直す](part-kirsch-quarter.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#インストール)

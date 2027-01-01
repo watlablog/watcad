@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # A01　4穴プレートにボルトを取り付ける ｜ Bolted Plate
 
@@ -208,4 +208,4 @@ Product
 
 [← P09 六角穴付きねじ](part-socket-screw.md) · [P02 簡易ボルト](part-simple-bolt.md) · [組立の操作マニュアル](../manual/assembly.md) · [A02 冷却ファン →](product-cooling-fan.md)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

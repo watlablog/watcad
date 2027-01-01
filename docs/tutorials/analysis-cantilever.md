@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # S01　片持ち梁を作り、先端のたわみを測る
 
@@ -17,7 +17,7 @@
 
 ## 白紙から始める
 
-1. [静解析用のパッケージを導入して起動](../../README.md#静解析を試す任意)します。白紙と WATCAD のロゴが見えます。
+1. WATCAD を起動します。静解析は標準で使えます。白紙と WATCAD のロゴが見えます。
 2. [P03 片持ち梁](part-cantilever-beam.md) で原点に合わせた矩形に 200 と 20 の寸法を入れ、4 辺が緑の完全拘束を確認します。厚さ 10 の梁に SS400 を付けて `Cantilever Beam.watPart` を保存し、タブを開いたままここへ戻ります。
 
 **すぐに解析から始める場合**は、**Help → Samples → Parts → Cantilever Beam** をクリックします。自分で保存した部品を使うときは **File → Open** で `Cantilever Beam.watPart` を選びます。形状が X = 0～200、Y = 0～20、Z = 0～10 mm で、材料が **SS400** ならここから同じ操作です。
@@ -277,4 +277,4 @@ I は幅 b に比例するので、100 N に対する理論たわみは元の半
 
 ---
 
-[← P03 梁の作図](part-cantilever-beam.md) · [梁の続き PY01 →](python-cantilever.md) · [S02 円孔板の引張 →](analysis-kirsch.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#初回ビルド)
+[← P03 梁の作図](part-cantilever-beam.md) · [梁の続き PY01 →](python-cantilever.md) · [S02 円孔板の引張 →](analysis-kirsch.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#インストール)

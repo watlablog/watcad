@@ -1,4 +1,4 @@
-[WATCAD の導入](../../README.md#初回ビルド) · [チュートリアル一覧](../tutorials/README.md) · [操作マニュアル](../README.md)
+[WATCAD の導入](../../README.md#インストール) · [チュートリアル一覧](../tutorials/README.md) · [操作マニュアル](../README.md)
 
 # P01　はじめての部品作成 ── 4穴プレート
 
@@ -175,4 +175,4 @@
 
 [← 視点の操作](navigation.md) · [操作マニュアル](../README.md) · [要素の選択 →](selection.md) · [P02 簡易ボルトへ →](../tutorials/part-simple-bolt.md)
 
-[WATCAD の導入](../../README.md#初回ビルド) · [チュートリアル一覧](../tutorials/README.md)
+[WATCAD の導入](../../README.md#インストール) · [チュートリアル一覧](../tutorials/README.md)

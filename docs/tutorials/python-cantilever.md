@@ -1,4 +1,4 @@
-[WATCAD の導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) · [チュートリアル一覧](README.md) · [Python Scripts の操作](../manual/python-scripts.md)
+[WATCAD の導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [Python Scripts の操作](../manual/python-scripts.md)
 
 # PY01　梁のたわみを Python で比較する
 
@@ -210,4 +210,4 @@ wcad.publish_figure(fig, name="deflection")
 
 ---
 
-[← S01 静解析](analysis-cantilever.md) · [MD01 レポート作成 →](cantilever-report.md) · [チュートリアル一覧](README.md) · [WATCAD の導入](../../README.md#初回ビルド)
+[← S01 静解析](analysis-cantilever.md) · [MD01 レポート作成 →](cantilever-report.md) · [チュートリアル一覧](README.md) · [WATCAD の導入](../../README.md#インストール)

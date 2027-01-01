@@ -6,7 +6,7 @@
 
 - [環境を準備する](#環境を準備する)
 - [日常の変更を画面なしで確認する](#日常の変更を画面なしで確認する)
-- [PyPI 公開前の確認](pypi-release.md)
+- [PyPI 公開時の検査と記録](pypi-release.md)
 - [識別子と Part の往復試験](compatibility.md) · [各 OS での検証](github-actions.md)
 - [CAD の画像と計測レポートを作る](#画像と計測レポートを作る)
 - [静解析の対象を絞る](#静解析の回帰テスト)
@@ -100,7 +100,7 @@ pytest の一時ファイルには `tmp_path` などを使います。レポー�
 
 ## 静解析の回帰テスト
 
-`sim` を含む環境で、対象に応じて次の行を選びます。条件や結果の保存・読込と数値処理を先に調べ、実際にメッシュ生成や求解が必要なときに範囲を広げます。
+対象に応じて次の行を選びます。条件や結果の保存・読込と数値処理を先に調べ、実際にメッシュ生成や求解が必要なときに範囲を広げます。
 
 ```sh
 # Part と Simulation の対応、面の追従、解析文書の保存
@@ -121,11 +121,11 @@ pytest の一時ファイルには `tmp_path` などを使います。レポー�
 
 ソルバーのテストは拘束不足、圧力の向き、重力、反力などを扱います。[メッシュ設定](../manual/sim-mesh.md)では 4 穴プレートでの分割数、局所サイズ、曲面との偏差、直辺と曲辺の境界荷重、旧形式の読込、共有メッシュの複製と再利用を確認します。
 
-Gmsh の [4.15.2 配布版](https://pypi.org/project/gmsh/4.15.2/) は GPLv2+ です。Gmsh は `sim` で選択したときに外部依存として取得し、WATCAD の wheel には同梱しません。[Gmsh の配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits)はバイナリ配布前にも確認してください。
+Gmsh の [4.15.2 配布版](https://pypi.org/project/gmsh/4.15.2/) は GPLv2+ です。Gmsh は標準インストール時に外部依存として取得し、WATCAD の wheel には同梱しません。[Gmsh の配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits)はバイナリ配布前にも確認してください。
 
 ## オフスクリーンで確認する
 
-`gui` を含む環境で、[既存の測定記録](../../AI_INTEGRATION.md#送信本文のサイズをオフラインで比較する)がある Model パネルの 1 件を指定します。Qt の設定はこのコマンドの実行中だけに限定します。OS や描画環境が変わり画面非表示を保証できない場合は、専用環境で再確認します。
+[既存の測定記録](../../AI_INTEGRATION.md#送信本文のサイズをオフラインで比較する)がある Model パネルの 1 件を指定します。Qt の設定はこのコマンドの実行中だけに限定します。OS や描画環境が変わり画面非表示を保証できない場合は、専用環境で再確認します。
 
 ```sh
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.py::test_compact_reference_reduces_rendered_request_bytes
@@ -149,7 +149,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.p
 
 ### 実計算と収束比較
 
-`sim` が必要です。負荷の高い処理は 1 件ずつ実行し、自由度の上限 180,000 を維持します。以下の環境変数は各コマンドでの BLAS・OpenMP の並列数を抑える例です。
+負荷の高い処理は 1 件ずつ実行し、自由度の上限 180,000 を維持します。以下の環境変数は各コマンドでの BLAS・OpenMP の並列数を抑える例です。
 
 ```sh
 # 梁と 4 穴プレート
@@ -194,7 +194,7 @@ ctest --test-dir .local/m0-cmake/release -V --output-on-failure
 
 ### 文書・ワークベンチと保存
 
-`gui` を含む環境で Qt と VTK の描画領域を作れる Mac を使います。解析を実行する場合は `sim` も用意します。
+Qt と VTK の描画領域を作れる Mac を使います。
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_mdi.py tests/test_documents_gui.py tests/test_file_gui.py
@@ -225,7 +225,7 @@ WATCAD_GUI_ARTIFACTS=.local/simulation-views .venv/bin/python -m pytest -q \
 
 ### pytest を広く実行する場合
 
-デスクトップの使用と実行時間を確保でき、対象全体の検証が必要な場合だけ使います。`gui` と `sim` を両方用意し、スキップ理由も確認します。1 行目は Simulation 関連の GUI と実計算を含む一括指定、2 行目は pytest 全体です。
+デスクトップの使用と実行時間を確保でき、対象全体の検証が必要な場合だけ使います。スキップ理由も確認します。1 行目は Simulation 関連の GUI と実計算を含む一括指定、2 行目は pytest 全体です。
 
 ```sh
 .venv/bin/python -m pytest -q -rs tests/test_sim_*.py
@@ -263,7 +263,7 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 
 [同梱ファイル](../../src/watcad/assets/samples/)の更新を依頼された場合に限り、対応する行を選びます。入門用の 3 ファイルは [従来の作例](../assets/parts/assembly/) と同じ内容です。
 
-梁の部品や計算条件を変更した場合は、`gui` と `sim` を用意して次の 1 行目を実行します。`Cantilever Beam.watPart` を参照し、解析だけの `Cantilever Bending.watSim`、計算コードと結果を加えた `Beam Deflection Comparison.watSim`、文書とキャプチャも含む `Cantilever Beam Report.watSim`、教材のグラフ PNG を生成します。部品と解析条件を変えずに教材を作り直す場合は 1 行目に `--reuse-solution` を付け、既存の 2 ケースの FEM 結果を再利用します。コードはリポジトリ内の `tools/beam_deflection_comparison.py` を実行します。
+梁の部品や計算条件を変更した場合は、次の 1 行目を実行します。`Cantilever Beam.watPart` を参照し、解析だけの `Cantilever Bending.watSim`、計算コードと結果を加えた `Beam Deflection Comparison.watSim`、文書とキャプチャも含む `Cantilever Beam Report.watSim`、教材のグラフ PNG を生成します。部品と解析条件を変えずに教材を作り直す場合は 1 行目に `--reuse-solution` を付け、既存の 2 ケースの FEM 結果を再利用します。コードはリポジトリ内の `tools/beam_deflection_comparison.py` を実行します。
 
 2 行目は実画面で Simulation 3 件のサムネイルと一覧を撮影します。Python Scripts と Markdown のカードは、グラフとレポートの出力から用意した同名の PNG を使用します。
 
@@ -321,7 +321,7 @@ WATCAD_GUI_ARTIFACTS=.local/manual/sketch .venv/bin/python -m pytest -q \
 | 症状 | 確認と対処 |
 |---|---|
 | `_watcad_native` を読み込めない、C++ 変更が反映されない | [ビルドと更新](build.md#つまずいたとき)で USD BRep、Mac のアーキテクチャ、仮想環境を照合し、必要な拡張を再ビルドする |
-| テストがスキップされた | 選択済みのコマンドに `-rs` を加え、`pytest.importorskip` の依存不足や環境条件を調べる。`PySide6`・`pyvistaqt` は `gui`、`gmsh`・`skfem` は `sim` に含まれる。未確認の項目を報告に残す |
+| テストがスキップされた | 選択済みのコマンドに `-rs` を加え、`pytest.importorskip` の依存不足や環境条件を調べる。`PySide6`・`pyvistaqt`・`gmsh`・`scikit-fem` は標準の依存に含まれる。未確認の項目を報告に残す |
 | 画面を開くか判断できない | テスト本体、取り込む fixture、ヘルパーまで読む。`test_workbench_documents.py` は GUI fixture を使い、`test_dimensions.py` は Qt のテストも含む。`-k 'not gui'` やファイル名の絞り込みだけでは画面起動を防げない |
 | Qt や OpenGL の初期化に失敗した | 影響する検証を止め、環境と未確認範囲を記録する。実画面への切替は専用環境かユーザーの許可がある場合に限る |
 | 求解が失敗した、自由度上限を超えた | ログとレポートでメッシュ品質、拘束、自由度、判定対象を確認する。条件を変更した試行は別に記録し、元の失敗や未実行を残す |

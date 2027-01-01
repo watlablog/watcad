@@ -3,7 +3,7 @@
 [開発者向けガイド](README.md) · [テスト方針](testing-policy.md) · [テストと計測](testing.md) · [操作マニュアル](../README.md)
 
 - [初回ビルド](../../README.md#初回ビルド)　WATCAD と USD BRep を取得して起動する
-- [静解析の導入](../../README.md#静解析を試す任意)　解析条件を変えて再計算する
+- [静解析の作例](../../README.md#静解析を試す任意)　解析条件を変えて再計算する
 - [ネイティブ拡張の再ビルド](#ネイティブ拡張を再ビルドする)　以前のバージョンから更新する
 - [OS 別のビルド条件](platform-support.md) · [GitHub Actions の手順](github-actions.md) · [Part の互換性試験](compatibility.md)
 - [エラーへの対処](#つまずいたとき)
