@@ -143,9 +143,23 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.p
 | `watcad sim verify` | [梁と 4 穴プレートの静解析](../manual/simulation.md)。従来の回帰検証 | `verification.json`、`report.html` |
 | `watcad verify all --quick` | 梁と円孔板の小規模な実計算。成功時は `QUICK OK` | `summary.json`、`report.html`、各種 CSV |
 | `watcad verify all --full` | 同じ標準問題でメッシュ収束と正式な精度基準を確認 | 同上 |
+| `watcad verify kinematics --quick` / `--full` | [剛体運動学](mechanism-analysis.md) 16 件。Full で 3 条件を正式判定 | HTML、入力と結果の JSON、比較と履歴の CSV |
 | `python -m pytest -q` | GUI を含む pytest の全収集対象。実画面の許可が必要 | pytest の実行結果 |
 
 構造解析の Full は標準問題の数値検証です。全回帰の完了を報告する際は、pytest の対象外を含む必要な検証と未実行項目を[方針](testing-policy.md)に沿って確認します。
+
+### 機構解析の数値検証
+
+開発版の [Kinematics](../manual/kinematics.md) は GUI とメッシュ生成を使いません。日常の変更では関連するファイルを選び、数値計算の変更では Full も実行します。`verify all` は従来どおり構造解析の標準問題を扱います。
+
+```sh
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+.venv/bin/python -m pytest -q tests/test_mechanism_model.py tests/test_mechanism_solver.py tests/test_mechanism_oracles.py tests/test_mechanism_verification.py
+.venv/bin/watcad verify kinematics --quick
+.venv/bin/watcad verify kinematics --full
+```
+
+Full は全例の理論値、共通時刻の変化、内部ステップの拘束を検査します。KIN-016 は死点での駆動特異性を検出して合格します。終了コードは成功 0、計算・判定失敗 1、キャンセルファイルによる停止 130 です。Quick や途中で止めた試験の正式判定は `NOT RUN` です。
 
 ### 実計算と収束比較
 

@@ -16,6 +16,7 @@
 | 変更内容から必要なテストと合格条件を決める | [テスト戦略と品質保証方針](testing-policy.md) · [画面を使うテストの制限](testing-policy.md#画面を使うテスト) |
 | 環境を準備し、テストや計測、マニュアル撮影を再現する | [テストと計測の実行方法](testing.md) · [画面を使わない日常の検証](testing.md#日常の変更を画面なしで確認する) |
 | 解析をコマンドで再現する | [梁と 4 穴プレートの計算と 3D 表示](../manual/simulation.md#1-サンプルを計算する) · [Quick と Full の使い分け](../manual/verification.md#コマンドで再現する) |
+| 剛体の運動を計算し、理論式と照合する（開発版） | [Mechanism Analysis の設計と検証](mechanism-analysis.md) · [Python API と計算例](../manual/kinematics.md) |
 | 線形静解析の精度、収束、未達の内訳を確認する | [構造解析の検証記録](structural-verification.md) · [全 72 条件の実測値](structural-verification.csv) |
 | Python Console と AI が共有する作図関数、引数、寸法や制約の指定方法を調べる | [WATCAD Python API](python-api/README.md) |
 | 汎用 Python の実行、停止、文書への保存、作図用 Console との境界を調べる | [Python Script Editor の設計と検証](python-scripts.md) · [操作例](../manual/python-scripts.md) |

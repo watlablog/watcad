@@ -91,6 +91,8 @@ flowchart TB
 
 ## Simulation の文書と計算
 
+開発版では [3D 剛体の運動学（Mechanism Analysis）](development/mechanism-analysis.md) の計算と理論式による検証を Python と CLI から実行できます。Product の確定配置を使う GUI と保存は次段階です。
+
 ### 一つの部品で条件を比較する
 
 1. 解析したい Part を開き、`Start > Simulation` を選びます。部品と視点を保ったまま、`Insert > Static Analysis` で `Static Analysis.1` を作ります。

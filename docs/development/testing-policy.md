@@ -91,6 +91,7 @@ flowchart TD
 | 材料　`materials.py` | High・単体・結合 | `test_materials.py`、`test_material_file.py`、`test_measurement.py` | 密度、単位、質量、Study への反映 |
 | Part と解析文書　`sim/document.py`、`sim/storage.py`、`sim/pair.py` | High・結合 | `test_sim_document.py`、`test_sim_storage.py`、`test_sim_pair.py`、`test_sim_faces.py` | 形状変更、再計算要否、保存済み結果、面の再対応 |
 | メッシュ生成　`sim/meshing.py`、`sim/mesh_boundary.py`、`sim/specification.py` | High・結合・数値 | `test_sim_meshing.py`、`test_sim_mesh_controls.py`、`test_sim_specifications.py` | 局所サイズ、曲辺、品質と境界対応。必要に応じて `test_sim_convergence.py` |
+| 3D 剛体運動学　`sim/mechanism/`、`verification/mechanism/` | High・単体・数値 | `test_mechanism_model.py`、`test_mechanism_solver.py`、`test_mechanism_oracles.py`、`test_mechanism_verification.py` | 参照・駆動・切断位置・異常停止・結果保護と [KIN 全 16 件](testing.md#機構解析の数値検証) |
 | FEM　`sim/solver.py`、`sim/elements.py`、`sim/traction.py` | High・単体・数値 | `test_sim_solver.py`、`test_sim_elements.py`、`test_sim_spatial_loads.py` | パッチ試験、剛体変位、反力、モーメントと標準問題 |
 | 後処理　`sim/probe.py`、`sim/interpolation.py`、`sim/evaluations.py` | Medium〜High・単体・結合 | `test_sim_probe.py`、`test_sim_evaluations.py::test_annotations_round_trip` | 補間、範囲外、Probe・Path の復元。表示系は別途判定 |
 | 標準問題　`verification/analytical.py`、`verification/api.py` | High・単体・数値 | `test_structural_verification.py` | 理論式の関数を先に選択。実計算・収束系列は負荷を見積もる |

@@ -4,7 +4,8 @@
 
 ## Unreleased
 
-現在、次版向けに記録された変更はありません。
+- [3D 剛体の運動学（Kinematics）](docs/manual/kinematics.md) を Python で計算できます。7 種類のジョイント、歯車・ラック・ねじの運動伝達、自由度と特異点の診断に対応しました。
+- `watcad verify kinematics --full` で標準 16 モデルを理論式と比較し、HTML・JSON・CSV を出力できます。Simulation 画面と `.watSim` の保存形式は従来どおりです。
 
 ## 0.1.0 — 2027-01-01
 

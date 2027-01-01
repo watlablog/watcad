@@ -1,4 +1,4 @@
-"""Structural verification with independent analytical solutions."""
+"""Structural and mechanism verification with independent analytical solutions."""
 
 
 def __getattr__(name):

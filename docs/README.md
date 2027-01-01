@@ -127,6 +127,8 @@
 
 ## 関連資料
 
+- [開発版の 3D 剛体運動学を Python と CLI で試す](manual/kinematics.md)
+
 - [WATCAD の構想](vision.md)
 - [ファイル構成と参照関係](file-structure.md)
 - [開発者向けガイド](development/README.md)
