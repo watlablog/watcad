@@ -6,11 +6,12 @@ import argparse
 from datetime import datetime
 from importlib.metadata import version
 import json
-import os
 from pathlib import Path
 import platform
 import sys
 from zoneinfo import ZoneInfo
+
+from .runtime_paths import configure_cache
 
 
 def verify(output_root: Path) -> tuple[Path, bool]:
@@ -22,10 +23,7 @@ def verify(output_root: Path) -> tuple[Path, bool]:
     now = datetime.now(ZoneInfo("Asia/Tokyo"))
     output = output_root.resolve() / now.strftime("%Y%m%d-%H%M%S-%f")
     output.mkdir(parents=True, exist_ok=False)
-    cache = output_root.resolve() / ".cache"
-    cache.mkdir(exist_ok=True)
-    os.environ.setdefault("XDG_CACHE_HOME", str(cache))
-    os.environ.setdefault("MPLCONFIGDIR", str(cache / "matplotlib"))
+    configure_cache()
     metadata = {"created_at": now.isoformat(), "python": platform.python_version(),
                 "platform": platform.platform(), "architecture": platform.machine(),
                 "kernel_commit": native.kernel_commit, "units": {"length": "mm", "volume": "mm3"},
@@ -80,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     verification.add_argument("--stress-tolerance", type=float, default=.02,
                               help="Relative change for stress and Kt convergence (default 0.02)")
     verification.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
-    viewer = commands.add_parser("view", help="Open the CAD workbench (requires the gui extra)")
+    viewer = commands.add_parser("view", help="Open the CAD workbench")
     viewer.add_argument("--holes", type=int, choices=(4,), help="Start with the editable four-hole sample")
     from .sim import cli as simulation
     simulation.add_commands(commands)
@@ -89,18 +87,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "sim":
             return simulation.main(args)
         if args.command == "view":
-            # Keep Qt/VTK entirely optional for verification and --help.
-            cache = Path(".local/m3/.cache").resolve()
-            cache.mkdir(parents=True, exist_ok=True)
-            os.environ.setdefault("XDG_CACHE_HOME", str(cache))
-            os.environ.setdefault("MPLCONFIGDIR", str(cache / "matplotlib"))
+            configure_cache()
             from .ui import run
 
             return run(args.holes)
         if args.benchmark:
-            cache = Path(".local/m3/.cache").resolve()
-            os.environ.setdefault("XDG_CACHE_HOME", str(cache))
-            os.environ.setdefault("MPLCONFIGDIR", str(cache / "matplotlib"))
+            configure_cache()
             from .verification import verify as structural
             report = structural(args.benchmark, output=args.output, orders=args.orders, levels=args.levels,
                                 divisions=args.divisions, full=args.full, max_dofs=args.max_dofs,
@@ -115,8 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         print(f"{args.command} failed: {error}", file=sys.stderr)
         if args.command == "view" and isinstance(error, ImportError):
-            print("GUI dependencies: uv sync --locked --extra gui\n"
-                  "Launch: uv run --locked --extra gui watcad view", file=sys.stderr)
+            print("Check dependencies: python -m pip check (source checkout: uv sync --locked --extra gui)\n"
+                  "Launch: watcad view", file=sys.stderr)
         return 1
 
 

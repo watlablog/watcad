@@ -4,6 +4,8 @@
 
 Mac から同じコミットを macOS arm64、Ubuntu x86_64、Windows x64 で検査します。**最初に開発者が登録するのは [build.yml](../../.github/workflows/build.yml) の 1 ファイルだけです。** 通常の push、PR、文書更新では起動しません。公開リポジトリでの試験なので、実ユーザーの文書・アカウント情報は使いません。
 
+[PyPI 初回公開](pypi-release.md)は別の手動 Workflow で行います。ここで確認する試験用 Wheel と検証記録は公開に転用しません。
+
 ## 初回だけ開発者が行う作業
 
 1. [リポジトリ](https://github.com/watlablog/watcad) の **Settings → Actions → General** で GitHub Actions が利用でき、GitHub ホストの標準ランナーと YAML 記載の SHA 固定 Action（GitHub 公式と `astral-sh/setup-uv`）が許可されていることを確認します。組織の制限で利用できない場合は管理者に確認します。CI の書き込み権限、個人用トークンの登録、AI の認証情報、自己ホストランナーは不要です。

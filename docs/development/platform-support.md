@@ -8,11 +8,13 @@ WATCAD の主な開発環境は Apple Silicon 搭載 Mac です。Phase 0〜3 �
 
 | 項目 | macOS arm64 | Ubuntu 24.04 x86_64 | Windows x64 |
 |---|---|---|---|
-| ネイティブビルド | Build Verified（手元の Mac） | Untested | Untested |
-| 試験用 Wheel のインストール・読込 | Build Verified（手元の Mac） | Untested | Untested |
-| 4 モデルの同一 OS 内での再編集 | 検証済み | Untested | Untested |
-| 実 OS 間の Part 往復 | Untested | Untested | Untested |
-| GUI、組立、解析、Scripts、Markdown、AI | 既存機能。今回の実機受入試験は範囲外 | Untested | Untested |
+| 試験用 Wheel のビルド・導入・読込 | Build Verified | Build Verified | Build Verified |
+| 4 モデルの同一 OS 内での再編集 | 検証済み | 検証済み | 検証済み |
+| 実 OS 間の Part 往復 | 8 件 | 8 件 | 8 件 |
+| ユーザーによる実機確認 | Linux 保存後の解析文書を再読込 | マウス操作・解析・保存・uv 導入 | 未確認 |
+| PyPI 向け配布物 | macOS 14 以降 | manylinux_2_34 | 初回対象外 |
+
+[Phase 3 の verify](https://github.com/watlablog/watcad/actions/runs/52988449028/attempts/2) と [試験用 candidate](https://github.com/watlablog/watcad/actions/runs/52996936700/attempts/2) は変更前の `c5032e0` の記録です。3 OS 間の 24 件は作成元ごとに 2 OS × 4 モデル。今回の [公開手順](pypi-release.md) では新しい SHA から別の Wheel を作り、macOS と Linux の 8 件を検証します。
 
 **Untested** は実行結果が未確認、**Build Verified** はビルドと明記した検査に合格した段階です。成果物は **Experimental**（試験用）とします。正式対応（**Supported**）の判断には対象機での受入試験が必要です。既知の不具合（**Known Issues**）や対象外（**Unsupported**）は個別に記録します。Windows の最終目標は Windows 11 x64 です。Actions の Windows Server 上で確認できる範囲と区別してください。
 
@@ -91,12 +93,12 @@ OS をまたぐ実行は [GitHub Actions の手順](github-actions.md) を使い
 | `viewport.py`、`cadview.py`、`panels.py` | Qt、VTK、Mac 固有の入力とフォーカス | DPI、マウス、ショートカット | OpenGL、X11・Wayland | 高。後続で実機の描画・選択を検証 |
 | `reports/preview.py`、`reports/render.py` | WebEngine、ローカルの数式・画像 | パス、フォント | 描画環境、フォント | 中。後続でプレビュー・画像・HTML 出力を検証 |
 | `sim/meshing.py`、`sim/worker.py` | Gmsh、scikit-fem、使用量の計測 | `resource` の計測対象外 | RSS 単位の差 | 高。後続で梁・Kirsch の数値検証を比較 |
-| `ai/credentials.py`、`ai/auth.py` | macOS Keychain | 資格情報ストアが必要 | Secret Service が必要 | 高。後続で導入し、Linux で利用できない場合は本人が選んだときだけメモリ内でログイン |
+| `ai/credentials.py`、`ai/auth.py` | macOS Keychain | 資格情報ストアが必要 | Secret Service または一時利用 | 高。未提供時に本人が選んだときだけメモリ内でログイン。ロック中は解除後に再試行 |
 
 ## 次の区切り
 
 - Phase 4〜5 で GUI、ワークベンチ、Scripts、レポート、文書間の参照、数値解析の検証を進めます。実画面に関する [テスト方針](testing-policy.md#画面を使うテスト)を守ります。
-- Phase 6 で AI 認証と資格情報保管、Phase 7 で配布用 Wheel、ライセンス再点検、クリーン環境への導入を扱います。将来は標準インストールで GUI と計算済み結果の閲覧、`[sim]` で静解析の実行を目指します。MVP の依存構成は維持します。
-- Phase 8 のリリース自動化は別途検討します。この検証では Release も PyPI 公開も行いません。
+- Phase 6〜8 のうち Linux の認証保管、標準インストールへの GUI・静解析の統合、両 OS の Wheel 監査と手動承認を先行しました。実機・本番の合格状況は公開する版ごとに記録します。
+- Windows は実機での確認と資格情報保管を終えてから配布対象を再検討します。従来の 3 OS の試験用 Workflow は継続します。
 
 [ビルドと更新](build.md) · [GitHub Actions の初回登録へ →](github-actions.md)

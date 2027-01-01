@@ -19,6 +19,8 @@ class Accounts(QObject):
     error = Signal(str)
     active = token = None
     busy = signing_in = granted = False
+    session_only = can_use_session = False
+    storage_error = None
     accounts = []
     restores = 0
 
@@ -37,6 +39,9 @@ class Accounts(QObject):
         self.active = self.token = None
         self.granted = False
         self.changed.emit()
+
+    def sign_in_for_session(self):
+        pytest.fail("Unexpected session-only login")
 
     def ensure_valid(self):
         return self.granted
@@ -328,7 +333,7 @@ def test_workbench_streaming_with_restored_account(monkeypatch, tmp_path):
     from gui_helpers import sample_window
 
     store = saved()
-    monkeypatch.setattr(auth, "Keychain", lambda: store)
+    monkeypatch.setattr(auth, "default_store", lambda: store)
     monkeypatch.setattr(auth, "_request", lambda *a, **kw: pytest.fail("External HTTP"))
     monkeypatch.setattr(client, "QNetworkAccessManager", Network)
     monkeypatch.setattr(ChatPanel, "_show_welcome", lambda self: None)

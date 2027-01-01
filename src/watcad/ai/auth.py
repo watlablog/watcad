@@ -15,7 +15,7 @@ import jwt
 from PySide6.QtCore import QObject, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
-from .credentials import Keychain, KeychainError
+from .credentials import KeychainError, SecretService, ServiceUnavailable, SessionStore, default_store
 
 # https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 ISSUER = "https://auth.openai.com"
@@ -330,12 +330,13 @@ class AuthManager(QObject):
 
     changed = Signal()
     error = Signal(str)
-    _done = Signal(object, str)
+    _done = Signal(object, str, object)
     _browser = Signal(str)
 
     def __init__(self, parent=None, *, store=None):
         super().__init__(parent)
-        self._accounts = _Accounts(store or Keychain())
+        self._accounts = _Accounts(store if store is not None else default_store())
+        self.storage_error = None
         self._status = _Status()
         self._cancel = Event()
         self._closed = self.busy = self.signing_in = False
@@ -358,6 +359,16 @@ class AuthManager(QObject):
     def granted(self):
         return self._status.token is not None
 
+    @property
+    def session_only(self):
+        return isinstance(self._accounts.store, SessionStore)
+
+    @property
+    def can_use_session(self):
+        return (self.storage_error is ServiceUnavailable
+                and isinstance(self._accounts.store, SecretService)
+                and not (self._closed or self.busy or self.active))
+
     @Slot(str)
     def _launch(self, url):
         if not self._closed and not self._cancel.is_set() and not QDesktopServices.openUrl(QUrl(url)):
@@ -372,28 +383,33 @@ class AuthManager(QObject):
         self.changed.emit()
 
         def work():
-            status, error = None, ""
+            status, error, storage_error = None, "", None
             try:
                 status = operation()
             except AuthError as exc:
                 error = str(exc)
-            except KeychainError:
-                error = "WATCAD could not access macOS Keychain. Check access and try again."
+            except KeychainError as exc:
+                # Pass only local error identifiers. A traceback may contain secrets.
+                storage_error = type(exc)
+                error = exc.message
             except (OSError, HTTPException):
                 error = "Cannot connect to ChatGPT. Check your connection and try again."
             except Exception:
                 error = "Unable to verify ChatGPT credentials. Sign in again."
             if not self._closed:
-                self._done.emit(status, error)
+                self._done.emit(status, error, storage_error)
 
         QThreadPool.globalInstance().start(work)
 
-    @Slot(object, str)
-    def _finish(self, status, error):
+    @Slot(object, str, object)
+    def _finish(self, status, error, storage_error):
         if self._closed:
             return
         self.busy = self.signing_in = False
-        if status:
+        self.storage_error = storage_error
+        if storage_error:
+            self._status = _Status()
+        elif status:
             self._status = status
             error = status.warning
         self.changed.emit()
@@ -402,6 +418,12 @@ class AuthManager(QObject):
 
     def restore(self):
         self._start(self._accounts.restore)
+
+    def sign_in_for_session(self):
+        if self.can_use_session:
+            self._accounts = _Accounts(SessionStore())
+            self.storage_error = None
+            self.sign_in()
 
     def sign_in(self, key=None):
         self._start(lambda: self._accounts.sign_in(key, self.active, self._browser.emit, self._cancel),
@@ -429,3 +451,5 @@ class AuthManager(QObject):
         self._closed = True
         self._cancel.set()
         self._status = _Status()
+        if self.session_only:
+            self._accounts.store.clear()

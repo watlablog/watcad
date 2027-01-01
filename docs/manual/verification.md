@@ -17,10 +17,9 @@
 
 ## コマンドで再現する
 
-リポジトリのルートで実行します。GUI のない環境では依存パッケージを入れる行から `--extra gui` を省けます。
+[導入](../installation.md)で用意した `.venv` のあるフォルダで実行します。これらのコマンドは画面のない環境でも利用できます。
 
 ~~~sh
-uv sync --locked --extra gui --extra sim --reinstall-package watcad
 .venv/bin/watcad verify all --quick
 .venv/bin/watcad verify all --full --output .local/verification/structural-full
 ~~~

@@ -57,16 +57,20 @@ def _members(data, limit):
     return files
 
 
+def tls_context():
+    context = ssl.create_default_context()
+    # Some python.org macOS installations have no default OpenSSL bundle.
+    if sys.platform == "darwin" and not context.cert_store_stats()["x509_ca"]:
+        context.load_verify_locations(cafile=Path("/etc/ssl/cert.pem"))
+    return context
+
+
 class GitHub:
     def __init__(self, token):
         if not token or not token.isascii() or not token.isprintable():
             raise ValueError("Missing or invalid GitHub token")
         self._token = token
-        context = ssl.create_default_context()
-        # Some python.org macOS installations have no default OpenSSL bundle.
-        if sys.platform == "darwin" and not context.cert_store_stats()["x509_ca"]:
-            context.load_verify_locations(cafile=Path("/etc/ssl/cert.pem"))
-        self._opener = build_opener(HTTPSHandler(context=context), _StorageRedirect())
+        self._opener = build_opener(HTTPSHandler(context=tls_context()), _StorageRedirect())
 
     def _read(self, path, limit):
         if (not re.fullmatch(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*(?:\?[a-zA-Z0-9_=&.-]+)?", path)
@@ -97,7 +101,7 @@ class GitHub:
                 or artifact.get("expired") is not False or not isinstance(digest, str)
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
             raise ValueError("Expired or invalid GitHub artifact metadata")
-        limit = (200 if name.startswith("EXPERIMENTAL") else 16) * MIB
+        limit = (200 if name.startswith(("EXPERIMENTAL", "release-create-")) else 16) * MIB
         if type(size) is not int or not 0 < size <= limit:
             raise ValueError("Invalid GitHub artifact size")
         data = self._read(f"actions/artifacts/{artifact_id}/zip", size)

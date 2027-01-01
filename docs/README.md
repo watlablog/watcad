@@ -1,4 +1,4 @@
-← [導入](../README.md#初回ビルド)　｜　[WATCAD トップ](../README.md)　｜　[チュートリアル](tutorials/README.md) →
+← [導入](installation.md)　｜　[WATCAD トップ](../README.md)　｜　[チュートリアル](tutorials/README.md) →
 
 # WATCAD 操作マニュアル
 
@@ -135,4 +135,4 @@
 
 ---
 
-← [導入](../README.md#初回ビルド)　｜　[WATCAD トップ](../README.md)　｜　[チュートリアル](tutorials/README.md) →
+← [導入](installation.md)　｜　[WATCAD トップ](../README.md)　｜　[チュートリアル](tutorials/README.md) →

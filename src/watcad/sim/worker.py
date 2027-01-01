@@ -20,8 +20,8 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False, max_d
         if not mesh_only:
             import skfem
     except (ImportError, OSError) as exc:
-        raise RuntimeError("Simulation dependencies unavailable. Run uv sync --locked --extra sim "
-                           f"--extra gui. {exc}") from exc
+        raise RuntimeError("Simulation dependencies unavailable. Run python -m pip check and verify "
+                           f"system libraries (including GLU on Linux). {exc}") from exc
     from .meshing import generate_mesh
     from .solver import solve_mesh
     started = perf_counter()
@@ -35,8 +35,8 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False, max_d
     if any(source[k] != part.source[k] for k in fields):
         raise ValueError("The Part changed during setup. Reload it and check the study.")
     if not hasattr(part.context, "analysis_surface"):
-        raise RuntimeError("Rebuild the analysis extension with uv sync --locked --extra gui "
-                           "--extra sim --reinstall-package watcad.")
+        raise RuntimeError("Reinstall the WATCAD wheel or rebuild the analysis extension "
+                           "with uv sync --locked --reinstall-package watcad.")
     study = StaticStudy.from_dict(part, request)
     material = study.material or part.material
     from .document import _geometry, mesh_key

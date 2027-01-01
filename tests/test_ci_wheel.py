@@ -1,5 +1,7 @@
 """Fixture-based checks for the trial wheel gate, including non-native loader formats."""
 
+from base64 import urlsafe_b64encode
+import hashlib
 import importlib.util
 from pathlib import Path
 from zipfile import ZipFile
@@ -75,6 +77,8 @@ def test_notice_checks_and_unexpected_files(tmp_path, monkeypatch):
     for name in ci.LICENSES:
         if name.endswith("/LICENSE"):
             source = ci.ROOT / "LICENSE"
+        elif name.endswith("/THIRD_PARTY_NOTICES.md"):
+            source = ci.ROOT / "THIRD_PARTY_NOTICES.md"
         elif "pybind11" in name:
             source = ci.ROOT / "tools/smlib-native/pybind11-LICENSE.txt"
         elif "USD-BRep" in name:
@@ -87,7 +91,14 @@ def test_notice_checks_and_unexpected_files(tmp_path, monkeypatch):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes(contents)
 
-    def audit():
+    def audit(invalid=None):
+        record = f"{ci.INFO}/RECORD"
+        files[record] = (f"{record},,\n" + "".join(
+            f"{n},sha256={urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip('=')},{len(data)}\n"
+            for n, data in files.items() if n != record
+        )).encode()
+        if invalid is not None:
+            files[record] = invalid(files[record])
         with ZipFile(tmp_path / "trial.whl", "w") as wheel:
             for name, value in files.items():
                 wheel.writestr(name, value)
@@ -100,11 +111,15 @@ def test_notice_checks_and_unexpected_files(tmp_path, monkeypatch):
     files[kernel] = b"unknown"
     with pytest.raises(ValueError, match="Unreviewed license.*USD-BRep"):
         audit()
-    # Exercise the success path for the other five notices with CRLF, then
+    # Exercise the success path for the other notices with CRLF, then
     # verify that modifying the installed copy is also detected.
     del files[kernel]
     monkeypatch.delitem(ci.LICENSES, kernel)
     audit()
+    for corrupt in (lambda b: b.replace(b"sha256=", b"sha512="), lambda b: b + b,
+                    lambda b: b.split(b"\n", 1)[1], lambda b: b.replace(b",0\n", b",1\n")):
+        with pytest.raises(ValueError, match="RECORD"):
+            audit(corrupt)
     (tmp_path / "watcad/licenses/pybind11-LICENSE.txt").write_bytes(b"")
     with pytest.raises(ValueError, match="Installed file differs.*pybind11"):
         audit()

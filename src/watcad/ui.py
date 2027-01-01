@@ -688,9 +688,8 @@ class ViewerWindow(QMainWindow):
         self._feature_preview = None
         diagnostic = getattr(message, "diagnostic", None)
         if "SmStatus" in message or "SmApi" in message:
-            os.makedirs(".local/m3", exist_ok=True)
-            with open(".local/m3/modeling-errors.log", "a", encoding="utf-8") as stream:
-                stream.write(message + "\n")
+            from .runtime_paths import log_modeling_error
+            log_modeling_error(message)
             if self.pattern_command:
                 # Keep the failed instance number while hiding raw kernel diagnostics.
                 _, marker, rest = message.partition("Instance ")

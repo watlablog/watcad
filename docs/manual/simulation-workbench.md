@@ -20,14 +20,7 @@
 
 **入力を取り消すには、実行中のアイコンをもう一度押します。** 材料、メッシュ、面グループ、拘束、荷重、計算・比較の設定画面を閉じられます。結果の **Probe** と **Path** でも、同じボタンで編集中の操作を取り消せます。計算が始まったら、進捗欄の **Stop** で停止します。
 
-[初回ビルド](../../README.md#初回ビルド)の後、WATCAD を閉じてリポジトリ直下で実行します。次回は 2 行目で起動できます。
-
-```sh
-uv sync --locked --extra gui --extra sim --reinstall-package watcad
-.venv/bin/watcad view
-```
-
-`uv run` で起動する場合も `uv run --locked --extra gui --extra sim watcad view` と両方の機能を指定します。
+[インストール](../installation.md)で用意した環境から `watcad view` で起動します。静解析は標準で利用できます。
 
 ## 1. 片持ち梁の固定端と荷重を設定する
 

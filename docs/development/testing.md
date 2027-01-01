@@ -6,6 +6,7 @@
 
 - [環境を準備する](#環境を準備する)
 - [日常の変更を画面なしで確認する](#日常の変更を画面なしで確認する)
+- [PyPI 公開前の確認](pypi-release.md)
 - [識別子と Part の往復試験](compatibility.md) · [各 OS での検証](github-actions.md)
 - [CAD の画像と計測レポートを作る](#画像と計測レポートを作る)
 - [静解析の対象を絞る](#静解析の回帰テスト)
@@ -20,17 +21,10 @@
 
 ## 環境を準備する
 
-[ビルドと更新](build.md)に従い、Apple Silicon Mac、Python 3.12、uv、CMake、指定版の USD BRep を準備します。初回または環境を更新するときに、必要な機能をすべて含む **1 行** を選びます。`uv sync` はプロジェクトの `.venv` を変更します。使用中の環境を切り替える場合は別の作業コピーを使います。
+[ビルドと更新](build.md)に従い、Apple Silicon Mac、Python 3.12、uv、CMake、指定版の USD BRep を準備します。標準構成で GUI・静解析・テスト用の依存を用意します。`uv sync` はプロジェクトの `.venv` を変更します。使用中の環境を切り替える場合は別の作業コピーを使います。
 
 ```sh
-# CAD と pytest
 uv sync --locked
-# CAD と静解析
-uv sync --locked --extra sim
-# CAD と GUI
-uv sync --locked --extra gui
-# GUI と静解析を含む開発環境
-uv sync --locked --extra gui --extra sim
 ```
 
 [pyproject.toml](../../pyproject.toml) の開発用依存に pytest が含まれます。準備済みの環境では `.venv/bin/python -m pytest` と `.venv/bin/watcad` を直接使います。C++ や CMake を変更した場合は[ネイティブ拡張を再ビルド](build.md#ネイティブ拡張を再ビルドする)します。

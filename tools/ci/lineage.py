@@ -83,7 +83,7 @@ def pages(api, endpoint, field):
     raise ValueError("Too many attempts to verify safely")
 
 
-def job_for(jobs, common, attempt, stage, host, *, running=False):
+def job_for(jobs, common, attempt, stage, host, *, running=False, required_steps=None):
     rows = [j for j in jobs if j["name"] == f"{stage} ({host})"]
     current = [j for j in rows if j["run_attempt"] == attempt]
     require(len(current) == 1, "Missing or ambiguous effective job")
@@ -104,6 +104,8 @@ def job_for(jobs, common, attempt, stage, host, *, running=False):
         required = {AUTH, FETCH, BUILD, TRIAL if stage == "candidate" else UPLOAD}
         if stage == "candidate":
             required.add(RECHECK)
+        if required_steps is not None:
+            required = required_steps
         for j in (active, producer):
             require(j["status"] == "completed" and j["conclusion"] == "success"
                     and required <= {s["name"] for s in j["steps"] if s["conclusion"] == "success"},
@@ -120,13 +122,13 @@ def context(common, stage, host, job, python, inputs):
                 run_attempt=job["run_attempt"], job_id=job["id"], inputs=inputs)
 
 
-def artifact_for(artifacts, common, name):
+def artifact_for(artifacts, common, name, *, branch=BRANCH):
     matches = [a for a in artifacts if a["name"] == name]
     require(len(matches) == 1, "Missing or duplicate upload for the effective job")
     item = matches[0]
     run = item["workflow_run"]
     require(run["id"] == int(common["run_id"]) and run["head_sha"] == common["sha"]
-            and run["head_branch"] == BRANCH
+            and run["head_branch"] == branch
             and run["repository_id"] == run["head_repository_id"] == common["repository_id"],
             "Artifact belongs to a different repository, run, commit or branch")
     require(item["expired"] is False, "Artifact expired")
