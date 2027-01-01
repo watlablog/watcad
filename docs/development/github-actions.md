@@ -4,7 +4,7 @@
 
 Mac から同じコミットを macOS arm64、Ubuntu x86_64、Windows x64 で検査します。**最初に開発者が登録するのは [build.yml](../../.github/workflows/build.yml) の 1 ファイルだけです。** 通常の push、PR、文書更新では起動しません。公開リポジトリでの試験なので、実ユーザーの文書・アカウント情報は使いません。
 
-[PyPI 初回公開](pypi-release.md)は別の手動 Workflow で行います。ここで確認する試験用 Wheel と検証記録は公開に転用しません。
+[PyPI 初回公開](pypi-release.md)には別の手動 Workflow を使用しました。ここで確認する試験用 Wheel と検証記録は公開に転用しません。次版の準備は[リリース方針](release-policy.md)を参照してください。
 
 ## 初回だけ開発者が行う作業
 
