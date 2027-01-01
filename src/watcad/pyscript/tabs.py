@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QMessageBox
 
+from .binding import activate_owner
 from .tree import icon, refresh_status
 
 
@@ -194,14 +195,7 @@ class ScriptTabs:
 
     def return_to_document(self, editor):
         owner = self.context(editor)
-        ws = self.workspace(owner)
-        if not ws or not self.w.activate_document(ws.key):
-            return
-        if ws.simulation:
-            if owner is ws.simulation.doc and not ws.simulation.active:
-                ws.simulation.enter()
-            elif owner is ws.history and ws.simulation.active:
-                ws.simulation.leave()
+        activate_owner(self.w, self.workspace(owner), owner)
 
     def close_page(self, key):
         editor = self.pages.get(key)

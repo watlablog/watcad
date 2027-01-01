@@ -237,6 +237,8 @@ class KinematicsStudy(_History):
             raise
         if self.fingerprint() != key:
             raise ValueError("The study changed during calculation. Run it again.")
+        # Retain the solved revision for both standalone API and document runs.
+        result._inputs = self.to_spec()
         self.last_result, self._result_key = result, key
         self.last_error = self._error_key = None
         return result

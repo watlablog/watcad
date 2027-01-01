@@ -34,9 +34,9 @@ def record_key(key):
         if kind == "root":
             return "sim"
         if kind == "reference":
-            return "part"
+            return "product" if uid == "product" else "part"
         if kind == "body":
-            return "body:0"
+            return "body:0" if uid is None else None
         if kind in ("results", "field"):
             return f"results:{owner}"
         if kind in ("force", "pressure", "traction", "gravity"):
@@ -206,6 +206,24 @@ class References(QWidget):
     def rebind(self):
         self.choose(rebind=True)
 
+    def _motion_result(self, case):
+        record = self.records["results:" + case["id"]]
+        if "$error" in record:
+            self.editor._warning(record["$error"])
+            return None
+        choices = {"Time [s]": ("time_s", ".time")}
+        for attr, group in (("body", "bodies"), ("marker", "markers"), ("joint", "joints")):
+            for obj in record[group]:
+                fields = ("q", "v", "a") if attr == "joint" else (
+                    "position", "quaternion", "displacement", "velocity", "acceleration",
+                    "angular_velocity", "angular_acceleration")
+                for field in fields:
+                    label = f"{attr.title()} · {obj['name']} · {field} [{obj['id'][:8]}]"
+                    target = json.dumps(obj["id"])
+                    choices[label] = (field, f".{attr}({target}).{field}")
+        key, ok = QInputDialog.getItem(self, "Insert Result", "Kinematics (SI)", list(choices), 0, False)
+        return choices[key] if ok else None
+
     def choose(self, key=None, *, rebind=False, action=None):
         old = self.selected if rebind else None
         try:
@@ -278,14 +296,21 @@ class References(QWidget):
             name = choice.split(".")[-1]
             expr += "." + choice
         elif action == "result":
-            if "$evaluation" in record:
+            case = self.records["case:" + case_id(ref.key, record)]
+            if ref.key.startswith("case:"):
+                expr += ".result"
+            if case.get("kind") == "Kinematics":
+                choice = self._motion_result(case)
+                if not choice:
+                    return
+                name, suffix = choice
+                expr += suffix
+                self.numerical.setChecked(True)
+            elif "$evaluation" in record:
                 expr += ".evaluate()"
                 name = "samples"
                 self.numerical.setChecked(True)
             else:
-                if ref.key.startswith("case:"):
-                    expr += ".result"
-                case = self.records["case:" + case_id(ref.key, record)]
                 order = self.records[case["mesh"]["$ref"]]["order"]
                 options = ["max_displacement_mm", "max_von_mises_mpa", "reaction_N", "probe", "path",
                            "centroids", "nodes", "displacement_mm", "reaction_N (nodal)", "load_N",

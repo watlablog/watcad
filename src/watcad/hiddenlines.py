@@ -158,6 +158,7 @@ class HiddenLines:
     def __init__(self, view):
         self.view = view
         self.actor = None
+        self.paused = False
         self.clear()
 
     def clear(self):
@@ -172,7 +173,9 @@ class HiddenLines:
     def update(self, data, face_opaque, edge_colors):
         from vtkmodules.vtkRenderingCore import vtkActor2D, vtkPolyDataMapper2D
 
-        if not data.edges or not np.any(face_opaque):
+        # Kinematics can replace the static assembly actors with moving ones.
+        # The static projection would leave a ghost of the original assembly.
+        if self.paused or not data.edges or not np.any(face_opaque):
             self.clear()
             return
         if self.actor is None:

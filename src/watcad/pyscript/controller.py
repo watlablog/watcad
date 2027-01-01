@@ -6,7 +6,7 @@ from weakref import ref as weakref
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-from .binding import Binding
+from .binding import Binding, analysis_of
 from .library import ROOT, owners
 from .records import remap
 from .references import record_key
@@ -43,21 +43,21 @@ class ScriptController(ScriptTabs):
         if owner is None:
             return None
         for ws in self.w.documents.values():
-            if owner is ws.history or (ws.simulation and owner is ws.simulation.doc):
+            if owner is ws.history or ((tab := analysis_of(ws)) and owner is tab.doc):
                 return ws
 
     def widgets(self, owner):
         ws = self.workspace(owner)
         if owner is ws.history:
             return ws.tree, ws.items
-        tree = ws.simulation.tree
+        tree = analysis_of(ws).tree
         return tree, tree.rows
 
     def _editable(self, owner):
         ws = self.workspace(owner)
         # Removing the last solid only blocks simulation operations. Its
         # scripts are still editable, including drafts waiting for CAD Save.
-        return bool(ws and (owner is ws.history or not ws.simulation.missing))
+        return bool(ws and (owner is ws.history or not analysis_of(ws).missing))
 
     def can_edit(self):
         return bool(self.owner and self.w.can_switch() and self._editable(self.owner))
@@ -113,8 +113,8 @@ class ScriptController(ScriptTabs):
         for ws in self.w.documents.values():
             if tree is ws.tree:
                 return self.snapshot(ws.history)
-            if ws.simulation and tree is ws.simulation.tree:
-                return self.snapshot(ws.simulation.doc)
+            if (tab := analysis_of(ws)) and tree is tab.tree:
+                return self.snapshot(tab.doc)
         return Snapshot()
 
     def _binding(self, owner, uid):
@@ -136,8 +136,8 @@ class ScriptController(ScriptTabs):
                 self._sync_page(editor)
             for ws in self.w.documents.values():
                 self._refresh_owner(ws.history, draft_only=False)
-                if ws.simulation:
-                    self._refresh_owner(ws.simulation.doc, draft_only=False)
+                if tab := analysis_of(ws):
+                    self._refresh_owner(tab.doc, draft_only=False)
             for editor in self.editors():
                 self._label(editor)
             if reports := vars(self.w).get("reports"):

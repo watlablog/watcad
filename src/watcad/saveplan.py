@@ -102,12 +102,12 @@ class DocumentGraph:
         catalogs = {}
         queue = []
         for ws in documents:
-            tab = ws.simulation
+            tab = ws.simulation or getattr(ws, "motion", None)
             pending = getattr(ws, "pending_scripts", ())
             if tab and tab.missing:
                 source = tab.doc.source
                 key = (source["document_id"], str(tab.missing_path))
-                graph.entries.setdefault(key, Document(key, "Part", source["name"], None))
+                graph.entries.setdefault(key, Document(key, source.get("kind", "Part"), source["name"], None))
                 sim = graph.add_sim(tab.doc, key, tab=ws.key)
                 graph.entries[sim].requires_relink = True
                 graph.entries[sim].pending_script = any(owner is tab.doc for owner in pending)
@@ -252,13 +252,13 @@ class SavePlan:
         # Save All may have already requested the Part with no path.
         for key in self.requested.keys() | self.reasons.keys():
             doc = self.entries[key]
-            if doc.kind != "Part" or doc.path or self.requested.get(key) or doc.source is None:
+            if doc.kind not in ("Part", "Product") or doc.path or self.requested.get(key) or doc.source is None:
                 continue
             folders = {self.requested[parent].parent for parent in self.graph.parents.get(key, ())
                        if self.entries[parent].kind == "Sim" and self.requested.get(parent)}
             if len(folders) == 1 and Path(doc.name).name == doc.name and doc.name not in ("", ".", ".."):
                 self.auto_targets[key] = folders.pop() / doc.name
-                self.reasons[key] = "Save the new Part beside its Simulation."
+                self.reasons[key] = f"Save the new {doc.kind} beside its Simulation."
 
     def all_modified(self):
         for key, doc in self.entries.items():
@@ -310,7 +310,8 @@ class SavePlan:
         for key in self.graph.order(order):
             doc = self.entries[key]
             if doc.requires_relink:
-                raise ValueError(f"{doc.name} needs its original Part. Use Relink first.")
+                kind = self.entries[self.graph.children[key][0]].kind
+                raise ValueError(f"{doc.name} needs its original {kind}. Use Relink first.")
             if doc.source is None:
                 raise ValueError(f"{doc.name} is missing. Use Relink before saving its parent.")
             if doc.path and not self.fork(key) and doc.state in ("Missing", "Conflict"):
@@ -321,7 +322,7 @@ class SavePlan:
                 raise ValueError(f"Reopen {doc.name} before saving or copying it. The cached version differs from the saved document.")
             path = self.destination(key)
             if not path:
-                if doc.kind == "Part":
+                if doc.kind in ("Part", "Product"):
                     for parent in self.graph.parents.get(key, ()):
                         owner = self.entries[parent]
                         if owner.kind == "Sim" and parent in self.requested and not self.destination(parent):
@@ -343,7 +344,7 @@ class SavePlan:
             if doc.kind == "Sim":
                 part, = self.graph.children[key]
                 if not self.follows(key, part) and self.entries[part].dirty:
-                    raise ValueError("Save the original Part first or redirect the Simulation to the copy.")
+                    raise ValueError(f"Save the original {self.entries[part].kind} first or redirect the Simulation to the copy.")
         for folder in self.new_folders:
             if folder.exists() or folder.is_symlink():
                 raise ValueError(f"{folder.name} already exists. Choose a new folder.")

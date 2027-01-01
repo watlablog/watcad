@@ -2,7 +2,7 @@
 
 [全体構想](../architecture.md) · [冷却ファンと Python で試す](../manual/kinematics.md) · [テスト方針](testing-policy.md)
 
-**開発版では、組立を初期姿勢にして剛体の運動を計算できます。** Phase 1 で理論式と照合したソルバーを、Phase 2 で Product の Simulation 画面から呼び出せるようにしました。機構、ケース、結果は Product タブを開いている間だけ保持します。既存の組立拘束、静解析、保存形式、配布版 0.1.0 は維持しています。
+**開発版では、組立を初期姿勢にして剛体の運動を計算できます。** Phase 1 で理論式と照合したソルバーを Phase 2 で Simulation に接続しました。Phase 3 では Product を参照する `.watSim` に機構と結果を保存し、3D 再生、Python Scripts、Markdown で利用できます。公開版 0.1.0 には含まれません。
 
 ## 構成と実装範囲
 
@@ -29,9 +29,9 @@ flowchart TD
     V --> Report[HTML / JSON / CSV]
     Result --> Array[Python / NumPy]
     Result --> Summary[Calculation Summary]
-    Result -.-> Sim[watSim・3D 再生]
-    Sim -.-> Script[Python Scripts / Keep Results]
-    Script -.-> Markdown[Markdown Documents]
+    Result --> Sim[watSim・3D 再生]
+    Sim --> Script[Python Scripts / Keep Results]
+    Script --> Markdown[Markdown Documents]
     Result -.-> ID[Inverse Dynamics]
     M -.-> FD[Forward Dynamics]
     ID -.-> FEM[構造解析への荷重伝達]
@@ -47,7 +47,7 @@ flowchart TD
 | 1E | [結果](../../src/watcad/sim/mechanism/results.py)。異軸の閉ループ、有限回転、移動座標系、複数自由度 |
 | 1F | [標準機構](../../src/watcad/verification/mechanism/models.py) と [独立した理論式](../../src/watcad/verification/mechanism/analytical.py) を照合。Full の結果をレビューしてから GUI に進む |
 | 2 | [Product と Simulation の連携](#文書との接続計画)、面・軸・点の選択、機構とケースの編集、診断、計算、結果の要約 |
-| 3・計画 | 保存・再読込、3D 再生、コマ送り、時刻別の数値、Python Scripts と Markdown への受け渡し |
+| 3 | 保存・再読込、3D 再生、コマ送り、時刻別の数値、Python Scripts と Markdown への受け渡し |
 | 4・計画 | 斜め軸ファン、スライダークランクの完成サンプルと GUI チュートリアル |
 
 ## 機構とケースの所有関係
@@ -155,7 +155,7 @@ KIN-004、005、009、015、016 の閉ループでは、互いに従属する拘
 [MotionTab](../../src/watcad/sim/mechanism/workbench.py) は Product の 3D ビューを使い、Simulation への切替時に機構用の[ツリー](../../src/watcad/sim/mechanism/tree.py)と[ツール](../../src/watcad/sim/mechanism/tools.py)を表示します。Part の静解析には引き続き [SimulationDocument](../../src/watcad/sim/document.py) を使います。
 
 ```text
-Simulation · Session only
+Simulation
 ├─ Reference Model · Cooling Fan Unit
 ├─ Mechanism.1
 │  ├─ Rigid Bodies
@@ -173,13 +173,17 @@ Simulation · Session only
 2. **形状参照**　[assemblyrefs.py](../../src/watcad/assemblyrefs.py) の永続参照を再利用し、面・軸・点を選んだ側の Marker と選択情報を結びます。再照合時は同じ配置の局所座標を基準にし、反対側を自動的に移してずれを解消する処理は行いません。参照消失や軸の反転は再指定を促し、該当機構の計算を止めます。組立姿勢と拘束が矛盾する場合は Check Mechanism の残差を手掛かりに Product の配置か Joint の定義を修正します。
 3. **編集**　[MechanismSession](../../src/watcad/sim/mechanism/session.py) が機構とケースを ID で管理します。ケース経由で共有機構を変更するときは影響先を示し、編集の確定時に一度だけ共有更新か専用複製を選びます。参照が 1 件なら確認を省きます。機構ツリーからの直接編集は共有更新です。専用複製では Marker の形状参照と Drive の参照先を同じ ID 対応表で変換します。定義と参照の変更をまとめて Undo／Redo し、現在の Product で再照合します。結果配列は編集履歴から分離して保持します。
 4. **計算と結果**　[Drive の設定](../../src/watcad/sim/mechanism/dialogs.py)では 6 成分のうち利用できる自由度だけを有効にし、単位切替時も SI 値を維持します。Run Kinematics は独立したケースのコピーを [SolveTask](../../src/watcad/sim/mechanism/display.py) に渡します。計算依頼と入力が一致した場合に限り結果を反映します。判定には機構、駆動、時刻条件、対象配置の姿勢と形状版、Marker の参照先を含めます。停止や失敗で前回の成功結果を失わず、古い値の閲覧時は状態を表示します。Calculation Summary は出力時刻における各剛体原点の変位・速度・加速度と角速度・角加速度の最大ノルムを示します。
-5. **終了**　同じ Product で Assembly Design に戻っても定義と結果は残ります。Product の保存先に機構解析は書き込みません。タブを閉じる際は一時的な機構解析を破棄するか確認します。
 
-### Phase 3 以降の計画
+### Phase 3 の実装
 
-- **保存と更新**　[storage.py](../../src/watcad/sim/storage.py) の定義と圧縮配列を分ける方式を引き継ぎ、参照種別と解析種別を明記した次版の読込処理を追加します。機構は ID ごとに 1 件、ケースは機構 ID、Drive、時刻条件を保存します。結果には生成時の入力、参照 ID と版、指紋、ソルバー識別子・版、時刻、単位、診断、配列を対応付けます。外観やカメラ変更は再計算理由から除きます。
-- **参照保護**　[Save Management](../../src/watcad/saveplan.py) の依存関係を Simulation → Product → Part に広げます。Save As は新しい文書と参照を対応付け、Relink は配置と Marker を再照合します。旧版 v1〜v6 の静解析の読込、上書き保存の失敗時、参照切れ、Undo／Redo の試験を保存機能の公開前に行います。
-- **再生と記録**　再生中は表示用の姿勢だけを更新します。コマ送りと同時刻の数値を表示し、[Python Scripts](../../src/watcad/pyscript/simulation.py) には指定ケースの最新配列を渡します。Keep Results から [Markdown](../../src/watcad/reports/references.py) の値と図へ追跡できるようにします。専用グラフ画面と AI チャットによる操作は別途検討します。
+- **保存と復元**　[MotionDocument](../../src/watcad/sim/mechanism/document.py) が機構解析の文書を管理します。[.watSim 形式 7](../../src/watcad/sim/storage.py) は Product 参照と `kinematics` を明記し、従来の静解析には形式 1〜6 の処理を使います。[codec.py](../../src/watcad/sim/mechanism/codec.py) は機構を ID と版の組ごとに 1 回保存します。各ケースには Drive、時刻条件、計算時入力、参照の識別情報、ソルバー版、診断と最後に成功した結果が残ります。SI 単位の配列を分割圧縮し、復元時にサイズ、ダイジェスト、形状、時刻、姿勢を確認します。読込時にソルバーや保存コードは実行しません。
+- **参照の保護**　[Save Management](../../src/watcad/saveplan.py) は解析から組立と部品をたどり、[一括保存](../../src/watcad/saveexec.py)で依存先から順に書き込みます。Save As では複製元と先で配置の経路・姿勢・部品の版を照合します。参照が切れた場合は元の Product を文書 ID で照合してから Marker を再評価します。カメラや表示色の変更は再計算理由に含みません。
+- **結果の利用**　[Playback](../../src/watcad/sim/mechanism/playback.py) は組立の確定配置を維持して表示用の姿勢を更新します。[Python Scripts](../../src/watcad/pyscript/mechanism.py) は指定ケースの最新配列を読みます。Keep Results で残した値と図を [Markdown](../../src/watcad/reports/references.py) から参照できます。古い成功結果は保存したまま、再生と配列の利用を止めます。
+
+### Phase 4 以降の計画
+
+専用グラフ画面と AI チャットによる機構操作は別途検討します。
+
 - **Phase 4**　機構を設定済みの斜め軸ファンとスライダークランクを同梱し、各作例の GUI チュートリアルを用意します。
 
 ## 動力学への拡張

@@ -3,20 +3,20 @@
 [操作マニュアル](../README.md) · [開発環境の準備](../development/build.md) · [計算方法と今後の設計](../development/mechanism-analysis.md)
 
 > [!IMPORTANT]
-> **開発版で使えます。** 公開版 0.1.0 には含まれません。Product の機構解析は **Session only** です。組立を保存しても、機構・ケース・計算結果は Product を閉じると消えます。作業を続ける場合は閉じる前の確認で **Cancel** を選んでください。
+> **開発版の機能です。** 公開版 0.1.0 には含まれません。解析を再開するときは **.watSim** を開きます。組立の **.watProduct** と参照先の部品も一緒に保管してください。
 
 回転数や直動速度を与えると、ジョイントと伝達比に従って、各剛体と評価点の位置・速度・加速度を時刻ごとに求められます。質量や材料は省略できます。必要なモータートルクや軸受反力の計算は今後の対象です。
 
-[冷却ファンで試す](#冷却ファンで試す) · [ケースの比較](#ケースを複製して比較する) · [Python で試す](#斜めの軸を毎分-120-回転させる) · [理論値との照合](#理論値と比較する)
+[冷却ファンで試す](#冷却ファンで試す) · [再生とコマ送り](#3d-で再生して同じ時刻の数値を読む) · [保存と再開](#保存と再開) · [ケースの比較](#ケースを複製して比較する) · [Python Scripts と Markdown](#回転数を-python-scripts-で確かめmarkdown-に残す) · [理論値との照合](#理論値と比較する)
 
 ## 冷却ファンで試す
 
-**毎分 120 回転で 0.5 秒間に何回転するか**を、組立済みの羽根車で確かめます。計算後は数値で確認します。3D 再生、コマ送り、Product に紐づく `.watSim` への保存は次の段階で追加する予定です。
+**毎分 120 回転で 0.5 秒間に何回転するか**を、組立済みの羽根車で確かめます。0.25 秒の姿勢と回転角を確認し、計算の根拠をグラフと文章で残します。
 
 ### 羽根車だけを解析に入れる
 
 1. **Help → Samples → Products → Cooling Fan Unit** を開きます。自分で組み立てる場合は [A02 冷却ファンを組み立てる](../tutorials/product-cooling-fan.md) を参照してください。
-2. **Start → Simulation** を選びます。組立が更新待ちなら **Assembly Design** で **Update** を実行してから切り替えます。同じ 3D 画面に **Simulation · Session only** ツリーが表示されます。
+2. **Start → Simulation** を選びます。組立が更新待ちなら **Assembly Design** で **Update** を実行してから切り替えます。同じ 3D 画面に **Simulation** ツリーが表示されます。
 3. **Insert → Mechanism Analysis → Kinematics…** を開きます。以降のコマンドはこのメニューか右側のツールバーから選べます。
 4. **Mechanism** を **New mechanism** にし、**Clear** を押します。**Impeller.1** だけにチェックを付けて **OK** を押します。
 
@@ -37,11 +37,43 @@
 2. **Calculation Settings…** を開き、**Start (s)** を `0`、**End (s)** を `0.5`、**Output interval (s)** を `0.01`、**Max. internal step (s)** を `0.005` にして **OK** を押します。出力間隔は数値を記録する間隔、内部刻みは計算を進める時間幅の上限です。
 3. **Check Mechanism** を押します。初期状態の診断で **Ready**、**Mechanism DOF 1**、**Remaining DOF 0** なら、回転の自由度が 1 つあり、指定した速度で運動が決まります。
 4. 診断を閉じ、**Run Kinematics** を押します。計算中は視点を変更できます。停止するときは進捗バーの **Stop** または **Esc** を押します。
-5. **Kinematics.1** が **Up to date** になったら、配下の **Results** をダブルクリックして **Calculation Summary** を開きます。
+5. **Kinematics.1** が **Up to date** になったら、ケースを選び、**Insert → Mechanism Analysis → Calculation Summary** を開きます。
 
 開始と終了を含めて **51 samples** です。羽根車の **ω (rad/s)** は約 **12.5664** です。毎秒 $120/60=2$ 回転、角速度は $4\pi$ rad/s なので、0.5 秒でちょうど 1 回転します。
 
 表は出力した時刻の中での**各剛体原点の最大値**を世界座標で示します。各列はベクトルの大きさで、値にポインターを合わせるとその時刻が分かります。羽根車の原点は軸上にあるため、回転中でも並進速度はほぼゼロです。羽根先の速さは下の Python 例で調べられます。
+
+## 3D で再生して同じ時刻の数値を読む
+
+[冷却ファンの例](#冷却ファンで試す) で、羽根車が半回転した瞬間を確認します。元のケース **Kinematics.1** は 120 rpm で 0.5 秒間回り、0.01 秒ごとに結果を記録しています。
+
+1. ツリーで **Kinematics.1 → Results · Up to date** をダブルクリックします。ケースを選んで **Insert → Mechanism Analysis → Playback…** からも開けます。右下のパネルは先頭の **0 s · 1 / 51** で一時停止しています。
+2. 倍率を **0.25×** にして **Play** を押すと、1 回転を 2 秒かけて見られます。**Repeat** で繰り返します。途中で止めて姿勢を見るには **Pause** を押します。
+3. スライダーを **0.25 s · 26 / 51** に合わせます。**◀** と **▶** で記録した時刻を 1 コマずつ戻したり進めたりできます。表示が混み合うときは **Values** で表を折りたたみます。
+4. パネル上部で **Joint · Joint.1** を選びます。**Rz (rad)** 行の **Δq** は約 **3.14159**、**v** は約 **12.5664 rad/s** です。最後のコマでは羽根車が元の姿勢に戻り、**Δq** は約 **6.28319** になります。
+5. **Body · Impeller.1** に切り替えます。**ω (rad/s)** は世界座標で表すため、軸が Y 方向なら Y 成分の大きさが約 **12.5664** です。符号はジョイントの局所 Z 軸の向きで決まります。各セルにポインターを合わせると、さらに細かい桁まで確認できます。
+6. **Stop** または **Esc** でパネルを閉じ、組立の確定姿勢に戻します。再生中の姿勢は Product に書き込まれません。
+
+| 表の対象 | 数値の意味 |
+|---|---|
+| Body・Marker | 剛体の原点または評価点の位置・開始時刻からの変位（mm）、速度、加速度、角速度、角加速度を世界座標で示します。姿勢はクォータニオンの X、Y、Z、W 順です。 |
+| Revolute・Prismatic・Cylindrical・Universal | ジョイントの局所座標で、値 **q**、開始時刻からの変化 **Δq**、速度 **v**、加速度 **a** を示します。直動は m、回転は rad が基準です。Universal の 2 行は各関節角の変化を表します。 |
+| Spherical・Free | 親側のジョイント座標系で相対姿勢、角速度、角加速度を示します。Free には相対位置とその変化、速度、加速度もあります。 |
+| Rigid | 自由度が 0 です。運動は Body または Marker で確認します。 |
+
+パネルで Marker や Joint を選ぶと、その時刻の局所座標軸がモデル上に表示されます。**Values** を折りたたむと座標軸も隠れます。
+
+再生倍率を変えても Drive や計算値は変わりません。再生中は経過時間に合わせてコマを飛ばすことがあります。各時刻の確認にはコマ送りを使ってください。速い回転が逆回転や静止に見える場合は **Output interval (s)** を小さくして再計算すると、より細かく動きを追えます。
+
+機構に含めなかった部品は静止し、非表示の部品はそのままです。再生中も視点を変えられます。隠れ線の破線は再生中だけ省略します。別のツリー項目の選択や表示スタイルの変更で再生を終了します。**Update Required** の場合は現在の設定と参照先を確認し、**Run Kinematics** で再計算してから再生してください。
+
+## 保存と再開
+
+1. **File → Save** を選びます。上の冷却ファンサンプルを初めて保存するときは、新しいフォルダ名を `Cooling` とします。そこに `Cooling.watSim` と `Cooling.watProduct`、`Parts` 内に各部品が保存されます。
+2. タブを閉じ、**File → Open** で `Cooling.watSim` を開きます。**Results** をダブルクリックし、再計算せずに羽根車の動きを確認できます。`Cooling.watProduct` だけを開くと **Assembly Design** から始まります。
+3. 駆動条件の違う設計案を元のファイルに上書きしたくない場合は **File → Save As…** を使います。組立と解析の両方に新しいファイル名を指定します。部品は元のファイルを共有します。部品も独立させる場合は [Save Management の Propagate Directory](files.md#参照先を切り替えるフォルダごと複製する) を使います。
+
+**参照する組立を移動した場合**は、解析を開いて **Insert → Mechanism Analysis → Relink Product…** で元の `.watProduct` を選び、再接続後に保存します。文書 ID が異なる組立には接続できません。再接続するまで前回の数値は **Calculation Summary** で確認できます。部品が見つからない場合は **Assembly Design** で参照を修復し、**Update** を押してください。
 
 ## ケースを複製して比較する
 
@@ -65,7 +97,7 @@
 
 **Start → Assembly Design** に戻っても、同じ Product タブを開いている間は機構が残ります。組立や元の Part を編集したら **Update** で確定し、再び **Simulation** に切り替えます。
 
-保存済みの Product を **Save As** で別の文書にすると、文書 ID が変わります。機構を使い続けるには、剛体の配置と形状に紐づく Marker を再指定してください。
+保存済みの Product と解析をまとめて複製するには [Save As](#保存と再開) を使います。複製先では同じ部品の別配置を区別し、対応する剛体と Marker を引き継ぎます。
 
 | 表示 | 対応 |
 |---|---|
@@ -75,6 +107,68 @@
 | **Inconsistent Constraint** | 表示されたずれを見て Assembly Design で配置を修正するか、Joint の両端を指定し直します。 |
 
 計算を停止した場合やエラーが起きた場合も、直前に成功した数値は残ります。**Previous successful run** と表示された値は現在の設定での計算結果とは限りません。
+
+## 回転数を Python Scripts で確かめ、Markdown に残す
+
+冷却ファンの例で、羽根車が 0.5 秒で何回転したかを計算します。**120 rpm は 1 秒に 2 回転**なので、回転角の変化を 1 回転分の角度で割ると `1.000` になるはずです。
+
+### 計算済みケースから角度を取り出す
+
+1. **Simulation** ツリーで **Kinematics.1** が **Up to date** になっていることを確認し、ケースを選びます。
+2. **Insert → Python Script** を選び、名前を `Fan rotation` にして **OK** を押します。
+3. **References → Add Reference…** で **Kinematics.1** の **case** を選びます。別名を `fan` にし、**Include Numerical Data** にチェックを入れます。
+4. 次のコードを入力します。ジョイント名を変更した場合は、計算時の名前に合わせて `Joint.1` を置き換えます。
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+result = wcad.refs["fan"].result
+angle = result.joint("Joint.1").angle
+turns = (angle - angle[0]) / (2 * np.pi)
+
+fig, ax = plt.subplots()
+ax.plot(result.time, turns)
+ax.set(xlabel="Time [s]", ylabel="Rotation [rev]")
+ax.grid(True)
+wcad.publish("Net rotation", turns[-1], "rev", key="turns")
+wcad.publish_figure(fig, name="rotation")
+```
+
+5. **Keep Results** をオンにし、**Run** で全文を実行します。貼り付けたコードは内容を確認してから **Run Once** を押します。
+6. **Output** でグラフが原点から右上がりの直線になり、**Values** で最終時刻の回転量が 1 回転になることを確認します。負の回転速度を入力すると回転量も負になります。
+
+**Insert Result…** では、計算時の剛体・マーカー・ジョイントを一覧から選ぶと、ID を使った式が挿入され、数値配列の読み込みが有効になります。**Include Numerical Data** はケースごとの設定です。チェックを外しても `result.samples` や `result.joints` などの概要は参照できます。
+
+| Python での指定 | 得られるデータ |
+|---|---|
+| `wcad.sim.studies`、`wcad.sim.active_study` | 解析ケースの一覧と現在のケース。特定ケースを追うときは別名で参照 |
+| `wcad.product` | 参照元 Product の組立情報。配置の座標は CAD と同じ mm |
+| `result.time` | 各出力時刻の配列（s） |
+| `result.body("Impeller.1")`、`result.marker("Marker.1")` | 各時刻の `position`、`displacement`（m）、`velocity`（m/s）、`acceleration`（m/s²）、`angular_velocity`（rad/s）、`angular_acceleration`（rad/s²）、`quaternion`（x, y, z, w）。既定は世界座標 |
+| `result.joint("Joint.1")` | 一般化座標 `q`、速度 `v`、加速度 `a`。回転ジョイントの `angle` は rad、直動ジョイントの `displacement` は m |
+
+### 回転量とグラフをレポートに引用する
+
+機構解析の画面では **Capture View** を使えません。ここでは **Keep Results** で保存したグラフを引用します。
+
+1. **Return to Document** で元の **Simulation** に戻り、**Insert → Markdown Document** を選びます。名前を `Fan report` にして **OK** を押します。
+2. **References…** の **Source** で **Fan rotation** を選び、**Alias** を `motion` にします。**Output** から **Net rotation** を選び、**Number format** を `.3f` にして **Insert** を押します。これでレポートに別名が登録されます。
+3. 本文を次のように整え、**Preview** で数値とグラフを確認します。
+
+```markdown
+## 羽根車の回転量
+
+計算終了時の回転量は {{ motion.values.turns:.3f }} 回転だった。
+
+{{ motion.figures.rotation }}
+```
+
+4. **Apply** で反映し、文書を保存します。次回は `.watSim` を開き、ツリーの **Python Output** と **Fan report** をそれぞれダブルクリックします。保存済みの出力はコードを再実行せずに確認できます。
+
+試しに **Drive** を 60 rpm に変えると、前の数値と図は残り、**Update Required** が付きます。**Run Kinematics** で解析し直し、**Fan rotation** を **Run** してからレポートを確認してください。回転量が `0.500` に変わります。設計条件の変更に対する考察は本文に追記してください。
+
+[Python Scripts の操作](python-scripts.md) · [Markdown の編集と HTML 出力](reports.md)
 
 ## 斜めの軸を毎分 120 回転させる
 

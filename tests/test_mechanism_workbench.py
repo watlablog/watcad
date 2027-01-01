@@ -4,6 +4,7 @@ import sys
 from time import monotonic
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtTest import QTest
@@ -38,6 +39,12 @@ class View(QWidget):
         super().__init__(parent)
         self.interactor = self
         self.hidden_planes = set()
+        self.camera = SimpleNamespace(position=(0., 0., 200.), focal_point=(0., 0., 0.),
+                                      up=(0., 1., 0.), parallel_scale=100.)
+        self.rotation_center = np.zeros(3)
+        self.region_bounds = self.data = None
+        self.hidden_lines = SimpleNamespace(paused=False, clear=noop)
+        self.renderer = SimpleNamespace(ComputeVisiblePropBounds=lambda: (0,)*6)
         self.render_window = SimpleNamespace(GetNumberOfLayers=lambda: 1, SetNumberOfLayers=noop)
 
     cancel_navigation = set_point_markers = set_view = set_render_style = dispose = select_many = redraw = fit = noop
@@ -207,3 +214,78 @@ def test_fan(window, monkeypatch):
     assert w.activate_document(ws.key)
     assert w.active_motion is tab and session.studies[uid].last_result is result
     assert before == doc and not ws.history.undo_stack
+
+
+def _wait_files(w):
+    until = monotonic() + 15
+    while w.files.active and monotonic() < until:
+        w.files.poll()
+        QTest.qWait(5)
+    assert not w.files.active, w.statusBar().currentMessage()
+
+
+def test_sample_save_open_playback_and_relink(window, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+
+    w = window
+    w.kernel.read_components = lambda paths, known, done: done(
+        ReadComponents(paths, known).run(MeasureCache()), None)
+    w.benches.actions["Simulation"].trigger()
+    tab = w.active_motion
+    rotor = next(o for o in tab.source.occurrences.values() if o.name.startswith("Impeller"))
+    model = tab.source.model(instance_ids=[rotor.instance_id])
+    spin = model.revolute("Spin", model.ground, rotor.name)
+    uid = tab.session.add_study(model).id
+    with tab.session.edit_study(uid) as draft:
+        draft.drive(spin, rz=60)
+        draft.time(end_s=.25, output_step_s=.05)
+    tab.session.solve(uid)
+    tab.refresh(("results", uid, uid))
+    assert tab.ws.dirty and tab.ws.active_info.dirty
+    folder = tmp_path / "Cooling"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(folder), ""))
+    w.files.save()
+    _wait_files(w)
+    path = folder / "Cooling.watSim"
+    product = folder / "Cooling.watProduct"
+    assert tab.doc.path == path, w.statusBar().currentMessage()
+    assert not tab.ws.dirty and tab.session.status(uid) == "Up to date"
+    assert w.files.close_document(w.active_key)
+    w.files.open_paths([path])
+    _wait_files(w)
+    assert w.active_motion and w.active_motion.session.status(uid) == "Up to date"
+    assert w.active_motion.ws.history.session.path == product
+    tab = w.active_motion
+    w.benches.motion.actions["playback"].trigger()
+    assert tab.playback.active
+    tab.playback.slider.setValue(3)
+    assert tab.playback.index == 3
+    w.benches.motion.actions["playback"].trigger()
+    assert not tab.playback.active
+    row = tab.tree.rows["results", uid, uid]
+    tab.tree.setCurrentItem(row)
+    tab.tree.itemDoubleClicked.emit(row, 0)
+    assert tab.playback.active
+    w.escape()
+    assert not tab.playback.active and not tab.ws.dirty
+    w.benches.actions["Assembly Design"].trigger()
+    assert not w.active_motion
+    w.files.open_paths([path])
+    _wait_files(w)
+    assert w.active_motion is tab and len(w.documents) == 1
+    assert w.files.close_document(w.active_key)
+    moved = product.rename(folder / "Moved.watProduct")
+    w.files.open_paths([path])
+    _wait_files(w)
+    tab = w.active_motion
+    assert tab.missing and tab.can("results") and not tab.can("compute") and not tab.can("playback")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **kw: (str(moved), ""))
+    w.benches.motion.actions["product_link"].trigger()
+    _wait_files(w)
+    assert len(w.documents) == 1
+    assert not w.active_motion.missing and w.active_motion.session.status(uid) == "Up to date"
+    assert w.active_motion.doc.dirty
+    w.files.save()
+    _wait_files(w)
+    from watcad.sim.pair import open_sim
+    assert open_sim(path)[1] == moved and not w.active_motion.doc.dirty

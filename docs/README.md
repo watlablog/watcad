@@ -90,6 +90,7 @@
 | 章 | 目的 |
 |---|---|
 | 30　<img src="assets/icons/assembly-product.png" alt="Assembly Design" width="26"> <img src="assets/icons/assembly-fix.png" alt="Fix" width="26"> [Assembly Design](manual/assembly.md) | 4 穴プレートにボルトを 4 本取り付ける。組立の階層を作り、拘束と参照を更新して保存する |
+| 開発版　[機構解析 Kinematics](manual/kinematics.md) | 冷却ファンの回転を計算して 3D で再生する。`.watSim` に保存し、Python Scripts で求めた回転量とグラフを Markdown に残す |
 
 ## 部品の変形と応力を調べる
 
@@ -126,8 +127,6 @@
 - [MD01　Python の結果を使って梁の高さを選び、根拠を HTML で共有する](tutorials/cantilever-report.md)
 
 ## 関連資料
-
-- [開発版で冷却ファンの運動を計算する（Product・Python・CLI）](manual/kinematics.md)
 
 - [WATCAD の構想](vision.md)
 - [ファイル構成と参照関係](file-structure.md)

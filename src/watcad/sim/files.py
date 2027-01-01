@@ -1,4 +1,4 @@
-"""File-menu integration for one-way Simulation → Part links."""
+"""File-menu integration for one-way Simulation → Part or Product links."""
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
@@ -48,6 +48,10 @@ def open_analysis(files, path, next_file, errors):
             fail(error)
             return
         doc, source = pair
+        if getattr(doc, "is_motion", False):
+            from .mechanism.files import open_motion
+            open_motion(files, doc, source, next_file, fail)
+            return
         sample_part = samples.bundled(source)
         if bundled and not sample_part:
             fail("The sample must reference a bundled Part.")

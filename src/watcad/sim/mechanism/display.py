@@ -120,11 +120,12 @@ class FrameOverlay(QWidget):
         self.hide()
 
     def show_frames(self, model, marker_ids=()):
-        self.frames = []
-        for uid in dict.fromkeys(marker_ids):
-            marker = model.markers[uid]
-            t = model.bodies[marker.body_id].pose @ marker.pose
-            self.frames.append((t[:3, 3] * 1000, t[:3, :3]))
+        markers = (model.markers[uid] for uid in dict.fromkeys(marker_ids))
+        self.show_poses(model.bodies[m.body_id].pose @ m.pose for m in markers)
+
+    def show_poses(self, poses):
+        """Draw setup or sampled world frames (SI) without editing the mechanism."""
+        self.frames = [(t[:3, 3] * 1000, t[:3, :3]) for t in poses]
         self.setVisible(bool(self.frames))
         self.update()
 

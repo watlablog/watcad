@@ -119,6 +119,28 @@ def redirect_product(doc, links, children=None):
     return routes
 
 
+def _motion_source(plan, root, staged):
+    """Resolve one generation from the save graph without changing live catalogs.
+
+    Staged filenames need not exist yet. Only follow a staged ID on a path
+    explicitly redirected by the plan, including nested external Products.
+    """
+    from .productlinks import Catalog
+    from .sim.mechanism.product import ProductSource
+
+    catalog = Catalog()
+    for key in plan.graph.order([root]):
+        item = plan.entries[key]
+        if item.discarded:
+            raise ValueError(f"Reopen {item.name} and Update the Product before saving the analysis.")
+        catalog.register(Reference.capture(item.source))
+        if key in staged:
+            catalog.register(Reference.capture(staged[key].history))
+    h = staged[root].history if root in staged else plan.entries[root].source
+    product = h.draft()
+    return ProductSource(product, catalog.resolve(product, h.session.document_id), h.session.document_id)
+
+
 def _prepare(plan, key, temp, prepared):
     item = plan.entries[key]
     path = plan.destination(key)
@@ -132,6 +154,16 @@ def _prepare(plan, key, temp, prepared):
         history = source.source
         if child in links:
             history = prepared[child].history
+        if getattr(item.source, "is_motion", False):
+            current = _motion_source(plan, child, prepared if child in links else {})
+            changed = child in links and (child[0] != current.document_id or prepared[child].routes)
+            previous = _motion_source(plan, child, {}) if changed else None
+            doc = item.source.staged(source.source, history, current, previous,
+                                     (item.view or {}).get("camera"),
+                                     occurrences=prepared[child].routes if changed else None)
+            uid = item.source.document_id if item.path == path else str(uuid4())
+            stamp = pair.stage_sim(temp, doc, history.session.path, doc.source, uid)
+            return Prepared(path, stamp, doc.source, links, doc, tuple(doc.session.errors.values()))
         # Update a detached definition so Cancel / failed writes do not clear
         # diagnostics or modify the user's current reference and view.
         doc = copy(item.source)

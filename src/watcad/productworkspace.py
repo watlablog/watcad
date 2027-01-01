@@ -77,6 +77,8 @@ class ProductWorkspace(DocumentWorkspace):
         view.context_clicked.connect(self._active(self.context_menu))
 
     def suspend(self):
+        if self.motion:
+            self.motion.playback.close()
         self.viewport.cancel_navigation()
         self.clear()
         self.selection_text = self.window.selection_label.text()
@@ -126,14 +128,18 @@ class ProductWorkspace(DocumentWorkspace):
             bar.display(None)
 
     def activated(self):
+        if self.active_motion:
+            self.motion.playback.close()
         self.catalog.watch(self.window.documents.values())
         current = self.catalog.resolve(self.history.document, self.history.session.document_id,
                                        latest=self._repair)
         self.stale = current.stale
-        if current.errors != self.resolved.errors:
+        if current.errors != self.resolved.errors or (self.motion and current.labels != self.resolved.labels):
             self.errors = {}
             self.refresh()
         else:
+            if self.motion and not current.stale:
+                self.resolved = current
             selected = self.tree.order.copy()
             self.tree.rebuild()
             if selected:
@@ -278,6 +284,8 @@ class ProductWorkspace(DocumentWorkspace):
             view.render()
 
     def _hover_at(self, x, y):
+        if self.active_motion and (self.motion.playback.active or self.motion.source is None):
+            return
         view = self.viewport
         hit = view.pick(x, y)
         if hit == self._hover:

@@ -261,7 +261,7 @@ class _Placed:
                     local_inertia_kg_mm2=_array(rotation.T @ self.tensor @ rotation))
 
 
-def product_records(history, catalog=None):
+def product_records(history, catalog=None, *, resolved=None):
     """Resolve the applied assembly. Count every placement, including hidden ones."""
     from ..assembly import matrix
     from ..productlinks import Catalog
@@ -269,10 +269,11 @@ def product_records(history, catalog=None):
     doc = history.document
     # resolve() may normalize paths on the root's nodes. Copy those dictionaries,
     # not scripts, saved output, constraints or the full component histories.
-    if catalog is None:
-        catalog = Catalog()
-    model = replace(doc, nodes=[n.copy() for n in doc.nodes])
-    resolved = catalog.resolve(model, history.session.document_id)
+    if resolved is None:
+        if catalog is None:
+            catalog = Catalog()
+        model = replace(doc, nodes=[n.copy() for n in doc.nodes])
+        resolved = catalog.resolve(model, history.session.document_id)
     root = dict(name=doc.name, kind="Product", children=[], occurrences=[], pending=doc.pending,
                 stale=bool(resolved.stale), resolved=not resolved.errors)
     records = {"product": root}

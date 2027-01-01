@@ -9,7 +9,8 @@ from .dialogs import CouplingDialog, DriveDialog, JointDialog, MarkerDialog, Set
 from .display import FrameOverlay, SolveTask, SummaryDialog, diagnostic_text, summary_text
 from .model import DOFS
 from .product import ProductSource
-from .session import MechanismSession
+from .document import MotionDocument
+from .playback import MotionPlayback
 from .setup import BodiesDialog, KinematicsDialog
 from .tree import MODEL_FIELDS, MODEL_ROWS, MotionTree
 
@@ -50,23 +51,33 @@ def _shared_choice(parent, model, study):
 
 
 class MotionTab(QObject):
-    def __init__(self, workspace, source):
+    def __init__(self, workspace, source, doc=None):
         super().__init__(workspace)
         self.ws, self.w = workspace, workspace.window
         self.source = source
-        self.session = MechanismSession(source)
+        self.doc = doc or MotionDocument.create(workspace.history, source)
+        self.missing_path = None
         self.active = False
         self.queue = self.progress = self.picked = None
         self.tree = MotionTree(self)
         self.overlay = FrameOverlay(workspace.viewport)
+        self.playback = MotionPlayback(self)
 
     @property
-    def has_data(self):
-        return self.session.dirty
+    def session(self):
+        return self.doc.session
+
+    @property
+    def name(self):
+        return self.doc.path.name if self.doc.path else self.ws.history.document.name + ".watSim"
+
+    @property
+    def missing(self):
+        return self.doc.missing
 
     def enter(self, source):
         ws = self.ws
-        self.session.refresh(source)
+        self.doc.bind(source)
         self.source = source
         ws.clear()
         ws.viewport.cancel_navigation()
@@ -78,23 +89,30 @@ class MotionTab(QObject):
         self.active = True
         self.tree.setVisible(self.w.settings.tree_visible)
         self.refresh()
-        if original and original.get("kind") != "node":
+        if source and original and original.get("kind") != "node":
             self.pick(original)
 
     def revalidate(self):
         # Another CAD tab may have changed while this tab was suspended.
+        self.playback.close()
+        if self.missing:
+            self.refresh()
+            return
         try:
             self.source = ProductSource.from_workspace(self.ws)
-            self.session.refresh(self.source)
+            self.doc.bind(self.source)
         except ValueError as exc:
-            self.leave()
+            self.source = None
+            self.doc.bind(None)
+            self.refresh()
             self.ws.error(exc)
             return
         self.refresh()
 
     def leave(self):
-        if not self.active or self.queue:
+        if not self.active or self.queue or self.missing:
             return
+        self.playback.close()
         ws = self.ws
         self.active = False
         self.picked = None
@@ -107,10 +125,12 @@ class MotionTab(QObject):
         ws.layout_tree()
         ws.update_work_label()
         ws._report()
+        self.w.update_title()
         self.w._set_busy(self.w.busy)
         self.w._prompt()
 
     def dispose(self):
+        self.playback.dispose()
         self.tree.deleteLater()
         self.overlay.deleteLater()
 
@@ -120,22 +140,31 @@ class MotionTab(QObject):
         self.tree.setGeometry(10, 12, max(1, min(425, int(view.width() * .43))), max(1, view.height()-24))
         self.tree.raise_()
         self.tree.schedule_mask()
+        self.playback.layout()
         if self.progress:
             self.progress.place()
 
     def prompt(self):
+        if self.playback.active:
+            return "Use the slider or arrows to inspect samples. Stop or Esc restores the assembly."
+        if self.missing:
+            return "Use Relink Product to reconnect the original assembly."
+        if self.source is None:
+            return "Check the component links and Update in Assembly Design."
         if not self.session.studies:
-            return "Choose Insert > Mechanism Analysis > Kinematics to start a temporary study."
+            return "Choose Insert > Mechanism Analysis > Kinematics to start a study."
         if self.picked:
             return "Create a joint or marker from this selection. Esc clears the selection."
         return "Select a face, axis or point. Check Mechanism before Run Kinematics."
 
     def refresh(self, focus=None):
+        self.playback.close()
         self.picked = None
         self.w.rebuild_warning.display(None)
         self.tree.rebuild(focus)
         self.layout()
         self.selection_changed()
+        self.w.update_title()
         self.w._set_busy(bool(self.queue) or self.w.files.active)
         self.w._prompt()
 
@@ -150,6 +179,7 @@ class MotionTab(QObject):
     def selection_changed(self):
         if not self.active or self.queue:
             return
+        self.playback.close()
         kind, uid, owner = self.tree.key()
         session = self.session
         # Keep a preselection for re-binding a marker/joint from the tree.
@@ -160,7 +190,7 @@ class MotionTab(QObject):
             self.tree.sync_active()
         model = self._model()
         active = session.active
-        self.w.work_object.setText((active.name if active else "Kinematics") + "  ·  Session only")
+        self.w.work_object.setText(active.name if active else "Kinematics")
         self.w.selection_label.setText("No selection")
         markers, targets = [], []
         if kind == "instance":
@@ -174,24 +204,29 @@ class MotionTab(QObject):
             bodies = [model.bodies[uid]] if kind == "body" else []
             bodies.extend(model.bodies[model.markers[mid].body_id] for mid in markers)
             for body in bodies:
-                occurrence = self.source.occurrences.get(body.instance_id)
+                occurrence = self.source and self.source.occurrences.get(body.instance_id)
                 if occurrence:
                     targets.append(occurrence.target)
             problem = session.errors.get(model.id)
             if problem:
                 self.ws.error(problem)
-        self.overlay.show_frames(model, markers)
+        if self.source:
+            self.overlay.show_frames(model, markers)
+        else:
+            self.overlay.hide()
+            self.ws.error(self.prompt())
         if self.picked:
             self.w.selection_label.setText(self._pick_label())
             targets = [self.picked.target]
         self.ws.scene.select(self.ws.viewport, targets)
+        self.w.body_commands.refresh()
         self.w.benches.motion.refresh()
 
     def _pick_label(self):
         return self.source.occurrences[self.picked.instance_id].name + " · " + self.picked.kind.title()
 
     def pick(self, target):
-        if self.queue:
+        if self.queue or self.playback.active or not self.source:
             return
         self.picked = None
         self.w.rebuild_warning.display(None)
@@ -208,6 +243,8 @@ class MotionTab(QObject):
         self.w._prompt()
 
     def context_menu(self, x, y):
+        if self.playback.active or not self.source:
+            return
         self.pick(self.ws.scene.hit(self.ws.viewport, x, y))
         menu = QMenu(self.ws.viewport)
         other = menu.addMenu("Other Selection…")
@@ -230,6 +267,10 @@ class MotionTab(QObject):
     def escape(self):
         if self.queue:
             self.queue.stop()
+        elif self.playback.active:
+            self.playback.close()
+            self.selection_changed()
+            self.w._prompt()
         elif not self.w.busy:
             self.pick(None)
 
@@ -237,6 +278,17 @@ class MotionTab(QObject):
         kind, uid, _ = self.tree.key()
         session, model = self.session, self._model()
         case = session.active
+        if action == "product_link":
+            return self.missing
+        if action == "playback":
+            return bool(self.source and case and case.model is model and session.status(case) == "Up to date")
+        if action in ("edit", "delete") and self.tree.is_script():
+            return action == "edit" or not self.missing and kind not in ("script_output", "captures")
+        if action == "edit" and kind == "results":
+            return bool(case and case.last_result is not None)
+        if self.source is None:
+            return bool(case and case.last_result is not None and
+                        (action == "results" or action == "edit" and kind == "results"))
         if action == "case":
             return True
         if action == "undo":
@@ -271,7 +323,10 @@ class MotionTab(QObject):
     def command(self, action):
         if not self.active or self.w.active_motion is not self or not self.w.can_switch() or not self.can(action):
             return
+        if action == "playback" and self.playback.active:
+            return self.escape()
         try:
+            self.playback.close()
             self._dispatch(action)
         except ValueError as exc:
             self.ws.error(exc)
@@ -280,12 +335,23 @@ class MotionTab(QObject):
         session, case = self.session, self.session.active
         kind, uid, owner = self.tree.key()
         if action in ("undo", "redo"):
+            if self.w.scripts.history_step(action == "redo"):
+                return
             if (session.undo if action == "undo" else session.redo)():
                 # A previously selected case may still exist after undoing
                 # a deletion or redoing a duplicate. Restore the active case.
                 active = session.active_id
                 self.refresh(("case", active, active) if active and owner in session.studies
                              and owner != active else None)
+        elif action == "product_link":
+            from .files import relink
+            relink(self)
+        elif action in ("edit", "delete") and self.tree.is_script():
+            self.tree.script_command(action)
+        elif action == "playback" or (action == "edit" and kind == "results" and self.can("playback")):
+            self.ws.clear()
+            self.playback.open()
+            self.w._prompt()
         elif action == "case":
             with _dialog(KinematicsDialog(self.w, self.source, session)) as dlg:
                 if dlg:

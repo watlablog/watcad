@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from weakref import WeakSet, ref
 
+from ...pyscript.library import ScriptLibrary
+from ...reports.library import Library as ReportLibrary
 from .cases import KinematicsStudy
 from .model import MechanismModel, MissingReferenceError, _find
 
@@ -41,16 +43,19 @@ class _Definitions:
     studies: dict = field(default_factory=dict)
     links: dict = field(default_factory=dict)
     active_id: str | None = None
+    scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
+    reports: ReportLibrary = field(default_factory=ReportLibrary)
 
     def clone(self):
         models = {k: _model(m) for k, m in self.models.items()}
         studies = {k: _study(s, models[s.mechanism_id]) for k, s in self.studies.items()}
-        return _Definitions(models, studies, {k: dict(v) for k, v in self.links.items()}, self.active_id)
+        return _Definitions(models, studies, {k: dict(v) for k, v in self.links.items()}, self.active_id,
+                            self.scripts.copy(), self.reports.copy())
 
     def key(self):
         # Selection is a view property, not a document edit.
         return ([(m.id, m.version) for m in self.models.values()],
-                [(s.id, s.version) for s in self.studies.values()], self.links)
+                [(s.id, s.version) for s in self.studies.values()], self.links, self.scripts, self.reports)
 
     def validate(self):
         for records in (self.models, self.studies):
@@ -97,7 +102,22 @@ class MechanismSession:
         self._results, self._pending = {}, {}
         self._errors = {}
         self._source = source
+        self._requires_source = source is not None
+        self._offline_signatures = {}
         self._editing = None
+        self.mark_saved()
+
+    @property
+    def source(self):
+        return self._source
+
+    @property
+    def scripts(self):
+        return self._state.scripts
+
+    @property
+    def reports(self):
+        return self._state.reports
 
     @property
     def models(self):
@@ -117,7 +137,41 @@ class MechanismSession:
 
     @property
     def dirty(self):
-        return bool(self.models)  # Session definitions are in memory until Phase 3.
+        return self._save_key() != self._saved
+
+    def _signatures(self):
+        ids = {b.instance_id for m in self.models.values() for b in m.bodies.values()
+               if b.instance_id is not None}
+        if self._source is None:
+            return {k: v for k, v in self._offline_signatures.items() if k in ids}
+        return {uid: self._source.occurrences[uid].signature for uid in ids if uid in self._source.occurrences}
+
+    def _save_key(self):
+        # Keep only a small receipt for a saved solution, never a second set
+        # of time histories. Undoing an insertion can restore a clean session.
+        results = {uid: (result.provenance["created"] if result is not None else None, key, error, failed)
+                   for uid, (result, key, error, failed) in self._results.items() if uid in self.studies}
+        return self._state.key(), self._signatures(), results
+
+    def mark_saved(self):
+        state, signatures, results = self._save_key()
+        self._saved = ((*state[:3], self.scripts.copy(), self.reports.copy()), signatures, results)
+
+    def detached(self):
+        """Independent save draft, with history but without pending jobs."""
+        other = copy(self)
+        other._state = self._state.clone()
+        other._undo = [state.clone() for state in self._undo]
+        other._redo = [state.clone() for state in self._redo]
+        other._results = self._results.copy()
+        other._errors = self._errors.copy()
+        other._offline_signatures = self._offline_signatures.copy()
+        other._pending = {}
+        other._editing = None
+        for case in other.studies.values():
+            if case.id in other._results:
+                other._attach(case)
+        return other
 
     @property
     def can_undo(self):
@@ -150,6 +204,9 @@ class MechanismSession:
         draft = self._editing = self._state.clone()
         try:
             yield draft
+            if draft.scripts or draft.reports:
+                from .document import reconcile
+                reconcile(draft)
             draft.validate()
             if self._state.key() != draft.key():
                 # Do not leave a mutable draft in the live state or history.
@@ -184,10 +241,13 @@ class MechanismSession:
 
     def duplicate_study(self, study, name=None):
         with self._edit() as draft:
-            other = _find(draft.studies, study).duplicate(
-                _next(draft.studies, "Kinematics") if name is None else name)
+            original = _find(draft.studies, study)
+            other = original.duplicate(_next(draft.studies, "Kinematics") if name is None else name)
             draft.studies[other.id] = other
             draft.active_id = other.id
+            if draft.scripts or draft.reports:
+                from .document import reconcile
+                reconcile(draft, (original.id, other.id))
         return self.active
 
     def delete_model(self, model):
@@ -259,9 +319,11 @@ class MechanismSession:
 
     def refresh(self, source):
         """Re-resolve all links on a new confirmed Product, retaining failed definitions."""
-        if self._source is None or source.signature != self._source.signature:
+        if self._source is None or source is None or source.signature != self._source.signature:
             if self._editing is not None:
                 raise ValueError("The Product changed. Review the edit again.")
+            self._offline_signatures = self._signatures()
+            self._requires_source |= source is not None
             self._source = source
             self._activate(self._state.clone())
         else:
@@ -279,6 +341,8 @@ class MechanismSession:
                     self._source.refresh(model, state.links[model.id])
                 except ValueError as exc:
                     errors[model.id] = str(exc)
+        elif self._requires_source:
+            errors = dict.fromkeys(state.models, "Relink the reference Product before running this mechanism.")
         self._state, self._errors = state, errors
         for case in self.studies.values():
             if case.id in self._results:
@@ -345,6 +409,11 @@ class MechanismSession:
             self._results[job.id] = (case.last_result, self._results.get(job.id, (None, None))[1],
                                      job.last_error, key)
         elif job.status == "Up to date":
+            origin = job.last_result.provenance
+            if (origin["case_version"], origin["mechanism_version"]) != (job.version, job.model.version):
+                # Even a rename between solve and publication would make the
+                # retained input snapshot disagree with the recorded version.
+                return False
             self._results[job.id] = (job.last_result, key, None, None)
         else:
             return False

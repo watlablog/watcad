@@ -59,7 +59,7 @@ class Workbenches:
         document = w.manager.active_document
         motion = bool(w.active_motion)
         product = isinstance(document, ProductHistory) and not motion
-        simulation = document is not None and document is not w.history
+        simulation = not motion and document is not None and document is not w.history
         report = w.reports.active_editor is not None
         scripting = report or w.scripts.active_editor is not None
         active = ("Markdown" if report else "Python Script" if scripting else "Simulation" if simulation or motion
@@ -71,15 +71,16 @@ class Workbenches:
             for action in self.insert.actions():
                 self.insert.removeAction(action)
             self.insert.menuAction().setVisible(not scripting)
-            if motion:
+            if motion and not scripting:
                 self.insert.addAction(self.motion.menu.menuAction())
             elif not scripting:
                 self.insert.addActions([self.add_child, self.insert_component] if product
                                        else w.simulation_tools.insert if simulation else self.part_actions)
+            if not scripting:
                 self.insert.addActions(w.reports.actions)
                 self.insert.addActions(w.scripts.actions)
             w.simulation_tools.set_visible(bool(simulation))
-            self.motion.toolbar.setVisible(motion)
+            self.motion.toolbar.setVisible(motion and not scripting)
             w.part_toolbar.setVisible(part)
             w.appearance.toolbar.setVisible(part)
             w.assembly.set_active(product)
@@ -98,7 +99,7 @@ class Workbenches:
             action.setEnabled(w.can_switch())
         self.button.setEnabled(w.can_switch())
         for action in (*w.reports.actions, *w.scripts.actions):
-            action.setEnabled(not motion and w.scripts.can_edit())
+            action.setEnabled(w.scripts.can_edit())
         for action in (self.add_child, self.insert_component):
             action.setEnabled(product and w.can_switch())
 
@@ -111,6 +112,9 @@ class Workbenches:
             self.set_active()
             return
         if w.active_motion:
+            if w.active_motion.missing:
+                w.active_motion.ws.error(w.active_motion.prompt())
+                return
             w.active_motion.leave()
             if kind == "Assembly Design":
                 return

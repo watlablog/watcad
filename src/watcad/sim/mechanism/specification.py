@@ -1,7 +1,7 @@
 """Declarative SI inputs for review by Python/AI clients. No execution or live edits.
 
 References are IDs, never display names. This is an exchange format for a
-single draft study, independent of the future multi-study document format.
+single draft study, independent of the multi-study document format.
 """
 from uuid import UUID
 
@@ -26,9 +26,8 @@ def _identity(item):
     return dict(id=item.id, name=item.name)
 
 
-def study_spec(case):
-    model = case.model
-    definition = dict(
+def model_spec(model):
+    return dict(
         **_identity(model), version=model.version, ground_id=model.ground.id,
         bodies=[dict(**_identity(b), pose=b.pose.tolist(), instance_id=b.instance_id,
                      mass_kg=b.mass_kg, center_m=None if b.center_m is None else list(b.center_m),
@@ -41,14 +40,20 @@ def study_spec(case):
                         parameters=dict(zip(COUPLING_PARAMETERS[c.kind], c.parameters)))
                    for c in model.couplings.values()],
     )
-    study = dict(
-        **_identity(case), version=case.version, mechanism_id=model.id,
+
+
+def case_spec(case):
+    return dict(
+        **_identity(case), version=case.version, mechanism_id=case.model.id,
         start_s=case.start_s, end_s=case.end_s, output_step_s=case.output_step_s,
         max_step_s=case.max_step_s,
         drives=[dict(**_identity(d), joint_id=d.joint_id, enabled=d.enabled,
                      law="constant_velocity", rates=dict(d.law.components)) for d in case.drives.values()],
     )
-    return dict(schema=1, kind="kinematics", units="SI", mechanism=definition, case=study)
+
+
+def study_spec(case):
+    return dict(schema=1, kind="kinematics", units="SI", mechanism=model_spec(case.model), case=case_spec(case))
 
 
 def _fields(record, expected):
@@ -95,8 +100,12 @@ def validate_spec(spec):
             or spec["kind"] != "kinematics" or spec["units"] != "SI"):
         raise ValueError("Expected a version 1 kinematics specification in SI units.")
     seen = set()
-    definition, = _records([spec["mechanism"]], ("version", "ground_id", "bodies", "markers",
-                                                  "joints", "couplings"), seen)
+    model = _read_model(spec["mechanism"], seen)
+    return _read_case(spec["case"], model, seen)
+
+
+def _read_model(record, seen):
+    definition, = _records([record], ("version", "ground_id", "bodies", "markers", "joints", "couplings"), seen)
     model = MechanismModel(definition["name"])
     bodies = []
     for b in _records(definition["bodies"], ("pose", "instance_id", "mass_kg", "center_m", "inertia_kg_m2"), seen):
@@ -129,9 +138,12 @@ def validate_spec(spec):
     model._apply(dict(id=definition["id"], version=_uuid(definition["version"]),
                       _ground=ground.id, bodies=bodies, markers=markers,
                       joints=joints, couplings=_updated({}, *couplings)))
+    return model
 
+
+def _read_case(record, model, seen):
     times = ("start_s", "end_s", "output_step_s", "max_step_s")
-    data, = _records([spec["case"]], ("version", "mechanism_id", *times, "drives"), seen)
+    data, = _records([record], ("version", "mechanism_id", *times, "drives"), seen)
     if data["mechanism_id"] != model.id:
         raise ValueError("The case must refer to this mechanism.")
     case = KinematicsStudy(model, data["name"])

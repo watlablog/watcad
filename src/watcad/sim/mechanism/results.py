@@ -168,6 +168,14 @@ class KinematicsResult:
         """Definitions as solved, even if the live mechanism has since changed."""
         return tuple(self._bodies.values())
 
+    @property
+    def joints(self):
+        return tuple(self._joints.values())
+
+    @property
+    def markers(self):
+        return tuple(self._markers.values())
+
     def body(self, name):
         return self._motion[_find(self._bodies, name).id]
 

@@ -1,4 +1,4 @@
-"""Single-file .watSim v6, with support for reading v1–v5 definitions and arrays.
+"""Single-file .watSim storage. Part statics v1–v6 and Product kinematics v7.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -59,7 +59,10 @@ _SCHEMA = (
 )
 _SCHEMAS = {1: _SCHEMA, 2: _SCHEMA, 3: _SCHEMA,
             4: _SCHEMA + library.LEGACY_SCHEMA, 5: _SCHEMA + library.SCHEMA,
-            6: _SCHEMA + library.SCHEMA + reports.SCHEMA}
+            6: _SCHEMA + library.SCHEMA + reports.SCHEMA,
+            7: (_SCHEMA[0], _SCHEMA[-1],
+                "CREATE TABLE motion (id INTEGER PRIMARY KEY CHECK(id=1), "
+                "manifest TEXT NOT NULL, digest TEXT NOT NULL) STRICT") + library.SCHEMA + reports.SCHEMA}
 
 
 @contextmanager
@@ -237,6 +240,10 @@ def _check_camera(view):
 def write_sim(path, doc, part_path, source, document_id):
     """Write only to the caller's fresh staging path. Publishing is a paired operation."""
     path, part_path = Path(path).absolute(), Path(part_path).absolute()
+    if getattr(doc, "is_motion", False):
+        with _errors(), closing(_create(path, 7)) as db, db:
+            _write_motion(db, path, doc, part_path, source, document_id)
+        return
     script_version = _VERSION if doc.reports else 5 if doc.scripts.extended else 4 if doc.scripts else None
     with _errors(), closing(_create(path, script_version)) as db, db:
         UUID(document_id)
@@ -283,6 +290,68 @@ def write_sim(path, doc, part_path, source, document_id):
                        (uid, key, _encode(result.study), _encode(result.metrics), result.log, manifest))
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise StorageError("Simulation database integrity check failed.")
+
+
+def _write_motion(db, path, doc, product, source, uid):
+    from .mechanism.codec import encode
+    from .mechanism.document import validate_source
+    UUID(uid)
+    validate_source(source)
+    if (product.suffix.lower() != ".watproduct" or source != doc.source
+            or uid == source["document_id"] or doc.session.source is None
+            or doc.session.source.document_id != source["document_id"]):
+        raise StorageError("Invalid Product link in the simulation.")
+    _check_camera(doc.view)
+    db.execute("PRAGMA user_version=7")
+    definitions, arrays = encode(doc.session)
+    data = _encode(dict(analysis="kinematics", source=source, view=doc.view, session=definitions))
+    if len(data.encode()) > _MAX_TEXT:
+        raise StorageError("Kinematics definitions exceed the supported size.")
+    relative = Path(os.path.relpath(product, path.parent)).as_posix()
+    db.execute("INSERT INTO document VALUES (1,'Sim',?,?,?,?,?)",
+               (uid, str(uuid4()), relative, data, "{}"))
+    manifest = _store(db, "motion", arrays, set(arrays))
+    db.execute("INSERT INTO motion VALUES (1,?,?)", (manifest, sha256((data + manifest).encode()).hexdigest()))
+    library.write(db, doc.scripts)
+    reports.check_space(path, doc.reports)
+    reports.write(db, doc.reports)
+    if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
+        raise StorageError("Simulation database integrity check failed.")
+
+
+def _read_motion(db, path):
+    from .mechanism.codec import decode
+    from .mechanism.document import MotionDocument
+    (_, kind, uid, revision, relative, data, errors), = db.execute("SELECT * FROM document")
+    UUID(uid)
+    UUID(revision)
+    (_, manifest, digest), = db.execute("SELECT * FROM motion")
+    if (kind != "Sim" or errors != "{}" or "\0" in relative or Path(relative).is_absolute()
+            or Path(relative).suffix.lower() != ".watproduct"
+            or sha256((data + manifest).encode()).hexdigest() != digest):
+        raise StorageError("Invalid kinematics data or external Product link.")
+    info, fields = _decode(data), _decode(manifest)
+    if (set(info) != {"analysis", "source", "view", "session"} or info["analysis"] != "kinematics"
+            or info["session"]["product"] is not True or uid == info["source"]["document_id"]
+            or not isinstance(info["view"], dict)
+            or not isinstance(fields, dict)):
+        raise StorageError("Invalid kinematics document.")
+    _check_camera(info["view"])
+    _check_manifest(fields, set(fields))
+    if (any(d[0] != "<f8" for d in fields.values())
+            or db.execute("SELECT count(*) FROM chunks").fetchone()[0]
+            != sum((prod(d[1])*8 + _CHUNK - 1)//_CHUNK for d in fields.values())):
+        raise StorageError("Unexpected kinematics array data.")
+    arrays = {k: _unpack(db, "motion", k, d) for k, d in fields.items()}
+    session = decode(info["session"], arrays)
+    doc = MotionDocument(info["source"], session)
+    doc.path, doc.document_id, doc.save_revision = path, uid, revision
+    doc.view = info["view"]
+    session._state.scripts, session._state.reports = library.read(db), reports.read(db)
+    doc.scripts.validate(library.owners(doc))
+    doc.reports.validate(library.owners(doc))
+    doc.mark_saved()
+    return doc, Path(os.path.abspath(path.parent / relative))
 
 
 def _create(path, script_version):
@@ -332,6 +401,9 @@ def read_sim(path, *, snapshot=True):
             schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(expected) + 1)
             if len(schema) != len(expected) or {sql for sql, in schema} != set(expected):
                 raise StorageError("Unsupported or damaged simulation structure.")
+            if version == 7:
+                with closing(db):
+                    return _read_motion(db, path)
             if snapshot and db.execute("SELECT 1 FROM meshes LIMIT 1").fetchone():
                 # macOS SQLite can return SQLITE_IOERR_VNODE on lazy reads after
                 # os.replace. Back up compressed pages to an auto-deleted private

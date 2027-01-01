@@ -1103,6 +1103,8 @@ class ViewerWindow(QMainWindow):
     def _mode_changed(self):
         if not self.history:
             return
+        if self.active_motion:
+            self.active_motion.playback.close()
         self.viewport.mode = self.mode_combo.currentData()
         if self.state == "Idle":
             self.settings.selection_mode = self.viewport.mode

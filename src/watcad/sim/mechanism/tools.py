@@ -12,6 +12,7 @@ LABELS = {
     "case": "Kinematics…", "bodies": "Add Rigid Bodies…", "marker": "Marker…", "joint": "Joint…",
     "coupling": "Coupling…", "drive": "Drive…", "settings": "Calculation Settings…",
     "diagnose": "Check Mechanism", "compute": "Run Kinematics", "results": "Calculation Summary",
+    "playback": "Playback…", "product_link": "Relink Product…",
 }
 _BLUE, _GOLD, _GREEN = "#85d6f8", "#ffc151", "#63dbb1"
 
@@ -27,6 +28,8 @@ def _bar(d, width, color):
 _LINK = _bar("M6 24L15 7L26 18", 4, _BLUE) + "".join(
     _circle(x, y, 3.5, _GOLD) for x, y in ((6, 24), (15, 7), (26, 18)))
 _SHAPES = {
+    "playback": _circle(16, 16, 13, "#c9efff") + _path("M12 8L24 16L12 24Z", _INK, 1.7, _GREEN),
+    "product_link": _LINK + _bar("M13 11L20 18", 3, _GOLD),
     "case": _LINK + _path("M19 17L30 23L19 30Z", _INK, 1.7, _GREEN),
     "model": _LINK,
     "joint": (_bar("M3 26L15 15", 6, _BLUE) + _bar("M16 15L28 5", 6, _GREEN)
@@ -91,6 +94,7 @@ class MotionTools:
         available = w.can_switch()
         for kind, action in self.actions.items():
             action.setEnabled(available and tab.can(kind))
+        self.actions["product_link"].setVisible(tab.missing)
         for action, kind in ((w.delete_action, "delete"), (w.properties_action, "edit"),
                              (w.undo_action, "undo"), (w.redo_action, "redo")):
             action.setEnabled(available and tab.can(kind))

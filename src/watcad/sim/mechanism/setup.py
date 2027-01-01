@@ -50,8 +50,7 @@ class _Occurrences(QDialog):
         self.count = QLabel()
         layout.addWidget(self.count)
         self.stack.addWidget(self.selector)
-        note = QLabel("Session only. Mechanisms, cases and results are lost when the Product closes. "
-                      "Saving the Product saves the assembly only.")
+        note = QLabel("Save stores mechanisms, cases and results in a .watSim linked to this Product.")
         note.setWordWrap(True)
         self.stack.addWidget(note)
         self.error = QLabel()

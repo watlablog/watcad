@@ -161,11 +161,13 @@ export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM
 
 Full は全例の理論値、共通時刻の変化、内部ステップの拘束を検査します。KIN-016 は死点での駆動特異性を検出して合格します。終了コードは成功 0、計算・判定失敗 1、キャンセルファイルによる停止 130 です。Quick や途中で止めた試験の正式判定は `NOT RUN` です。
 
-Product 連携とケース編集を変更したら、次のテストも選びます。後半は GUI 依存を導入した環境で Qt を非表示にし、3D ビューをテスト用のウィジェットに置き換えます。実画面でのマウス選択、OpenGL 描画やダイアログ配置の確認は含みません。
+変更箇所に応じて、Product 連携とケース編集、時刻歴の保存・再読込と別名保存も確認します。後半の 2 行は GUI 依存を導入した環境で Qt を非表示にして実行します。再生中の姿勢と停止後の復元、Python Scripts から Markdown への出力を確認できます。実画面でのマウス選択、OpenGL 描画やダイアログ配置の確認は含みません。
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_mechanism_product.py tests/test_mechanism_session.py
+.venv/bin/python -m pytest -q tests/test_mechanism_codec.py tests/test_mechanism_storage.py
 QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q tests/test_mechanism_dialogs.py tests/test_mechanism_setup.py tests/test_mechanism_workbench.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true MPLBACKEND=Agg .venv/bin/python -m pytest -q tests/test_mechanism_playback.py tests/test_mechanism_scripts.py
 ```
 
 ### 実計算と収束比較

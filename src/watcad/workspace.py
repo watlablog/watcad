@@ -94,24 +94,28 @@ class DocumentWorkspace(QObject):
         return path.name if path else self.history.document.name
 
     @property
+    def analysis(self):
+        return self.simulation or getattr(self, "motion", None)
+
+    @property
     def pending_scripts(self):
         scripts = vars(self.window).get("scripts")
         if not scripts:
             return ()
-        owners = (self.history, self.simulation.doc) if self.simulation else (self.history,)
+        owners = (self.history, self.analysis.doc) if self.analysis else (self.history,)
         reports = vars(self.window).get("reports")
         drafts = tuple(e.owner for e in reports.pending(*owners)) if reports else ()
         return drafts + tuple(e.binding.owner for e in scripts.pending(*owners))
 
     @property
     def dirty(self):
-        return (self.history.dirty or bool(self.simulation and self.simulation.doc.dirty)
+        return (self.history.dirty or bool(self.analysis and self.analysis.doc.dirty)
                 or bool(self.pending_scripts))
 
     @property
     def active_document(self):
-        if self.simulation and self.simulation.active:
-            return self.simulation.doc
+        if self.analysis and self.analysis.active:
+            return self.analysis.doc
         return self.history
 
     @property
@@ -125,8 +129,8 @@ class DocumentWorkspace(QObject):
         pending = any(owner is self.active_document for owner in self.pending_scripts)
         if self.active_document is self.history:
             return DocumentInfo.design(self.history, pending=pending)
-        doc = self.simulation.doc
-        return DocumentInfo("Simulation", self.simulation.name, doc.path, doc.dirty or pending)
+        doc = self.analysis.doc
+        return DocumentInfo("Simulation", self.analysis.name, doc.path, doc.dirty or pending)
 
     @property
     def label(self):
@@ -134,8 +138,8 @@ class DocumentWorkspace(QObject):
 
     @property
     def close_label(self):
-        if self.simulation and not self.simulation.missing:
-            return f"{DocumentInfo.design(self.history).name} / {self.simulation.name}"
+        if self.analysis and not self.analysis.missing:
+            return f"{DocumentInfo.design(self.history).name} / {self.analysis.name}"
         return self.active_info.name
 
     def eventFilter(self, obj, event):

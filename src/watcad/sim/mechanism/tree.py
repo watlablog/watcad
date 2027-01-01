@@ -3,6 +3,8 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import QMenu, QTreeWidgetItem
 
 from ...chrome import UPDATE_ROLE, SpecificationTree
+from ...pyscript.tree import KINDS, TABS, refresh_rows
+from ...reports.tree import KINDS as REPORTS
 from .tools import motion_icon
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -25,7 +27,33 @@ class MotionTree(SpecificationTree):
     def key(self):
         return self._key(self.currentItem()) or ("root", None, None)
 
+    def is_script(self):
+        return self.key()[0] in (*KINDS, *TABS, *REPORTS)
+
+    def script_command(self, action):
+        if not self.is_script() or action not in ("edit", "delete"):
+            return False
+        w = self.tab.w
+        if not w.can_switch() or w.active_motion is not self.tab:
+            return True
+        kind, uid, _ = self.key()
+        if action == "delete":
+            if kind in REPORTS:
+                w.reports.delete()
+            elif kind in KINDS:
+                w.scripts.delete()
+        elif kind in ("folder", "markdown_folder", "captures"):
+            item = self.currentItem()
+            item.setExpanded(not item.isExpanded())
+        elif kind in REPORTS:
+            w.reports.edit(kind, uid)
+        else:
+            w.scripts.open(uid, TABS.get(kind))
+        return True
+
     def keyPressEvent(self, event):
+        if self.script_commands and self.script_commands.key(event):
+            return
         if event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
             if not event.isAutoRepeat():
                 self.tab.command("delete")
@@ -50,10 +78,14 @@ class MotionTree(SpecificationTree):
         with QSignalBlocker(self):
             self.rows.clear()
             self.clear()
-            root = row(self, "root", "Simulation · Session only", glyph="Simulation")
-            ref = row(root, "reference", "Reference Model · " + self.tab.ws.history.document.name, opened=False)
-            for occurrence in self.tab.source.occurrences.values():
-                row(ref, "instance", occurrence.name, occurrence.instance_id, glyph="body")
+            doc = self.tab.doc
+            root = row(self, "root", self.tab.name, glyph="Simulation")
+            product = doc.source["name"] if self.tab.missing else self.tab.ws.history.document.name
+            ref = row(root, "reference", "Reference Model · " + product, "product", opened=False,
+                      error=self.tab.prompt() if not self.tab.source else "")
+            if self.tab.source:
+                for occurrence in self.tab.source.occurrences.values():
+                    row(ref, "instance", occurrence.name, occurrence.instance_id, glyph="body")
             for uid, model in session.models.items():
                 node = row(root, "model", model.name, uid, uid, error=session.errors.get(uid))
                 linked = session.bindings(uid)
@@ -69,6 +101,7 @@ class MotionTree(SpecificationTree):
                         if kind in ("joint", "coupling"):
                             label += " · " + item.kind.replace("_", " ").title()
                         row(folder, "ground" if item is model.ground else kind, label, item.id, uid)
+            annotations = {entry.parent for lib in (doc.scripts, doc.reports) for entry in lib.items.values()}
             for uid, study in session.studies.items():
                 state = session.status(uid)
                 if self.tab.queue and self.tab.queue.study.id == uid:
@@ -82,8 +115,9 @@ class MotionTree(SpecificationTree):
                     label = drive.name + " · " + study.model.joints[drive.joint_id].name
                     row(folder, "drive", label if drive.enabled else label + " · Disabled", drive.id, uid)
                 row(node, "settings", f"Calculation Settings · {study.start_s:g} – {study.end_s:g} s", uid, uid)
-                if study.last_result is not None:
+                if study.last_result is not None or ("results", uid) in annotations:
                     row(node, "results", f"Results · {state}", uid, uid)
+            refresh_rows(self.tab.w, self, self.rows, doc, expanded)
             self.sync_active()
             item = self.rows.get(current)
             if item is None and session.active:
@@ -109,20 +143,25 @@ class MotionTree(SpecificationTree):
             self.setCurrentItem(item)
         kind, _, _ = self.key()
         menu = QMenu(self)
+        if self.script_commands and self.script_commands.menu(menu, self.script_commands.keys()):
+            menu.exec(self.viewport().mapToGlobal(pos))
+            menu.deleteLater()
+            return
         actions = self.tab.w.benches.motion.actions
 
         def add(label, command):
             menu.addAction(label, lambda checked=False: self.tab.command(command))
 
         if self.tab.can("edit"):
-            add("Edit…" if kind != "results" else "Calculation Summary", "edit")
-        if kind in ("model", "case"):
+            label = "Playback" if self.tab.can("playback") else "Calculation Summary"
+            add("Edit…" if kind != "results" else label, "edit")
+        if kind in ("model", "case") and self.tab.source:
             add("Rename…", "rename")
             add("Duplicate", "duplicate")
-        if kind in ("case", "link"):
+        if kind in ("case", "link") and self.tab.source:
             add("Make Mechanism Independent", "fork")
             add("Edit Mechanism Element…", "element")
-        if kind == "body":
+        if kind == "body" and self.tab.source:
             add("Reassign Occurrence…", "relink")
         if self.tab.can("delete"):
             add("Delete", "delete")

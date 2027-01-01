@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QToolButton, QVBoxLayout, QWidget,
 )
 
-from .binding import Binding
+from .binding import Binding, analysis_of
 from .code import FindBar, ScriptCode
 from .environment import WorkingFolder, environment_text, read_script
 from .output import Output
@@ -387,7 +387,7 @@ class ScriptEditor(QWidget):
             return
         owners, titles, hints = [None], ["No document"], ["No model references"]
         for ws in getattr(self.window_owner, "documents", {}).values():
-            simulation = getattr(ws, "simulation", None)
+            simulation = analysis_of(ws)
             for document in (ws.history, simulation.doc if simulation else None):
                 if document is None or (document is ws.history and getattr(simulation, "missing", False)):
                     continue
@@ -736,7 +736,7 @@ class ScriptEditor(QWidget):
             self.revision.setText("Read only" if not b.editable else f"Revision {b.revision}" if b.uid else "Draft")
             path = b.path
         else:
-            path = getattr(getattr(self.temp_owner, "session", self.temp_owner), "path", None)
+            path = Binding(self.temp_owner, None, ("root", None), "").path if self.temp_owner else None
         self._update_add()
         folder = self.run_folder or self.folders.current(path)
         if getattr(self, "folder", None) == folder:
