@@ -243,6 +243,7 @@ GUI から計算を始めると、確定済みの部品を未保存の編集も�
 | 8 | 熱流体解析 | [OpenFOAM のケース](https://doc.cfd.direct/openfoam/user-guide-v13/case-file-structure) と計算結果を関連付ける |
 | 9 | SPDM | 設計・解析の版、計算手順、比較結果をプロジェクト単位で管理 |
 
-現在は [Apple Silicon 搭載 Mac でのビルド手順](../README.md#初回ビルド) を使います。将来は `pip install watcad` で GUI と CUI を導入できる配布を目指します。画面のない環境向けには、GUI 依存を省く構成も用意します。
+WATCAD 0.1.0 は CPython 3.12 向けに macOS arm64 と Linux x86_64 の Wheel を配布しています。`pip install watcad` で GUI、CLI、Python API、静解析をまとめて導入できます。Gmsh はインストール時に外部パッケージとして取得します。画面のない環境向けに GUI 依存を省く構成や Windows 用の配布は今後の検討事項です。
 
-最初に Python 3.12 と macOS arm64 用の wheel を作り、ソースツリーのない環境でネイティブライブラリの読み込み、文書の復元、GUI 起動、数値検証を試します。Gmsh は当初は任意導入とし、[採用するビルドのライセンスと配布条件](https://gmsh.info/doc/texinfo/gmsh.html#Copyright-and-credits) を確認してから同梱を判断します。Windows と Linux へは同じ検証を通した構成から展開します。
+- [配布版の導入](installation.md) · [ソースからのビルド](../README.md#初回ビルド)
+- [対応環境と検証記録](development/platform-support.md) · [同梱物と外部依存](../THIRD_PARTY_NOTICES.md)

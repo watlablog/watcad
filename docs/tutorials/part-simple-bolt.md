@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # P02　簡易ボルトを作る ｜ Simple Bolt
 
@@ -79,4 +79,4 @@
 
 [← P01 4穴プレート](../manual/tutorial.md) · [A01 ボルトを取り付ける](product-bolted-plate.md) · [P03 片持ち梁 →](part-cantilever-beam.md)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

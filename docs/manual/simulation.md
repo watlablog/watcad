@@ -40,7 +40,7 @@ SS400 の梁の端を固定し、反対の端に 100 N を加えると、先端�
 
 ## 3. 自分の部品を解析する
 
-**Help > Samples > Parts > Cantilever Beam** を開き、**File > Save As** で `Beam.watPart` として保存します。別の部品なら [Apply Material](materials.md) で材料を割り当てます。ここではリポジトリ直下に保存した例を示します。
+**Help > Samples > Parts > Cantilever Beam** を開き、**File > Save As** で `Beam.watPart` として保存します。別の部品なら [Apply Material](materials.md) で材料を割り当てます。ここでは `.venv` のある作業フォルダに保存します。
 
 ```sh
 .venv/bin/watcad sim inspect Beam.watPart --pick --output .local/setup

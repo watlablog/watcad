@@ -6,15 +6,18 @@ WATCAD の主な開発環境は Apple Silicon 搭載 Mac です。Phase 0〜3 �
 
 ## 対象と判定
 
+**[PyPI 版 0.1.0](pypi-release.md#010-の公開記録)** は CPython 3.12、macOS 14 以降の Apple Silicon と Linux x86_64（glibc 2.34 以降）向けです。両 OS で pip・uv による再導入、実機操作、ファイルの相互読込を確認しました。[配布版の導入手順](../installation.md) を参照してください。Windows は試験用ビルドまでです。
+
+### Phase 3 の試験用ビルド
+
 | 項目 | macOS arm64 | Ubuntu 24.04 x86_64 | Windows x64 |
 |---|---|---|---|
 | 試験用 Wheel のビルド・導入・読込 | Build Verified | Build Verified | Build Verified |
 | 4 モデルの同一 OS 内での再編集 | 検証済み | 検証済み | 検証済み |
 | 実 OS 間の Part 往復 | 8 件 | 8 件 | 8 件 |
 | ユーザーによる実機確認 | Linux 保存後の解析文書を再読込 | マウス操作・解析・保存・uv 導入 | 未確認 |
-| PyPI 向け配布物 | macOS 14 以降 | manylinux_2_34 | 初回対象外 |
 
-[Phase 3 の verify](https://github.com/watlablog/watcad/actions/runs/52988449028/attempts/2) と [試験用 candidate](https://github.com/watlablog/watcad/actions/runs/52996936700/attempts/2) は変更前の `c5032e0` の記録です。3 OS 間の 24 件は作成元ごとに 2 OS × 4 モデル。今回の [公開手順](pypi-release.md) では新しい SHA から別の Wheel を作り、macOS と Linux の 8 件を検証します。
+[Phase 3 の verify](https://github.com/watlablog/watcad/actions/runs/52988449028/attempts/2) と [試験用 candidate](https://github.com/watlablog/watcad/actions/runs/52996936700/attempts/2) は `c5032e0` の記録です。3 OS 間の 24 件は作成元ごとに 2 OS × 4 モデル。PyPI 版では `fb87069` から別の Wheel を作り、macOS と Linux の 8 件を検証しました。
 
 **Untested** は実行結果が未確認、**Build Verified** はビルドと明記した検査に合格した段階です。成果物は **Experimental**（試験用）とします。正式対応（**Supported**）の判断には対象機での受入試験が必要です。既知の不具合（**Known Issues**）や対象外（**Unsupported**）は個別に記録します。Windows の最終目標は Windows 11 x64 です。Actions の Windows Server 上で確認できる範囲と区別してください。
 
@@ -43,7 +46,7 @@ Phase 1 の後、Linux と Windows の単独ビルドは並行して切り分け
 | Linux x86_64　`ubuntu-24.04` | GCC 13（`gcc-13`・`g++-13`）、binutils | `.so`、`$ORIGIN`、`readelf` |
 | Windows x64　`windows-2025` | Visual Studio 2022 または 2026 の C++ によるデスクトップ開発、MSVC x64、Windows SDK、Ninja。実行には対応する VC ランタイム | `.pyd` と同じ場所の `SM_API.dll`・`SMLib.dll`、`dumpbin` |
 
-CI は Ninja と uv 0.12.5 を使います。Ubuntu 24.04 は最初の GCC 13 環境に絞って検証するために選びました。生成する `linux_x86_64` Wheel の対象は検証した環境です。Ubuntu 22.04、他のディストリビューション、manylinux 互換性、Intel Mac、Linux・Windows の ARM 版は未検証です。
+試験用 CI は Ninja と uv 0.12.5 を使います。Ubuntu 24.04 は最初の GCC 13 環境に絞って検証するために選びました。試験用の `linux_x86_64` Wheel の対象は検証した環境です。PyPI 向けには別途 `manylinux_2_34_x86_64` の要件を検査します。Ubuntu 22.04、他のディストリビューション、Intel Mac、Linux・Windows の ARM 版での動作は未検証です。
 
 ### ローカルでの確認
 

@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # S02　円孔板を両端から引っ張る
 
@@ -10,7 +10,7 @@
 
 [開始](#解析を始める) · [メッシュ](#板全体と穴の周囲でメッシュを分ける) · [拘束](#底面の3頂点を拘束する) · [荷重](#両端を引っ張る) · [計算](#メッシュを確認して計算する) · [応力の読み方](#点と経路で応力を読む) · [保存](#分布を切り替えて保存する)
 
-- **用意するもの**　[静解析の導入](../../README.md#静解析を試す任意) を済ませた WATCAD と `KirschPlate.watPart`。
+- **用意するもの**　WATCAD と `KirschPlate.watPart`。
 - **保存するもの**　同じフォルダに `Kirsch Tension.watSim`。条件、メッシュ、結果、点と経路をここに残します。
 - **完成例**　メニューの **Help** → **Samples** で **Simulation** の **Kirsch Plate** を開けます。以下の手順では自作した部品を使います。
 
@@ -246,4 +246,4 @@
 
 [← S01 片持ち梁](analysis-cantilever.md) · [P05 1/4 板を作る](part-kirsch-quarter.md) · [次の解析 S03 対称モデル →](analysis-kirsch-quarter.md)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

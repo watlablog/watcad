@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # P03　片持ち梁を作る
 
@@ -84,4 +84,4 @@
 
 [← P02 Simple Bolt](part-simple-bolt.md) · [次の部品 P04 Kirsch Plate →](part-kirsch-plate.md) · [この梁を解析する S01 →](analysis-cantilever.md#解析を始める)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

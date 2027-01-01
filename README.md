@@ -27,14 +27,29 @@ WATCAD は、**シミュレーション駆動設計**（Simulation-Driven **Desi
 
 ## インストール
 
-**PyPI 初回公開の準備中です。** 現在は下の手順で Mac でビルドできます。配布対象は CPython 3.12、macOS 14 以降の Apple Silicon と Linux x86_64（glibc 2.34 以降）です。GUI、静解析、Python Scripts、Markdown をまとめて導入します。
+**WATCAD 0.1.0** は PyPI からインストールできます。GUI、静解析、Python Scripts、Markdown が標準で使えます。
+
+**CPython 3.12** と、Apple Silicon 搭載 Mac（macOS 14 以降）または Linux x86_64（glibc 2.34 以降）が必要です。Linux では先に [描画用ライブラリを確認](docs/installation.md#linux-の準備)してください。
+
+空の作業フォルダで次のコマンドを実行します。
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install watcad
+watcad view
+```
+
+起動したら **Help > Samples > Products > Cooling Fan Unit** でファンを開きます。左ドラッグで回転、ホイールでズームできます。
 
 - [pip・uv による導入と Linux の準備](docs/installation.md)
-- [試験用 Wheel と対応状況](docs/development/platform-support.md)
+- [PyPI の配布ファイル](https://pypi.org/project/watcad/0.1.0/#files) · [対応環境と検証記録](docs/development/platform-support.md)
+- [静解析を試す](#静解析を試す任意)
 
 ## 初回ビルド
 
-Apple Silicon 搭載 Mac を使います。Xcode の Clang、Git、CMake 3.25 以上、uv、Python 3.12 を用意します。
+ソースから開発する場合の手順です。PyPI から導入した方はこの節を飛ばせます。Apple Silicon 搭載 Mac に Xcode の Clang、Git、CMake 3.25 以上、uv、Python 3.12 を用意します。
 
 ターミナルで保存先のフォルダに移動し、次のコマンドを順に実行してください。
 
@@ -47,13 +62,11 @@ uv sync --locked
 uv run --locked watcad view
 ```
 
-白紙の画面が開いたら **Help > Samples > Products > Cooling Fan Unit** を選びます。左ドラッグで回転、ホイールで拡大・縮小できます。
-
 次回からは `watcad` フォルダで `.venv/bin/watcad view` を実行します。
 
 - [環境の確認・以前のバージョンからの更新・エラーへの対処](docs/development/build.md)
 
-### 静解析を試す（任意）
+## 静解析を試す（任意）
 
 **Help > Samples** で片持ち梁の作例を開けます。各段階の完成品があるので、計算済みの結果を使って途中から始められます。
 

@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # A02　冷却ファンを組み立てる ｜ Cooling Fan Unit
 
@@ -248,4 +248,4 @@
 
 [← A01 ボルトの組立](product-bolted-plate.md) · [組立の操作マニュアル](../manual/assembly.md) · [S01 片持ち梁の曲げ →](analysis-cantilever.md)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

@@ -2,7 +2,43 @@
 
 [開発者向けガイド](README.md) ・ [3 OS の試験用ビルド](github-actions.md) ・ [利用者向けの導入手順](../installation.md)
 
-対象は `watlablog/watcad` の `main`、初版 `watcad 0.1.0`、CPython 3.12 です。最初に macOS arm64 と Linux x86_64 の 2 ファイルを公開します。Windows の実機確認、sdist、GitHub Releases と次版の公開は別途扱います。
+## 0.1.0 の公開記録
+
+2027 年 1 月 1 日に [watcad 0.1.0](https://pypi.org/project/watcad/0.1.0/) を公開しました。対象は `watlablog/watcad` の [`fb87069312a14784940cd1f711aec34996e1ca6d`](https://github.com/watlablog/watcad/commit/fb87069312a14784940cd1f711aec34996e1ca6d)、CPython 3.12 です。公開後に開発者が PyPI の Owner と Trusted Publisher を確認しました。
+
+| 工程 | 結果 |
+|---|---|
+| [予行 53096585215 / 1](https://github.com/watlablog/watcad/actions/runs/53096585215/attempts/1) | 実機確認後、コメント不一致で承認照合が停止。公開処理なし |
+| [予行 53096585215 / 2](https://github.com/watlablog/watcad/actions/runs/53096585215/attempts/2) | `review` と後続のみ再実行。生成元とハッシュが一致した 6 件を再利用し、新しいコメントで承認成功 |
+| [本番 53103415490 / 1](https://github.com/watlablog/watcad/actions/runs/53103415490/attempts/1) | 同じコミットから再ビルド。両 OS で実機確認と相互読込を再実施し、本人承認後に公開 |
+| 再導入 | [macOS](https://github.com/watlablog/watcad/actions/runs/53103415490/job/164450149150)・[Linux](https://github.com/watlablog/watcad/actions/runs/53103415490/job/164450148992) の両方で pip・uv による PyPI からの導入、依存関係、ファイル照合、主要モジュールの読込、CLI の確認に成功 |
+
+### 公開した Wheel
+
+承認時の SHA-256 と [PyPI の版別情報](https://pypi.org/pypi/watcad/0.1.0/json)、配布サーバーから取得したファイル本体が一致しました。
+
+| ファイル名 | SHA-256 |
+|---|---|
+| `watcad-0.1.0-cp312-cp312-macosx_14_0_arm64.whl` | `e764f1adc93f27b6c28562b28c41be559719b3a6f48d2a7907859fd0b2da0fc6` |
+| `watcad-0.1.0-cp312-cp312-manylinux_2_34_x86_64.whl` | `aa337ebcf33010efe1e13040e0b8cc59b20361022b3d1b3a538f8502011fa5eb` |
+
+予行で実機確認した Wheel の SHA-256 は macOS が `fa8e37e126d995f8544ea6760d14d0f8b51a9805ec816d9f5aab04bef2791f9e`、Linux が `8793467c4ecb2506b0cc1ba873ecc94ddd506267140c1fd547fcc01915e4252b` です。公開版と版番号が同じため、導入し直すときは空の仮想環境を使います。
+
+### 検証範囲
+
+本番の事前検査は 76 件成功。両 OS 間で 4 モデルを往復する 8 経路と、組立・解析・Python 出力・Markdown の保存内容を確認しました。次は本番 `create` ジョブの選択テストの結果です。
+
+| ランナー | CPython | 公開用テスト | MVP 回帰テスト |
+|---|---|---|---|
+| [macOS 15 arm64](https://github.com/watlablog/watcad/actions/runs/53103415490/job/164441292665) | 3.12.10 | 26 件成功、7.21 秒 | 382 件成功、373.02 秒 |
+| [Ubuntu 24.04 x86_64](https://github.com/watlablog/watcad/actions/runs/53103415490/job/164441292696) | 3.12.16 | 26 件成功、8.35 秒 | 382 件成功、384.69 秒 |
+
+構造解析の Quick は予行・本番とも各 OS で 16 件を計算し、全件でメッシュ品質・力とモーメントの釣り合いを確認しました。個別判定は 10 件が PASS、6 件が FAIL、エラーとスキップは 0 件です。精度目標に届かなかったのは梁の TET4（10、5 mm）と円孔板の Exact BC（TET4・TET10 それぞれ全周換算 16、32 分割）です。全回帰、[Full の精度判定](../manual/verification.md)、実アカウントでの AI 認証、Windows の実機検証は今回の確認範囲外です。
+
+## 初回公開時の手順
+
+> [!IMPORTANT]
+> 以下はプロジェクト作成時の記録です。初版用の検査は PyPI に既存プロジェクトがあると新規実行を停止します。次版では既存プロジェクトの所有権、公開済みの版、新しい版の検査と承認手順を見直してください。
 
 | 順序 | 開発者の操作 | 完了の目印 |
 |---|---|---|
@@ -12,8 +48,6 @@
 | 4 | [公開せずに予行する](#4-公開せずに予行する) | 両 OS の実機確認、承認を含む check が成功 |
 | 5 | [本番を承認する](#5-本番を承認する) | 同じ SHA の publish で生成した実物を確認し、その Run のみ承認 |
 | 6 | [公開結果を照合する](#6-公開結果を照合する) | PyPI のファイルとハッシュ、pip・uv での再導入に合格 |
-
-初回の見積もりは開発・移植・検証を含めて 21〜38 時間、作業日で 4〜5 日程度です。設定作業は PyPI と GitHub でそれぞれ 15〜30 分を見込みます。登録済みなら照合だけ行います。残る期間は実機の準備、Actions の待ち時間と不具合対応に左右されます。
 
 ## 1. PyPI の登録を照合する
 

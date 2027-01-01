@@ -1,4 +1,4 @@
-[使い方](../README.md) · [チュートリアル一覧](../tutorials/README.md) · [WATCAD の導入](../../README.md#初回ビルド)
+[使い方](../README.md) · [チュートリアル一覧](../tutorials/README.md) · [WATCAD の導入](../../README.md#インストール)
 
 # Markdown で技術レポートを作る
 

@@ -1,4 +1,4 @@
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
 
 # P05　円孔板の 1/4 対称モデルを作る
 
@@ -104,4 +104,4 @@
 
 [← P04 Kirsch Plate](part-kirsch-plate.md) · [次の部品 P06 Fan Bracket →](part-fan-bracket.md) · [この板を解析する S03 →](analysis-kirsch-quarter.md#解析を始める)
 
-[WATCADの導入](../../README.md#初回ビルド) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)
+[WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

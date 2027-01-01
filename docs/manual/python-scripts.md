@@ -1,4 +1,4 @@
-[← Python Console とコード履歴](python.md) · [操作マニュアル](../README.md) · [WATCAD の導入](../../README.md#初回ビルド)
+[← Python Console とコード履歴](python.md) · [操作マニュアル](../README.md) · [WATCAD の導入](../../README.md#インストール)
 
 # Python Script Editor で技術計算をする
 

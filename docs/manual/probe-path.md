@@ -51,7 +51,7 @@
 
 ## Python から同じ値を読む
 
-次の例はリポジトリ直下で実行できます。サンプルファイルは読み込みだけに使用し、CSV と JSON を実行ディレクトリに出力します。
+次の例は [WATCAD を導入した仮想環境](../installation.md) の Python で実行できます。サンプルファイルは読み込みだけに使用し、CSV と JSON を実行ディレクトリに出力します。
 
 ```python
 from watcad.samples import SIMULATIONS
