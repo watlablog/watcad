@@ -161,9 +161,12 @@ class KinematicsStudy(_History):
         return self._adopt_fork(self.model, name)
 
     def _adopt_fork(self, draft, name):
-        if any(d.joint_id not in draft.joints for d in self.drives.values()):
+        return self._redirect_fork(*draft._fork(name))
+
+    def _redirect_fork(self, model, ids):
+        """Redirect the case using the same ID map as external marker references."""
+        if any(d.joint_id not in ids for d in self.drives.values()):
             raise MissingReferenceError("Cannot delete a joint referenced by a Drive in this study.")
-        model, ids = draft._fork(name)
         drives = _updated({}, *(replace(d, joint_id=ids[d.joint_id]) for d in self.drives.values()))
         self._change(model=model, drives=drives)
         return model
@@ -216,12 +219,16 @@ class KinematicsStudy(_History):
             return "Ready"
         return "Up to date" if current == self._result_key else "Update Required"
 
-    def solve(self, *, cancelled=None):
-        """Publish a complete solution only while it still matches the current case."""
+    def solve(self, *, cancelled=None, progress=None):
+        """Publish only a complete, current solution.
+
+        Optional progress(completed, total, time_s) reports output samples
+        from the calling thread. Cancellation and errors preserve prior results.
+        """
         from .kinematics import solve
         key = self.fingerprint()
         try:
-            result = solve(self, cancelled=cancelled)
+            result = solve(self, cancelled=cancelled, progress=progress)
         except InterruptedError:
             raise
         except Exception as exc:

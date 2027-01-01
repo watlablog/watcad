@@ -91,7 +91,7 @@ flowchart TB
 
 ## Simulation の文書と計算
 
-開発版では [3D 剛体の運動学（Mechanism Analysis）](development/mechanism-analysis.md) の計算と理論式による検証を Python と CLI から実行できます。Product の確定配置を使う GUI と保存は次段階です。
+開発版では Product の確定配置から [3D 剛体の運動学（Mechanism Analysis）](development/mechanism-analysis.md) を計算できます。Simulation でジョイントと駆動条件を設定し、速度や加速度の最大値を確認します。機構と結果は Product を閉じるまで保持します。Python での時刻歴の取得と CLI での理論式との照合にも対応しています。
 
 ### 一つの部品で条件を比較する
 

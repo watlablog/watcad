@@ -289,7 +289,7 @@ def _spin(graph, v):
     return np.max(abs(v[graph.rotational]), initial=0.)
 
 
-def _integrate(case, graph, *, cancelled, start):
+def _integrate(case, graph, *, cancelled, start, progress):
     signature = case.fingerprint()
     origin = dict(case_id=case.id, mechanism_id=case.model.id,
                   case_version=case.version, mechanism_version=case.model.version)
@@ -301,6 +301,8 @@ def _integrate(case, graph, *, cancelled, start):
     state = _solve_frame(graph, graph.q0.copy(), case.start_s, 0., None, cancelled)
     # The tangent basis is needed only by the next continuation step.
     frames, diagnostics = [replace(state, basis=None)], [state.diagnostic]
+    # Avoid flooding a GUI event queue when many samples are requested.
+    last_update = start
     try:
         for target in schedule[1:]:
             while state.time < target:
@@ -310,6 +312,9 @@ def _integrate(case, graph, *, cancelled, start):
                 state = _advance(graph, state, float(target), maximum, cancelled)
                 diagnostics.append(state.diagnostic)
             frames.append(replace(state, basis=None))
+            if progress and (len(frames) == len(schedule) or perf_counter() - last_update >= .1):
+                progress(len(frames), len(schedule), float(target))
+                last_update = perf_counter()
     except MechanismError as exc:
         raise MechanismError(exc.diagnostics, diagnostics) from exc
     _stop(cancelled)
@@ -335,12 +340,12 @@ class NativeKinematics:
         self.capabilities.require(case)
         return _diagnose(case)
 
-    def solve(self, case, *, cancelled=None, cut=()):
+    def solve(self, case, *, cancelled=None, cut=(), progress=None):
         start = perf_counter()
         _stop(cancelled)
         self.capabilities.require(case)
         graph = MechanismCompiler().compile(case, cut=cut)
-        return _integrate(case, graph, cancelled=cancelled, start=start)
+        return _integrate(case, graph, cancelled=cancelled, start=start, progress=progress)
 
 
 _native = NativeKinematics()

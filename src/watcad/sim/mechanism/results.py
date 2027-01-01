@@ -163,6 +163,11 @@ class KinematicsResult:
             self._coordinates[uid] = JointResult(e.kind, _array(q),
                 _array([f.v[e.vs] for f in frames]), _array([f.a[e.vs] for f in frames]))
 
+    @property
+    def bodies(self):
+        """Definitions as solved, even if the live mechanism has since changed."""
+        return tuple(self._bodies.values())
+
     def body(self, name):
         return self._motion[_find(self._bodies, name).id]
 

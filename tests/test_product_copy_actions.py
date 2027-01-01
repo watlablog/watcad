@@ -15,7 +15,7 @@ from watcad.pasteui import BodyCommands
 
 @pytest.fixture
 def commands():
-    window = Mock(active_simulation=None)
+    window = Mock(active_simulation=None, active_motion=None)
     window.can_switch.return_value = True
     window._action.side_effect = lambda name, fn, shortcut=None: Mock(trigger=fn, shortcut=shortcut)
     window.active_product.tree.keys.return_value = [("node", "root")]
@@ -61,6 +61,23 @@ def test_copy_paste_across_products_and_lock_during_edit(commands):
     commands.paste_action.trigger()
     commands.paste_action.trigger()
     assert target.paste.call_args_list == [call(source.copy_component.return_value)] * 2
+
+
+def test_motion_blocks_hidden_product_clipboard_until_assembly_resumes(commands):
+    window = commands.window
+    window.active_motion = object()
+    commands.component = object()
+    commands.refresh()
+    for action in (commands.copy_action, commands.paste_action, commands.special_action):
+        action.setEnabled.assert_called_once_with(False)
+    commands.copy()
+    commands.paste()
+    window.active_product.copy_component.assert_not_called()
+    window.active_product.paste.assert_not_called()
+    window.active_motion = None
+    commands.refresh()
+    commands.copy_action.setEnabled.assert_called_with(True)
+    commands.paste_action.setEnabled.assert_called_with(True)
 
 
 def test_failed_copy_keeps_previous_component(commands):

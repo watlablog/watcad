@@ -141,9 +141,12 @@ class SimulationTools:
         w = self.w
         if not w.can_switch() or w.active_simulation:
             return
-        if not w.history or w.active_product:
-            path, _ = QFileDialog.getOpenFileName(w, "Choose a Part or Simulation", "",
-                                                   "WATCAD (*.watPart *.watpart *.watSim *.watsim)")
+        if w.active_product:
+            w.active_product.enter_motion()
+            return
+        if not w.history:
+            path, _ = QFileDialog.getOpenFileName(w, "Choose a Part, Product or Simulation", "",
+                    "WATCAD (*.watPart *.watpart *.watProduct *.watproduct *.watSim *.watsim)")
             if path:
                 w.files.open_paths([Path(path)], done=lambda ok: self.enter() if ok else None)
             return
@@ -158,9 +161,10 @@ class SimulationTools:
 
 
 class Progress(QFrame):
-    def __init__(self, tab, cases):
+    def __init__(self, tab, cases, *, samples=False):
         super().__init__(tab.ws.viewport)
         self.cases = cases
+        self.samples = samples
         self.setObjectName("ComputeProgress")
         self.setStyleSheet("QFrame#ComputeProgress {background:#eef3f8; border:1px solid #526c88;}"
                            "QLabel {color:#203650;} QProgressBar {min-width:30px;max-width:150px;}")
@@ -191,7 +195,7 @@ class Progress(QFrame):
 
     def place(self):
         view = self.parent()
-        right = view.sim_scene.controls.x() - 8
+        right = view.sim_scene.controls.x() - 8 if view.sim_scene else view.width() - 8
         # On small viewports use the space below the orientation triad.
         triad = int(min(140, .2 * min(view.width(), view.height())))
         available, top = right - triad, 8
@@ -208,7 +212,11 @@ class Progress(QFrame):
         self.elapsed.setText(f"{minutes:02d}:{seconds:02d}")
 
     def progress(self, index, total, stage):
-        if self.cases is None:
+        if self.samples:
+            self.bar.setRange(0, total)
+            self.bar.setValue(index)
+            message = stage
+        elif self.cases is None:
             self.bar.setRange(0, total)
             self.bar.setValue(index - 1)
             message = f"{index-1}/{total} done  ·  Case {index}  ·  {stage}"

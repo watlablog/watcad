@@ -101,6 +101,10 @@ class BodyCommands:
         return tuple(dict.fromkeys(keys))
 
     def refresh(self):
+        if self.window.active_motion:
+            for action in (self.copy_action, self.paste_action, self.special_action):
+                action.setEnabled(False)
+            return
         self._refresh_cad()
         if scripts := vars(self.window).get("scripts"):
             scripts.refresh_clipboard(self)
@@ -148,6 +152,8 @@ class BodyCommands:
         w.kernel.body_job(action, w.history.draft(), completed, **options)
 
     def copy(self):
+        if self.window.active_motion:
+            return
         if reports := vars(self.window).get("reports"):
             if reports.selected():
                 return reports.copy()
@@ -236,6 +242,8 @@ class BodyCommands:
 
     def paste(self, *, special=False, anchor=_CURRENT_SELECTION):
         w = self.window
+        if w.active_motion:
+            return
         if (reports := vars(w).get("reports")) and reports.clip:
             if not special:
                 reports.paste()

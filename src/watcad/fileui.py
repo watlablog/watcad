@@ -223,6 +223,16 @@ class PartFiles:
 
         if not keys:
             return remove(keys)
+        # Product files do not yet persist the in-memory kinematics definitions.
+        temporary = [w.documents[key].name for key in keys
+                     if (motion := getattr(w.documents[key], "motion", None)) and motion.has_data]
+        if temporary and QMessageBox.question(
+                w, "Discard temporary kinematics?",
+                "<p>Closing these Products will discard their temporary mechanisms, "
+                "studies and results, even if you save the Products.</p><p>" +
+                "<br>".join(escape(name) for name in temporary) + "</p>",
+                BUTTON.Discard | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Discard:
+            return False
         if len(keys) > 1 and not self._discard_draft():
             return False
         dirty = [key for key in keys if w.documents[key].dirty]
@@ -620,6 +630,17 @@ class PartFiles:
         w = self.window
 
         def publish(expected):
+            forks = [plan.entries[k] for k in expected
+                     if plan.entries[k].kind == "Product" and plan.fork(k) and k not in plan.preserve_tabs]
+            if any((motion := getattr(w.documents.get(item.tab), "motion", None)) and motion.has_data
+                   for item in forks):
+                if QMessageBox.question(
+                        w, "New Product identity",
+                        "Save As creates a new Product identity. Temporary kinematics will stay in this tab "
+                        "but the linked bodies and markers will need reassignment. Continue?",
+                        BUTTON.Yes | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Yes:
+                    self._finish()
+                    return
             for key, stamp in expected.items():
                 if stamp and plan.destination(key) != plan.entries[key].path:
                     if not self.confirm_replace(plan.destination(key)):

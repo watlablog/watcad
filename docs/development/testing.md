@@ -150,7 +150,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.p
 
 ### 機構解析の数値検証
 
-開発版の [Kinematics](../manual/kinematics.md) は GUI とメッシュ生成を使いません。日常の変更では関連するファイルを選び、数値計算の変更では Full も実行します。`verify all` は従来どおり構造解析の標準問題を扱います。
+開発版の [Kinematics](../manual/kinematics.md) の数値検証は GUI とメッシュ生成を使いません。日常の変更では関連するファイルを選び、数値計算の変更では Full も実行します。`verify all` は従来どおり構造解析の標準問題を扱います。
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -160,6 +160,13 @@ export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM
 ```
 
 Full は全例の理論値、共通時刻の変化、内部ステップの拘束を検査します。KIN-016 は死点での駆動特異性を検出して合格します。終了コードは成功 0、計算・判定失敗 1、キャンセルファイルによる停止 130 です。Quick や途中で止めた試験の正式判定は `NOT RUN` です。
+
+Product 連携とケース編集を変更したら、次のテストも選びます。後半は GUI 依存を導入した環境で Qt を非表示にし、3D ビューをテスト用のウィジェットに置き換えます。実画面でのマウス選択、OpenGL 描画やダイアログ配置の確認は含みません。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_mechanism_product.py tests/test_mechanism_session.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q tests/test_mechanism_dialogs.py tests/test_mechanism_setup.py tests/test_mechanism_workbench.py
+```
 
 ### 実計算と収束比較
 

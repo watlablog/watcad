@@ -252,7 +252,7 @@ class UpdateController:
         if not getattr(w, "benches", None):
             return
         action, button = w.benches.update_action, w.assembly.update_button
-        visible = self.r.editable(owner)
+        visible = self.r.editable(owner) and not getattr(w, "active_motion", None)
         action.setVisible(visible)
         button.setVisible(visible)
         if not visible:

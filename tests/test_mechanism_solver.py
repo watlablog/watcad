@@ -298,6 +298,17 @@ def test_unit_display_and_shared_mass_change_never_dirty_valid_runs():
     assert second.undo() and second.status == "Up to date"
 
 
+def test_sample_progress_counts_output_times_including_both_endpoints(monkeypatch):
+    from watcad.sim.mechanism import kinematics
+    s = CASES[3].build().time(end_s=.125, max_step_s=.01, output_step_s=.05)
+    updates = []
+    clock = iter(range(100))
+    monkeypatch.setattr(kinematics, "perf_counter", lambda: next(clock))
+    result = s.solve(progress=lambda *update: updates.append(update))
+    assert updates == [(2, 4, .05), (3, 4, .1), (4, 4, .125)]
+    assert updates[-1][0] == len(result.time)
+
+
 def test_cancel_while_solving_and_stale_input_protect_last_success():
     s = CASES[3].build()
     s.time(end_s=.2, max_step_s=.01, output_step_s=.1)

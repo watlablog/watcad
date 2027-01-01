@@ -127,7 +127,7 @@
 
 ## 関連資料
 
-- [開発版の 3D 剛体運動学を Python と CLI で試す](manual/kinematics.md)
+- [開発版で冷却ファンの運動を計算する（Product・Python・CLI）](manual/kinematics.md)
 
 - [WATCAD の構想](vision.md)
 - [ファイル構成と参照関係](file-structure.md)

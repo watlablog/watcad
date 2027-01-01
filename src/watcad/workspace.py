@@ -115,6 +115,12 @@ class DocumentWorkspace(QObject):
         return self.history
 
     @property
+    def display_tree(self):
+        if self.simulation and self.simulation.active:
+            return self.simulation.tree
+        return self.tree
+
+    @property
     def active_info(self):
         pending = any(owner is self.active_document for owner in self.pending_scripts)
         if self.active_document is self.history:
