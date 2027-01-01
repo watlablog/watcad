@@ -20,6 +20,10 @@ class _View:
         if name in self._raw:
             return self._api._wrap(self._raw[name], (*self._path, name))
         case = self._raw.get("$case")
+        if case and self._api._records[f"case:{case}"].get("kind") == "Kinematics":
+            if name in ("time", "body", "joint", "marker"):
+                return getattr(self._api._numeric(case), name)
+            raise AttributeError(f"Kinematics result has no property {name!r}.")
         if case and name in ("arrays", "path", "probe", "centroids", "evaluate"):
             numerical = self._api._numeric(case)
             if name == "evaluate" and "$evaluation" in self._raw:
@@ -130,8 +134,13 @@ class ScriptAPI:
             name = self._records[f"case:{uid}"]["name"]
             raise RuntimeError(f"Enable Include Numerical Data for {name} in References, then run again.")
         if uid not in self._prepared:
-            from .simulation import NumericalResult
-            self._prepared[uid] = NumericalResult(self._folder / self._folders[uid])
+            directory = self._folder / self._folders[uid]
+            if self._records[f"case:{uid}"].get("kind") == "Kinematics":
+                from .mechanism import load_motion
+                self._prepared[uid] = load_motion(directory)
+            else:
+                from .simulation import NumericalResult
+                self._prepared[uid] = NumericalResult(directory)
         return self._prepared[uid]
 
     def publish(self, name, value, unit="", *, key=None):

@@ -143,9 +143,39 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.p
 | `watcad sim verify` | [梁と 4 穴プレートの静解析](../manual/simulation.md)。従来の回帰検証 | `verification.json`、`report.html` |
 | `watcad verify all --quick` | 梁と円孔板の小規模な実計算。成功時は `QUICK OK` | `summary.json`、`report.html`、各種 CSV |
 | `watcad verify all --full` | 同じ標準問題でメッシュ収束と正式な精度基準を確認 | 同上 |
+| `watcad verify kinematics --quick` / `--full` | [剛体運動学](mechanism-analysis.md) 16 件。Full で 3 条件を正式判定 | HTML、入力と結果の JSON、比較と履歴の CSV |
 | `python -m pytest -q` | GUI を含む pytest の全収集対象。実画面の許可が必要 | pytest の実行結果 |
 
 構造解析の Full は標準問題の数値検証です。全回帰の完了を報告する際は、pytest の対象外を含む必要な検証と未実行項目を[方針](testing-policy.md)に沿って確認します。
+
+### 機構解析の数値検証
+
+開発版の [Kinematics](../manual/kinematics.md) の数値検証は GUI とメッシュ生成を使いません。日常の変更では関連するファイルを選び、数値計算の変更では Full も実行します。`verify all` は従来どおり構造解析の標準問題を扱います。
+
+```sh
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+.venv/bin/python -m pytest -q tests/test_mechanism_model.py tests/test_mechanism_solver.py tests/test_mechanism_oracles.py tests/test_mechanism_verification.py
+.venv/bin/watcad verify kinematics --quick
+.venv/bin/watcad verify kinematics --full
+```
+
+Full は全例の理論値、共通時刻の変化、内部ステップの拘束を検査します。KIN-016 は死点での駆動特異性を検出して合格します。終了コードは成功 0、計算・判定失敗 1、キャンセルファイルによる停止 130 です。Quick や途中で止めた試験の正式判定は `NOT RUN` です。
+
+変更箇所に応じて、Product 連携とケース編集、時刻歴の保存・再読込と別名保存も確認します。後半の 2 行は GUI 依存を導入した環境で Qt を非表示にして実行します。再生中の姿勢と停止後の復元、Python Scripts から Markdown への出力を確認できます。実画面でのマウス選択、OpenGL 描画やダイアログ配置の確認は含みません。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_mechanism_product.py tests/test_mechanism_session.py
+.venv/bin/python -m pytest -q tests/test_mechanism_codec.py tests/test_mechanism_storage.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q tests/test_mechanism_dialogs.py tests/test_mechanism_setup.py tests/test_mechanism_workbench.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true MPLBACKEND=Agg .venv/bin/python -m pytest -q tests/test_mechanism_playback.py tests/test_mechanism_scripts.py
+```
+
+同梱の機構解析は、保存した全コマと回転数を半分にした再計算結果を理論式に照らします。2 行目は実際のサンプルを一時ディレクトリにコピーし、Qt を非表示にしてカードからの読込、コマ送り、原本の保護、初回保存と移動後の再読込を検査します。3D ビューはテスト用の代替を使います。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_mechanism_samples.py tests/test_rendering.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q tests/test_mechanism_sample_open.py
+```
 
 ### 実計算と収束比較
 
@@ -265,7 +295,7 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 
 梁の部品や計算条件を変更した場合は、次の 1 行目を実行します。`Cantilever Beam.watPart` を参照し、解析だけの `Cantilever Bending.watSim`、計算コードと結果を加えた `Beam Deflection Comparison.watSim`、文書とキャプチャも含む `Cantilever Beam Report.watSim`、教材のグラフ PNG を生成します。部品と解析条件を変えずに教材を作り直す場合は 1 行目に `--reuse-solution` を付け、既存の 2 ケースの FEM 結果を再利用します。コードはリポジトリ内の `tools/beam_deflection_comparison.py` を実行します。
 
-2 行目は実画面で Simulation 3 件のサムネイルと一覧を撮影します。Python Scripts と Markdown のカードは、グラフとレポートの出力から用意した同名の PNG を使用します。
+2 行目は実画面で静解析 3 件のサムネイルと一覧を撮影します。Python Scripts と Markdown のカードは、グラフとレポートの出力から用意した同名の PNG を使用します。
 
 ```sh
 .venv/bin/python tools/beam_simulation_sample.py
@@ -280,6 +310,20 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 ```
 
 `sample_assets.py` は実際のウィンドウを開き、サンプルのサムネイルや [マニュアル素材](../assets/) を直接更新します。作業後に差分を確認してください。
+
+### 機構解析のサンプルを更新する
+
+以下は Git 管理中の作例を上書きします。[完成例](../manual/kinematics.md#計算済みの例から始める) の更新時に必要な工程だけを実行してください。
+
+1. 組立を再生成する場合、ファンは上記の `tools/fan_samples.py`、スライダークランクは下の 1 行目を使います。どちらも部品と組立の ID が変わるため、続けて対象の解析も再生成します。
+2. 2 行目は組立から機構を作って解き、保存した `.watSim` を開き直して結果の状態を確認します。ファンは傾けた組立もこの段階で作ります。片方だけ更新するには `--only "Inclined Fan"` または `--only "Slider Crank"` を付けます。
+3. 3 行目は両方のサムネイルと選択位置を示す教材図を実際の形状から生成します。実画面の撮影は不要です。更新後は上記の機構解析サンプルのテストを実行します。
+
+```sh
+.venv/bin/python tools/slider_crank.py
+.venv/bin/python tools/mechanism_samples.py
+MPLBACKEND=Agg .venv/bin/python tools/mechanism_figures.py
+```
 
 ### マニュアルの図を更新する
 

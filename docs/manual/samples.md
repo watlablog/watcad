@@ -8,6 +8,8 @@
 
 <a href="../assets/screenshots/samples.png"><img alt="Help から開く Samples の 5 区分" width="560" src="../assets/screenshots/samples.png"></a>
 
+上の画面は公開版 0.1.0 です。開発版では **Simulation** の静解析 3 件の下に、[機構解析の作例](#組立の動きを再生する開発版) が 2 件加わります。
+
 ## 片持ち梁のたわみを調べる
 
 [梁を作図する](../tutorials/part-cantilever-beam.md) → [固定端・荷重を指定して計算する](../tutorials/analysis-cantilever.md#解析を始める)
@@ -51,6 +53,19 @@
 **Results** の **Path A · Hole** を開くと、穴の周りの円周方向応力を角度別に読めます。1/4 板には通常荷重の **Finite** と無限平板の境界条件を使った **Exact BC** が入っています。[比較の手順と精度の読み方](verification.md)
 
 形状を編集するには **Parts** で同名の部品を選びます。手動でダウンロードするときは、[全板の Part](../../src/watcad/assets/samples/basics/KirschPlate.watPart) と [解析](../../src/watcad/assets/samples/basics/Kirsch%20Tension.watSim)、または [1/4 版の Part](../../src/watcad/assets/samples/basics/KirschPlateQuarter.watPart) と [解析](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.watSim) を同じフォルダに置いてください。
+
+## 組立の動きを再生する（開発版）
+
+**Help → Samples → Simulation** から作例を開きます。**Kinematics.1 → Results · Up to date** をダブルクリックし、**Play** を押します。どちらも計算済みで、1 秒間の動きを 0.01 秒ごとに確認できます。
+
+<a href="../assets/tutorials/kinematics/samples.png"><img src="../assets/tutorials/kinematics/samples.png" width="600" alt="Simulation の Inclined Fan と Slider Crank。どちらも Solved と表示された計算済みの作例"></a>
+
+| 作例 | 試してみること |
+|---|---|
+| [Inclined Fan](../tutorials/simulation-inclined-fan.md) | 斜めの軸で回る羽根上の点を選び、回転数を半分にしたときの速さと加速度を比べる |
+| [Slider Crank](../tutorials/simulation-slider-crank.md) | クランクだけを駆動し、ピストンがどの時刻に折り返すかを調べる |
+
+**Stop** で再生を閉じて **File → Save** を選びます。初回は新しいフォルダ名を指定します。例えば `My Crank` にすると、中に `My Crank.watSim`、`My Crank.watProduct`、部品を収めた `Parts/` ができます。フォルダごと移動し、解析を再開するときは **.watSim** を開いてください。
 
 ## 冷却ファンを調べる
 

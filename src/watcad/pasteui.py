@@ -108,7 +108,7 @@ class BodyCommands:
             reports.refresh_clipboard(self)
 
     def _refresh_cad(self):
-        if self.window.active_simulation:
+        if self.window.active_simulation or self.window.active_motion:
             for action in (self.copy_action, self.paste_action, self.special_action):
                 action.setEnabled(False)
             return
@@ -154,6 +154,8 @@ class BodyCommands:
             reports.clip = None
         if (scripts := vars(self.window).get("scripts")) and scripts.selected():
             return scripts.copy(self)
+        if self.window.active_motion:
+            return
         if self._root():
             product = self.window.active_product
             if product:
@@ -243,6 +245,8 @@ class BodyCommands:
         if self.script_clip:
             if not special:
                 w.scripts.paste(self.script_clip)
+            return
+        if w.active_motion:
             return
         if w.active_product:
             if not special and w.can_switch() and self.component:

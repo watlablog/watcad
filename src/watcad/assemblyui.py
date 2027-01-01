@@ -338,7 +338,7 @@ class AssemblyControls:
 
     @property
     def ws(self):
-        return self.window.active_product
+        return None if getattr(self.window, "active_motion", None) else self.window.active_product
 
     @property
     def busy(self):
@@ -379,6 +379,8 @@ class AssemblyControls:
 
     def draw(self, ws, doc):
         if doc is None:
+            return
+        if getattr(ws, "active_motion", None):
             return
         if not hasattr(ws, "constraint_layer"):
             ws.constraint_layer = ws.viewport.measure_layer = ConstraintLayer(ws)

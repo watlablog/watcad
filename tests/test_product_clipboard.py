@@ -27,7 +27,7 @@ def workspace(history=None, catalog=None):
     ws = ProductWorkspace.__new__(ProductWorkspace)
     QObject.__init__(ws)
     ws.history, ws.catalog = history or ProductHistory(), catalog or Catalog()
-    ws.window = Mock(documents={})
+    ws.window = Mock(documents={}, active_motion=None)
     ws.window.can_switch.return_value = True
     ws.window.benches.callers = {}
     ws.simulation, ws.key = None, 1

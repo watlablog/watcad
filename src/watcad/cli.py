@@ -61,22 +61,24 @@ def verify(output_root: Path) -> tuple[Path, bool]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="WATCAD design, simulation and verification")
     commands = parser.add_subparsers(dest="command", required=True)
-    verification = commands.add_parser("verify", help="Check CAD geometry or run structural benchmarks")
-    verification.add_argument("benchmark", nargs="?", choices=("cantilever", "kirsch", "kirsch_plate", "all"),
-                              help="Structural benchmark to solve. Omit to run the three CAD plate checks.")
+    verification = commands.add_parser("verify", help="Check CAD geometry, structural analysis or kinematics")
+    verification.add_argument("benchmark", nargs="?",
+                              choices=("cantilever", "kirsch", "kirsch_plate", "all", "kinematics"),
+                              help="Benchmark to solve (all = structural). Omit for the three CAD plate checks.")
     verification.add_argument("--output", type=Path)
     modes = verification.add_mutually_exclusive_group()
-    modes.add_argument("--quick", action="store_true", help="Small structural smoke test (default)")
-    modes.add_argument("--full", action="store_true", help="Full structural convergence suite")
-    verification.add_argument("--orders", type=int, nargs="+", choices=(1, 2), default=(1, 2),
-                              help="1 = TET4, 2 = TET10. Defaults to both.")
-    verification.add_argument("--levels", type=int, help="Number of beam mesh levels")
-    verification.add_argument("--divisions", type=int, nargs="+", help="Full rim division counts")
-    verification.add_argument("--max-dofs", type=int, default=180000, help="DOF limit per solve (up to 180000)")
-    verification.add_argument("--displacement-tolerance", type=float, default=.01,
-                              help="Relative change for displacement convergence (default 0.01)")
-    verification.add_argument("--stress-tolerance", type=float, default=.02,
-                              help="Relative change for stress and Kt convergence (default 0.02)")
+    modes.add_argument("--quick", action="store_true", help="Smoke test (default)")
+    modes.add_argument("--full", action="store_true", help="Run the complete numerical verification suite")
+    structural = verification.add_argument_group("Structural benchmarks only")
+    structural.add_argument("--orders", type=int, nargs="+", choices=(1, 2),
+                            help="1 = TET4, 2 = TET10. Defaults to both.")
+    structural.add_argument("--levels", type=int, help="Number of beam mesh levels")
+    structural.add_argument("--divisions", type=int, nargs="+", help="Full rim division counts")
+    structural.add_argument("--max-dofs", type=int, help="DOF limit per solve (up to 180000)")
+    structural.add_argument("--displacement-tolerance", type=float,
+                            help="Relative change for displacement convergence (default 0.01)")
+    structural.add_argument("--stress-tolerance", type=float,
+                            help="Relative change for stress and Kt convergence (default 0.02)")
     verification.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     viewer = commands.add_parser("view", help="Open the CAD workbench")
     viewer.add_argument("--holes", type=int, choices=(4,), help="Start with the editable four-hole sample")
@@ -91,19 +93,25 @@ def main(argv: list[str] | None = None) -> int:
             from .ui import run
 
             return run(args.holes)
-        if args.benchmark:
+        options = {key: value for key, value in vars(args).items() if value is not None and key in
+                   ("orders", "levels", "divisions", "max_dofs", "displacement_tolerance", "stress_tolerance")}
+        if args.benchmark == "kinematics":
+            if options:
+                verification.error("Structural benchmark options cannot be used for kinematics.")
+            from .verification.mechanism import verify as kinematics
+            report = kinematics(output=args.output, full=args.full,
+                                cancelled=lambda: args.cancel_file is not None and args.cancel_file.exists())
+        elif args.benchmark:
             configure_cache()
             from .verification import verify as structural
-            report = structural(args.benchmark, output=args.output, orders=args.orders, levels=args.levels,
-                                divisions=args.divisions, full=args.full, max_dofs=args.max_dofs,
-                                displacement_tolerance=args.displacement_tolerance,
-                                stress_tolerance=args.stress_tolerance,
+            report = structural(args.benchmark, output=args.output, full=args.full, **options,
                                 cancelled=lambda: args.cancel_file is not None and args.cancel_file.exists())
-            if report.summary["status"] == "CANCELLED":
-                return 130
-            return 0 if report.summary["status"] in ("QUICK OK", "PASS") else 1
-        _, passed = verify(args.output or Path(".local/m1"))
-        return 0 if passed else 1
+        else:
+            _, passed = verify(args.output or Path(".local/m1"))
+            return 0 if passed else 1
+        if report.summary["status"] == "CANCELLED":
+            return 130
+        return 0 if report.summary["status"] in ("QUICK OK", "PASS") else 1
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         print(f"{args.command} failed: {error}", file=sys.stderr)
         if args.command == "view" and isinstance(error, ImportError):

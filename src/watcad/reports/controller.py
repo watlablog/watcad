@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox, QWidget
 
-from ..pyscript.binding import Binding as OwnerInfo
+from ..pyscript.binding import Binding as OwnerInfo, activate_owner, analysis_of
 from ..pyscript.library import ScriptLibrary
 from ..pyscript.snapshot import Snapshot
 from ..pyscript.tree import MetadataDialog
@@ -139,7 +139,7 @@ class ReportController:
     def sync_actions(self):
         ready = self.w.can_switch()
         self.temporary.setEnabled(ready)
-        self.camera.setEnabled(ready and self.editable(self.owner))
+        self.camera.setEnabled(ready and self.editable(self.owner) and not getattr(self.owner, "is_motion", False))
         self.manager.setEnabled(ready and bool(self.owner or self.active_editor))
         for a in self.actions:
             a.setEnabled(ready and self.editable(self.owner))
@@ -177,8 +177,8 @@ class ReportController:
                     page.timer.start()
             for ws in self.w.documents.values():
                 self.refresh_status(ws.history)
-                if ws.simulation:
-                    self.refresh_status(ws.simulation.doc)
+                if tab := analysis_of(ws):
+                    self.refresh_status(tab.doc)
             for key, dlg in list(self.dialogs.items()):
                 if (dlg.owner and not self.workspace(dlg.owner)
                         or dlg.temporary and (dlg.temporary not in self.pages.values() or dlg.temporary.uid)):
@@ -221,15 +221,7 @@ class ReportController:
                 self.debounce.start()
 
     def activate_owner(self, owner):
-        ws = self.workspace(owner)
-        if not ws or not self.w.activate_document(ws.key):
-            return False
-        if ws.simulation:
-            if owner is ws.simulation.doc and not ws.simulation.active:
-                ws.simulation.enter()
-            elif owner is ws.history and ws.simulation.active:
-                ws.simulation.leave()
-        return self.w.manager.active_document is owner
+        return activate_owner(self.w, self.workspace(owner), owner)
 
     def activate(self, key):
         if not self.w.can_switch():
@@ -416,8 +408,8 @@ class ReportController:
             choices = []
             for ws in self.w.documents.values():
                 choices.append(ws.history)
-                if ws.simulation and not ws.simulation.missing:
-                    choices.append(ws.simulation.doc)
+                if (tab := analysis_of(ws)) and not tab.missing:
+                    choices.append(tab.doc)
             if not choices:
                 page.warning("Create or open a CAD document first.")
                 return False
@@ -639,8 +631,9 @@ class ReportController:
             menu.addAction(self.manager)
         if single and kind in ("captures", "capture"):
             menu.addAction(self.camera)
-        if single and can_edit and kind in ("markdown_document", "capture", "script", "script_output",
-                                            "case", "spec", "results", "mesh", "field", "quality"):
+        if single and can_edit and (kind in ("markdown_document", "capture", "script", "script_output")
+                or not getattr(self.owner, "is_motion", False) and kind in (
+                    "case", "spec", "results", "mesh", "field", "quality")):
             menu.addAction("Local Update", lambda: self.update.local(keys[0]))
         if can_edit and reserved and all(k[0] in (*tree.DOCS, "capture") for k in keys):
             menu.addAction(self.w.delete_action)
@@ -777,7 +770,7 @@ class ReportController:
         from .capture_panel import create
         page = page or self.active_editor
         owner = page.owner if page else self.owner
-        if self.activate_owner(owner):
+        if not getattr(owner, "is_motion", False) and self.activate_owner(owner):
             create(self, owner, page, uid)
 
     def recapture(self, owner, uid, done):

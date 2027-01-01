@@ -53,9 +53,10 @@ def jobs(doc, states, *, key=None, assembly_status=None, editors=(), pages=()):
     for spec in getattr(doc, "specs", ()):
         if include("spec", spec["id"]):
             yield Job("spec", spec["id"], spec["name"], doc.mesh_status(spec["id"]))
-    for c in getattr(doc, "cases", ()):
-        if include("case", c["id"]):
-            yield Job("case", c["id"], c["name"], doc.status(c))
+    if not getattr(doc, "is_motion", False):
+        for c in getattr(doc, "cases", ()):
+            if include("case", c["id"]):
+                yield Job("case", c["id"], c["name"], doc.status(c))
     for item in doc.scripts.items.values():
         if (item.kind == "script" and include("script", item.uid)
                 and (target or scripts.get(item.uid, item.keep_results))):
@@ -252,7 +253,7 @@ class UpdateController:
         if not getattr(w, "benches", None):
             return
         action, button = w.benches.update_action, w.assembly.update_button
-        visible = self.r.editable(owner)
+        visible = self.r.editable(owner) and not getattr(w, "active_motion", None)
         action.setVisible(visible)
         button.setVisible(visible)
         if not visible:

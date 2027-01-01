@@ -25,6 +25,9 @@ def records_for(owner, history=None, catalog=None):
     """The owner of a registered buffer never follows a change of active tab."""
     if owner is None:
         return {}
+    if getattr(owner, "is_motion", False):
+        from .mechanism import motion_records
+        return motion_records(owner, history, catalog)
     from .models import part_records, product_records
     if hasattr(owner, "cases"):
         from .simulation import simulation_records
@@ -100,7 +103,7 @@ class Snapshot:
         for model in (owner, history):
             if model is None:
                 continue
-            session = getattr(model, "session", model)
+            session = model if getattr(model, "is_motion", False) else getattr(model, "session", model)
             documents.append(dict(id=session.document_id, revision=getattr(session, "model_revision", None),
                                   saved=session.save_revision))
         snapshot.documents = tuple(documents)
@@ -108,7 +111,9 @@ class Snapshot:
             ids = {case_id(r.key, records[r.key]) for r in references
                    if r.numerical and r.alias in snapshot.aliases}
             ids = sorted(uid for uid in ids if uid and "$revision" in records.get("results:" + uid, {}))
-            if ids:
+            if getattr(owner, "is_motion", False):
+                snapshot.results = {uid: owner.session.studies[uid].last_result for uid in ids}
+            elif ids:
                 from .simulation import selected_results
                 snapshot.results = selected_results(owner, ids, history)
         return snapshot
@@ -116,10 +121,14 @@ class Snapshot:
     def prepare(self, folder, cancelled=lambda: False, progress=lambda *args: None):
         folders, shared = {}, {}
         for i, (uid, result) in enumerate(self.results.items()):
-            from .simulation import export_result
             directory = folder / f"case{i}"
             directory.mkdir()
-            export_result(result, directory, cancelled, shared=shared)
+            if self.records["case:" + uid].get("kind") == "Kinematics":
+                from .mechanism import export_motion
+                export_motion(result, directory, cancelled)
+            else:
+                from .simulation import export_result
+                export_result(result, directory, cancelled, shared=shared)
             folders[uid] = directory.name
             progress(i + 1, len(self.results))
         if cancelled():

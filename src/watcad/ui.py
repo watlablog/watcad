@@ -160,6 +160,10 @@ class ViewerWindow(QMainWindow):
         return self.manager.active if isinstance(self.history, ProductHistory) else None
 
     @property
+    def active_motion(self):
+        return getattr(self.manager.active, "active_motion", None)
+
+    @property
     def active_simulation(self):
         sim = getattr(self.manager.active, "simulation", None)
         return sim if sim and sim.active else None
@@ -593,7 +597,7 @@ class ViewerWindow(QMainWindow):
         product = self.active_product
         sim = self.active_simulation
         self.benches.set_active()
-        if product:
+        if product and not self.active_motion:
             self.assembly.refresh()
         self.console_action.setEnabled(not product and not sim and self.can_switch())
         self.model_bridge.changed.emit()
@@ -626,7 +630,8 @@ class ViewerWindow(QMainWindow):
         for action in (self.save_action, self.save_as_action, self.save_all_action, self.save_management_action,
                        self.close_action, self.close_all_action):
             action.setEnabled(has_document and self.can_switch())
-        camera_available = available or bool(sim and sim.queue) or (has_document and self.model_bridge.task is not None)
+        camera_available = (available or bool(sim and sim.queue) or bool(self.active_motion and self.active_motion.queue)
+                            or (has_document and self.model_bridge.task is not None))
         self.fit_action.setEnabled(camera_available)
         for action in (self.tree_action, self.properties_action):
             action.setEnabled(available)
@@ -653,6 +658,8 @@ class ViewerWindow(QMainWindow):
             scripts.sync_actions()
         if reports := vars(self).get("reports"):
             reports.sync_actions()
+        if self.active_motion:
+            self.benches.motion.refresh()
         if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel, GeometryPanel)):
             self.panel.set_busy(busy)
 
@@ -1096,6 +1103,8 @@ class ViewerWindow(QMainWindow):
     def _mode_changed(self):
         if not self.history:
             return
+        if self.active_motion:
+            self.active_motion.playback.close()
         self.viewport.mode = self.mode_combo.currentData()
         if self.state == "Idle":
             self.settings.selection_mode = self.viewport.mode
@@ -1730,6 +1739,8 @@ class ViewerWindow(QMainWindow):
             return
         if self.files.active or not self.history:
             return
+        if self.active_motion:
+            return self.active_motion.escape()
         if self.active_simulation:
             self.active_simulation.escape()
             return
@@ -1774,6 +1785,8 @@ class ViewerWindow(QMainWindow):
     def undo(self):
         if self.busy or not self.history:
             return
+        if self.active_motion:
+            return self.active_motion.command("undo")
         if vars(self).get("scripts") and self.scripts.history_step(False):
             return
         if self.active_simulation:
@@ -1798,6 +1811,8 @@ class ViewerWindow(QMainWindow):
     def redo(self):
         if self.busy or not self.history:
             return
+        if self.active_motion:
+            return self.active_motion.command("redo")
         if vars(self).get("scripts") and self.scripts.history_step(True):
             return
         if self.active_simulation:
@@ -1833,7 +1848,7 @@ class ViewerWindow(QMainWindow):
         self.preselection.clear()
         self.settings.tree_visible = not self.settings.tree_visible
         for part in self.documents.values():
-            tree = part.simulation.tree if part.simulation and part.simulation.active else part.tree
+            tree = part.display_tree
             tree.setVisible(self.settings.tree_visible)
 
     def insert_body(self):
@@ -1906,6 +1921,8 @@ class ViewerWindow(QMainWindow):
         self.part_tree.set_visibility([("body", body_id)])
 
     def delete_selected(self):
+        if self.active_motion:
+            return self.active_motion.command("delete")
         if vars(self).get("reports") and self.reports.selected():
             return self.reports.delete()
         if vars(self).get("scripts") and self.scripts.selected():
@@ -2026,6 +2043,8 @@ class ViewerWindow(QMainWindow):
         dialog.open()
 
     def properties(self, body_id=None):
+        if self.active_motion:
+            return self.active_motion.command("edit")
         if body_id is None and vars(self).get("reports") and self.reports.selected():
             return self.reports.properties()
         if body_id is None and vars(self).get("scripts") and self.scripts.selected():
@@ -2094,6 +2113,10 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
+        if self.active_motion and self.active_motion.queue:
+            self.active_motion.escape()
+            event.ignore()
+            return
         if (reports := vars(self).get("reports")) and reports.update.running:
             reports.update.stop()
             event.ignore()

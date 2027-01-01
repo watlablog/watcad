@@ -437,7 +437,7 @@ class Editor(QWidget):
     def refresh(self):
         self.timer.stop()
         self.reference.setEnabled(bool(self.owner))
-        self.camera.setEnabled(bool(self.owner))
+        self.camera.setEnabled(bool(self.owner) and not getattr(self.owner, "is_motion", False))
         self.return_action.setEnabled(bool(self.owner))
         self.apply_action.setEnabled(not self.uid or self.host.editable(self.owner))
         resolver = self.host.resolver(self)
@@ -524,6 +524,8 @@ class Editor(QWidget):
     def choose_reference(self):
         doc = self.host.document(self.owner)
         if not doc.reports.captures and not any(e.result for e in doc.scripts.items.values()):
+            if getattr(doc, "is_motion", False):
+                return self.warning("Run a script with Keep Results in this Simulation first.")
             return self.warning("Create a Capture View or run a script with Keep Results in this document first.")
         dialog = ReferenceDialog(self)
         dialog.exec()

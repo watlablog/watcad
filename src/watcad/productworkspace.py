@@ -30,6 +30,35 @@ class ProductWorkspace(DocumentWorkspace):
         self._dragging = False
         self._hover = self._hover_actor = None
         self._hint = ""
+        self.motion = None
+
+    @property
+    def active_motion(self):
+        return self.motion if self.motion and self.motion.active else None
+
+    @property
+    def display_tree(self):
+        return self.motion.tree if self.active_motion else self.tree
+
+    def layout_tree(self):
+        if self.active_motion:
+            self.motion.layout()
+        else:
+            super().layout_tree()
+
+    def enter_motion(self):
+        if self.active_motion:
+            return
+        from .sim.mechanism.workbench import MotionTab
+        from .sim.mechanism.product import ProductSource
+        try:
+            self.activated()
+            source = ProductSource.from_workspace(self)
+            if self.motion is None:
+                self.motion = MotionTab(self, source)
+            self.motion.enter(source)
+        except ValueError as exc:
+            self.error(exc)
 
     def bind(self):
         w, view = self.window, self.viewport
@@ -48,6 +77,8 @@ class ProductWorkspace(DocumentWorkspace):
         view.context_clicked.connect(self._active(self.context_menu))
 
     def suspend(self):
+        if self.motion:
+            self.motion.playback.close()
         self.viewport.cancel_navigation()
         self.clear()
         self.selection_text = self.window.selection_label.text()
@@ -55,12 +86,16 @@ class ProductWorkspace(DocumentWorkspace):
         self.notice = bar.diagnostic, bar.error, not bar.isHidden()
 
     def dispose(self):
+        if self.motion:
+            self.motion.dispose()
         self.viewport.removeEventFilter(self.window.assembly.palette)
         self.viewport.removeEventFilter(self.window)
         self.viewport.dispose()
         self.viewport.deleteLater()
 
     def prompt(self):
+        if self.active_motion:
+            return self.motion.prompt()
         if self.window.assembly.busy and self._hint:
             return self._hint
         if self.errors:
@@ -93,14 +128,18 @@ class ProductWorkspace(DocumentWorkspace):
             bar.display(None)
 
     def activated(self):
+        if self.active_motion:
+            self.motion.playback.close()
         self.catalog.watch(self.window.documents.values())
         current = self.catalog.resolve(self.history.document, self.history.session.document_id,
                                        latest=self._repair)
         self.stale = current.stale
-        if current.errors != self.resolved.errors:
+        if current.errors != self.resolved.errors or (self.motion and current.labels != self.resolved.labels):
             self.errors = {}
             self.refresh()
         else:
+            if self.motion and not current.stale:
+                self.resolved = current
             selected = self.tree.order.copy()
             self.tree.rebuild()
             if selected:
@@ -109,6 +148,8 @@ class ProductWorkspace(DocumentWorkspace):
                 self.set_selection(self.selection, constraint=self.selected_constraint)
             self._report()
         self.update_work_label()
+        if self.active_motion:
+            self.motion.revalidate()
 
     def update_work_label(self):
         active = self.history.document.node(self.history.active_id)
@@ -209,6 +250,8 @@ class ProductWorkspace(DocumentWorkspace):
         w = self.window
         if w.busy or w.active_product is not self:
             return
+        if self.active_motion:
+            return self.motion.pick(self.scene.hit(self.viewport, x, y))
         symbol = w.assembly.symbol_at(self, x, y)
         if symbol:
             self.tree.select([("constraint", symbol)])
@@ -241,6 +284,8 @@ class ProductWorkspace(DocumentWorkspace):
             view.render()
 
     def _hover_at(self, x, y):
+        if self.active_motion and (self.motion.playback.active or self.motion.source is None):
+            return
         view = self.viewport
         hit = view.pick(x, y)
         if hit == self._hover:
@@ -267,7 +312,11 @@ class ProductWorkspace(DocumentWorkspace):
             if kind == QEvent.Type.Leave:
                 self.clear()
             if kind == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-                self.delete_selected()
+                if self.active_motion:
+                    if not event.isAutoRepeat():
+                        self.motion.command("delete")
+                else:
+                    self.delete_selected()
                 return True
             if (kind == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
                     and w.assembly.panel is not None):
@@ -278,6 +327,9 @@ class ProductWorkspace(DocumentWorkspace):
                         QEvent.Type.MouseMove, QEvent.Type.MouseButtonDblClick):
                 x, y = event.position().x(), event.position().y()
                 left = event.button() == Qt.MouseButton.LeftButton
+                if self.active_motion and kind == QEvent.Type.MouseButtonDblClick and left:
+                    self.click(x, y)
+                    return True
                 if kind == QEvent.Type.MouseButtonDblClick and left and not w.assembly.busy:
                     symbol = w.assembly.symbol_at(self, x, y)
                     if symbol:
@@ -305,6 +357,8 @@ class ProductWorkspace(DocumentWorkspace):
     def context_menu(self, x, y):
         if self.window.busy:
             return
+        if self.active_motion:
+            return self.motion.context_menu(x, y)
         if not self.window.assembly.busy and (hit := self.scene.hit(self.viewport, x, y)):
             self.set_selection([hit])
         menu = QMenu(self.viewport)

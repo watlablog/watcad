@@ -23,7 +23,7 @@ WATCAD は、**シミュレーション駆動設計**（Simulation-Driven **Desi
 2. [ファイル構成](docs/file-structure.md)　部品・組立・解析の関係
 3. [導入](#インストール)　対応環境と起動方法
 4. [使い方](docs/README.md)　マウス操作とツールの解説
-5. [チュートリアル](docs/tutorials/README.md)　部品設計から技術レポートまでの 16 作例
+5. [チュートリアル](docs/tutorials/README.md)　公開版の 16 作例と開発版の機構解析 2 作例
 
 ## インストール
 

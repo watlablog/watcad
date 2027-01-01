@@ -8,6 +8,7 @@ from .assemblyui import AssemblyControls
 from .product import ProductHistory
 from .pyscript.tree import icon as script_icon
 from .sim.controls import SimulationTools, sim_icon
+from .sim.mechanism.tools import MotionTools
 
 
 class Workbenches:
@@ -25,6 +26,8 @@ class Workbenches:
         self.insert_component.setIcon(icon("Part"))
         w.assembly = AssemblyControls(w)
         w.simulation_tools = SimulationTools(w)
+        self.motion = MotionTools(w)
+        self.in_motion = False
         self.update_action = w.view_toolbar.addWidget(w.assembly.update_button)
         self.update_action.setVisible(False)
         w.assembly.set_active(False)
@@ -54,24 +57,30 @@ class Workbenches:
         """Reconcile global actions with the editing target, including paired tabs."""
         w = self.w
         document = w.manager.active_document
-        product = isinstance(document, ProductHistory)
-        simulation = document is not None and document is not w.history
+        motion = bool(w.active_motion)
+        product = isinstance(document, ProductHistory) and not motion
+        simulation = not motion and document is not None and document is not w.history
         report = w.reports.active_editor is not None
         scripting = report or w.scripts.active_editor is not None
-        active = ("Markdown" if report else "Python Script" if scripting else "Simulation" if simulation
+        active = ("Markdown" if report else "Python Script" if scripting else "Simulation" if simulation or motion
                   else "Assembly Design" if product else "Part Design")
         part = active == "Part Design"
-        if self.current != active:
+        if self.current != active or self.in_motion != motion:
             self.current = active
+            self.in_motion = motion
             for action in self.insert.actions():
                 self.insert.removeAction(action)
             self.insert.menuAction().setVisible(not scripting)
-            if not scripting:
+            if motion and not scripting:
+                self.insert.addAction(self.motion.menu.menuAction())
+            elif not scripting:
                 self.insert.addActions([self.add_child, self.insert_component] if product
                                        else w.simulation_tools.insert if simulation else self.part_actions)
+            if not scripting:
                 self.insert.addActions(w.reports.actions)
                 self.insert.addActions(w.scripts.actions)
             w.simulation_tools.set_visible(bool(simulation))
+            self.motion.toolbar.setVisible(motion and not scripting)
             w.part_toolbar.setVisible(part)
             w.appearance.toolbar.setVisible(part)
             w.assembly.set_active(product)
@@ -82,7 +91,7 @@ class Workbenches:
         if w.state != "Sketcher":
             w.workbench.setText(f"  {active}  ")
         self.button.setIcon(w.reports.actions[1].icon() if report else script_icon("script") if scripting
-                            else sim_icon(active) if simulation else icon(active))
+                            else sim_icon(active) if simulation or motion else icon(active))
         self.button.setToolTip(active)
         self.button.setAccessibleName(active)
         for kind, action in self.actions.items():
@@ -102,6 +111,13 @@ class Workbenches:
             w.simulation_tools.enter()
             self.set_active()
             return
+        if w.active_motion:
+            if w.active_motion.missing:
+                w.active_motion.ws.error(w.active_motion.prompt())
+                return
+            w.active_motion.leave()
+            if kind == "Assembly Design":
+                return
         if kind == "Part Design" and w.active_simulation:
             w.active_simulation.leave()
             return
@@ -114,10 +130,14 @@ class Workbenches:
         caller = self.callers.get(w.active_key)
         if product and caller in w.documents:
             w.activate_document(caller)
+            if w.active_motion:
+                w.active_motion.leave()
             return
         for key in reversed(w.manager._recent):
             if isinstance(w.documents[key].history, ProductHistory) == product:
                 w.activate_document(key)
+                if product and w.active_motion:
+                    w.active_motion.leave()
                 if not product and w.active_simulation:
                     w.active_simulation.leave()
                 return

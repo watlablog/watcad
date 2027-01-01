@@ -246,6 +246,8 @@
 
 </details>
 
+**回転中の羽根の速さを知りたいときは**、[S04 斜め軸ファン](simulation-inclined-fan.md) に進みます。開発版の **Simulation → Inclined Fan** では、この組立を傾けた状態で羽根車を回し、羽根上の点の速度と加速度を読み取ります。
+
 [← A01 ボルトの組立](product-bolted-plate.md) · [組立の操作マニュアル](../manual/assembly.md) · [S01 片持ち梁の曲げ →](analysis-cantilever.md)
 
 [WATCADの導入](../../README.md#インストール) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md)

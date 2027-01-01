@@ -1,6 +1,19 @@
 import numpy as np
 
-from watcad.rendering import BASIS, CAMERA, rasterize
+from watcad.rendering import BASIS, CAMERA, rasterize, rasterize_view
+
+
+def test_custom_view_preserves_color_and_culls_back_faces():
+    mesh = {"points": [[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+            "triangles": [[0, 1, 2]], "face_normals": [[0., 0., 1.]]}
+    bounds = np.array([2., 1.])
+    colors = [[.1, .2, .3]]
+    image = rasterize_view(mesh, 100, np.eye(3), -bounds, bounds, colors, background=1)
+    assert image.shape == (50, 100, 3)
+    np.testing.assert_array_equal(image[25, 50], colors[0])
+    np.testing.assert_array_equal(image[0, 0], np.ones(3))
+    back = rasterize_view(mesh, 100, np.diag([-1., 1., -1.]), -bounds, bounds, colors)
+    np.testing.assert_array_equal(back, np.ones_like(image))
 
 
 def test_depth_buffer_is_independent_of_triangle_submission_order():

@@ -4,7 +4,12 @@
 
 ## Unreleased
 
-現在、次版向けに記録された変更はありません。
+- [3D 剛体の運動学（Kinematics）](docs/manual/kinematics.md) を Python で計算できます。7 種類のジョイント、歯車・ラック・ねじの運動伝達、自由度と特異点の診断に対応しました。
+- Product から **Start → Simulation → Insert → Mechanism Analysis → Kinematics** で、確定した配置にジョイントと駆動条件を設定できます。複数ケースでの機構の共有・複製、診断、計算、最大値の確認に対応しました。
+- 機構と計算結果を Product 参照の `.watSim`（形式 7）に保存できます。再生、コマ送り、時刻ごとの数値確認と、Python Scripts でのグラフ作成、Markdown への引用に対応しました。従来の静解析の読込・保存形式は維持しています。
+- `watcad verify kinematics --full` で標準 16 モデルを理論式と比較し、HTML・JSON・CSV を出力できます。
+- **Help → Samples → Simulation** に計算済みの [Inclined Fan](docs/tutorials/simulation-inclined-fan.md) と [Slider Crank](docs/tutorials/simulation-slider-crank.md) を追加しました。回転数を変えて再計算し、解析・組立・部品を新しいフォルダにまとめて保存できます。
+- 機構解析を開き直したとき、同じ参照面から得た位置や方向の丸め差だけで **Update Required** が付く問題を修正しました。
 
 ## 0.1.0 — 2027-01-01
 

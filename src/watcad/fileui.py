@@ -118,7 +118,7 @@ class PartFiles:
         if not w.history or not w.manager.active.dirty:
             return True
         ws = w.manager.active
-        name = ws.close_label.rstrip(" *") if ws.simulation else w.history.session.path or w.history.document.name
+        name = ws.close_label.rstrip(" *") if ws.analysis else w.history.session.path or w.history.document.name
         answer = QMessageBox.question(w, "Unsaved changes", f"<p>Save changes to “{escape(str(name))}”?</p>",
                                       BUTTON.Save | BUTTON.Discard | BUTTON.Cancel, BUTTON.Save)
         return answer if answer == BUTTON.Save else answer == BUTTON.Discard
@@ -135,7 +135,7 @@ class PartFiles:
             history = self.window.documents[key].history
             path = history.session.path
             label = f"{path.name}  —  {path.parent}" if path else history.document.name
-            if self.window.documents[key].simulation:
+            if self.window.documents[key].analysis:
                 label = self.window.documents[key].close_label
             item = QListWidgetItem(label, parts)
             item.setToolTip(str(path) if path else label)
@@ -190,7 +190,7 @@ class PartFiles:
         drafts = {}
         for key in keys:
             ws = w.documents[key]
-            owners = (ws.history, ws.simulation.doc) if ws.simulation else (ws.history,)
+            owners = (ws.history, ws.analysis.doc) if ws.analysis else (ws.history,)
             if reports := vars(w).get("reports"):
                 for page in reports.pending(*owners):
                     drafts[key, id(page.owner), page.uid] = page.draft()
@@ -315,7 +315,7 @@ class PartFiles:
         for key, part in self.window.documents.items():
             current = part.history.session.path
             if path.suffix.lower() == ".watsim":
-                current = part.simulation.doc.path if part.simulation else None
+                current = part.analysis.doc.path if part.analysis else None
             if current is None or key == exclude:
                 continue
             if current == path:
@@ -361,11 +361,16 @@ class PartFiles:
                     continue
                 if existing is not None:
                     w.activate_document(existing)
+                    if path.suffix.lower() == ".watproduct" and w.active_motion:
+                        w.active_motion.leave()
                     if path.suffix.lower() == ".watpart" and w.active_simulation and not w.active_simulation.missing:
                         w.active_simulation.leave()
                     if path.suffix.lower() == ".watsim":
                         try:
-                            w.manager.active.simulation.enter()
+                            if w.active_product:
+                                w.active_product.enter_motion()
+                            else:
+                                w.manager.active.simulation.enter()
                         except ValueError as exc:
                             errors.append(f"{path.name} — {exc}")
                     continue
@@ -525,8 +530,10 @@ class PartFiles:
         self.manage(save_all=True)
 
     def _sample_folder(self, plan, ws, key, suggested_name):
+        title = ("Save Sample Simulation, Product and Parts in a New Folder"
+                 if ws.analysis else "Save Sample Product and Parts in a New Folder")
         name, _ = QFileDialog.getSaveFileName(
-            self.window, "Save Sample Product and Parts in a New Folder",
+            self.window, title,
             suggested_name or ws.history.document.name + ".watProduct", PRODUCT_FILTER,
             options=QFileDialog.Option.DontConfirmOverwrite)
         if not name:
@@ -551,17 +558,18 @@ class PartFiles:
     def _choose_save(self, plan, ws, save_as, suggested_name, script):
         from .savedialog import choose_target
         w = self.window
-        if ws.simulation and ws.simulation.missing:
-            raise ValueError("Relink the Part before saving.")
+        model = "Product" if isinstance(ws.history, ProductHistory) else "Part"
+        if ws.analysis and ws.analysis.missing:
+            raise ValueError(f"Relink the {model} before saving.")
         key = history_key(ws.history)
         plan.save(key)
         bundle = isinstance(ws.history, ProductHistory) and self._bundle(ws)
         if bundle and not self._sample_folder(plan, ws, key, suggested_name):
             return False
-        if ws.simulation:
+        if ws.analysis:
             sim = next(parent for parent in plan.graph.parents[key]
                        if plan.entries[parent].kind == "Sim")
-            plan.save(sim)
+            plan.save(sim, plan.destination(key).with_suffix(".watSim") if bundle else None)
         if plan.reasons:
             labels = [str(plan.entries[k].path or plan.entries[k].name) for k in plan.reasons]
             if QMessageBox.question(w, "Save Referenced Documents",
@@ -578,21 +586,21 @@ class PartFiles:
             if suggested_name and target == key:
                 suggestion = suggestion.with_name(suggested_name)
             title = None
-            if ws.simulation:
+            if ws.analysis:
                 if target == sim:
                     suggestion = plan.destination(key).with_suffix(".watSim")
-                title = "Save Part and Simulation — " + ("Part" if target == key else "Simulation")
+                title = f"Save {model} and Simulation — {item.kind}"
             path = choose_target(w, item, suggestion, title)
             if not path:
                 return False
-            if ws.simulation and save_as and path == item.path:
+            if ws.analysis and save_as and path == item.path:
                 raise ValueError("Choose two new paths for the independent copy.")
             if script and path == item.path and QMessageBox.question(
                     w, "Overwrite Part", f"Replace the current file “{escape(path.name)}”?",
                     BUTTON.Save | BUTTON.Cancel, BUTTON.Cancel) != BUTTON.Save:
                 return False
             plan.save(target, path)
-        if ws.simulation and plan.fork(key):
+        if ws.analysis and plan.fork(key):
             plan.redirect(sim, key)
         return True
 
@@ -657,8 +665,8 @@ class PartFiles:
             self._finish(message, success=True)
             if warnings:
                 w.rebuild_warning.display("\n".join(warnings[:3]), reopen=True)
-            for history, view in copies:
-                w.add_document(history, view)
+            for history, view, catalog in copies:
+                w.add_document(history, view, catalog)
             if after:
                 after()
 
@@ -676,6 +684,15 @@ class PartFiles:
                 doc = item.source
                 doc.path, doc.stamp = result.path, result.stamp
                 doc.document_id, doc.save_revision = result.identity[0], result.stamp.save_revision
+                if getattr(doc, "is_motion", False):
+                    doc.session, doc.source = result.history.session, result.history.source
+                    doc.view = result.history.view
+                    ws.motion.source = doc.session.source
+                    doc.mark_saved()
+                    notices.extend(result.notices)
+                    if scripts := vars(w).get("scripts"):
+                        scripts.saved_links(doc)
+                    continue
                 doc.view["camera"] = result.history.view["camera"]
                 if result.links:
                     doc.redirect_script_source(ws.history.session.document_id)
@@ -684,8 +701,8 @@ class PartFiles:
                 doc.bind(ws.history, relink=ws.history.session.document_id != doc.source["document_id"])
                 doc.mark_saved()
                 notices.extend(result.notices)
-                if ws.simulation.active:
-                    ws.simulation.tree.rebuild()
+                if ws.analysis.active:
+                    ws.analysis.tree.rebuild()
                 continue
 
             if not item.path:
@@ -693,17 +710,25 @@ class PartFiles:
             if not ws or key in plan.preserve_tabs:
                 continue
             history = ws.history
+            if plan.fork(key) and ws.analysis and not any(
+                    plan.entries[p].kind == "Sim" and (p, key) in plan.switches
+                    for p in plan.graph.parents[key]):
+                # Keep the original tab with its analysis. Give the independent
+                # copy its own catalog, including any propagated subassemblies.
+                catalog = None
+                if item.kind == "Product":
+                    catalog = Catalog()
+                    for child in plan.graph.order([key])[:-1]:
+                        entry = plan.entries[child]
+                        catalog.register(Reference.capture(entry.source, entry.view))
+                        if child in results:
+                            catalog.register(Reference.capture(results[child].history, entry.view))
+                copies.append((result.history, item.view, catalog))
+                continue
             if item.kind == "Product":
                 self._bind_product(ws, result, {c: results[c].routes for c in result.links})
                 if scripts := vars(w).get("scripts"):
                     scripts.saved_links(history)
-            elif plan.fork(key) and ws.simulation and not any(
-                    plan.entries[p].kind == "Sim" and (p, key) in plan.switches
-                    for p in plan.graph.parents[key]):
-                # The original tab still owns its Part and simulation, including
-                # any edits that were not saved over the original on disk.
-                copies.append((result.history, item.view))
-                continue
             else:
                 mark_saved(history, result.path, result.record, result.stamp)
                 ws.items["part", None].setText(0, history.document.name)
