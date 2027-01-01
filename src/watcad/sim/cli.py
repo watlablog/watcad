@@ -1,7 +1,7 @@
 """Command-line front end for the same study and result objects used by Python."""
-import os
 from pathlib import Path
 
+from ..runtime_paths import configure_cache
 from .part import load_part
 from .result import load_result, output_path
 from .study import StaticStudy, write_json
@@ -115,11 +115,7 @@ def _solve(args):
 
 
 def main(args):
-    if args.action in ("solve", "verify"):
-        cache = Path(".local/sim/.cache").resolve()
-        cache.mkdir(parents=True, exist_ok=True)
-        os.environ.setdefault("MPLCONFIGDIR", str(cache / "matplotlib"))
-        os.environ.setdefault("XDG_CACHE_HOME", str(cache))
+    configure_cache()
     try:
         if args.action == "inspect":
             _inspect(args)
@@ -135,4 +131,4 @@ def main(args):
         print("Simulation cancelled.")
         return 130
     except ImportError as exc:
-        raise RuntimeError(f"{exc}. Install extras: uv sync --locked --extra sim --extra gui") from exc
+        raise RuntimeError(f"{exc}. Check dependencies with python -m pip check and verify system libraries.") from exc

@@ -21,13 +21,20 @@ WATCAD は、**シミュレーション駆動設計**（Simulation-Driven **Desi
 
 1. [構想](docs/vision.md)　今できることと今後の計画
 2. [ファイル構成](docs/file-structure.md)　部品・組立・解析の関係
-3. [導入](#初回ビルド)　Mac でのビルドと起動
+3. [導入](#インストール)　対応環境と起動方法
 4. [使い方](docs/README.md)　マウス操作とツールの解説
 5. [チュートリアル](docs/tutorials/README.md)　部品設計から技術レポートまでの 16 作例
 
+## インストール
+
+**PyPI 初回公開の準備中です。** 現在は下の手順で Mac でビルドできます。配布対象は CPython 3.12、macOS 14 以降の Apple Silicon と Linux x86_64（glibc 2.34 以降）です。GUI、静解析、Python Scripts、Markdown をまとめて導入します。
+
+- [pip・uv による導入と Linux の準備](docs/installation.md)
+- [試験用 Wheel と対応状況](docs/development/platform-support.md)
+
 ## 初回ビルド
 
-現在は **Apple Silicon 搭載 Mac 向けの開発版**です。Xcode の Clang、Git、CMake 3.25 以上、uv、Python 3.12 を用意します。
+Apple Silicon 搭載 Mac を使います。Xcode の Clang、Git、CMake 3.25 以上、uv、Python 3.12 を用意します。
 
 ターミナルで保存先のフォルダに移動し、次のコマンドを順に実行してください。
 
@@ -36,8 +43,8 @@ git clone https://github.com/watlablog/watcad.git
 cd watcad
 git clone https://github.com/NVIDIA-Omniverse/usd-brep.git usd-brep
 git -C usd-brep checkout --detach 9701dd0cf4b8f4fe379290b3032e9407deb220df
-uv sync --locked --extra gui
-uv run --locked --extra gui watcad view
+uv sync --locked
+uv run --locked watcad view
 ```
 
 白紙の画面が開いたら **Help > Samples > Products > Cooling Fan Unit** を選びます。左ドラッグで回転、ホイールで拡大・縮小できます。
@@ -54,25 +61,16 @@ uv run --locked --extra gui watcad view
 2. [Python Scripts ｜ 解析値と理論値をグラフに重ねる](docs/tutorials/python-cantilever.md)
 3. [Markdown ｜ たわみの上限から梁の高さを検討し、採否の理由を残す](docs/tutorials/cantilever-report.md)
 
-<details>
-<summary>自分で解析するためのパッケージを追加する</summary>
-
-WATCAD を閉じ、`watcad` フォルダで次のコマンドを実行します。
-
-```sh
-uv sync --locked --extra gui --extra sim --reinstall-package watcad
-.venv/bin/watcad view
-```
+静解析の実行に必要な Python パッケージも標準で入ります。
 
 - [Simulation で材料・固定面・荷重を設定する](docs/manual/simulation-workbench.md)
-
-</details>
 
 ← [ファイル構成](docs/file-structure.md)　｜　[目次](#watcad-をはじめる)　｜　[使い方](docs/README.md) →
 
 ## 開発者向け情報・ライセンス
 
 - [開発者向けガイド](docs/development/README.md)
+- [Wheel の同梱物とライセンス](THIRD_PARTY_NOTICES.md)
 - [WATCAD 本体の MIT License](LICENSE)
 - [同梱の MathJax・TeX フォントとレポート用ライブラリのライセンス](docs/development/report-rendering.md#依存関係)
 - [NVIDIA USD BRep](https://github.com/NVIDIA-Omniverse/usd-brep) などの外部依存には、それぞれのライセンスが適用されます。

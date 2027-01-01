@@ -32,7 +32,7 @@ API キー、既存の Codex や ChatGPT の資格情報、別の支払い手段
 | 公式対応・契約枠 | OSS OAuth と Responses | 同じ OAuth を子プロセスに提供 | 公式のローカル実装例 |
 | Python・実装難度 | Qt 内で実装、中 | stdio 連携と再起動、高 | Node.js との橋渡し、中〜高 |
 | Apple Silicon・移植 | Qt を再利用、他 OS は保管先を変更 | 対象 OS の Codex が必要 | Mac の例あり、各 OS の Node 配布を検討 |
-| 資格情報 | Keychain | 子プロセスにも渡す | 補助側で保管 |
+| 資格情報 | macOS Keychain、Linux Secret Service | 子プロセスにも渡す | 補助側で保管 |
 | ストリーム・会話・使用量 | SSE、送信履歴を厳選 | RPC、スレッド・ツール管理が増える | 補助側で受信・転送 |
 | CAD 連携 | 許可した操作だけをアプリで定義 | エージェント・ツール利用を再検討 | 追加の連携が必要 |
 | 依存・配布 | Python と Qt、公開プロトコル | Codex とその配布条件 | Node.js、非商用ライセンス |
@@ -84,7 +84,13 @@ WATCAD Python は構文木から登録済み命令とリテラル引数を取り
 
 ## 8. 依存関係
 
-pyproject.toml の GUI 追加依存と uv.lock に PyJWT[crypto] と macOS 用 pyobjc-framework-Security を追加する。PySide6 の非同期通信とシグナルを利用し、Keychain 等の待ち時間を CAD の GUI から分離する。平文保管への切替は行わない。
+認証には `PyJWT[crypto]` を使う。macOS では `pyobjc-framework-Security` で既存のキーチェーン項目を使い、Linux では `SecretStorage` で Secret Service の既定のコレクションを開く。パネル初回表示まで保管先に接続しない。保管処理はワーカーで実行し、`QLockFile` でプロセス間の読出し・更新・保存を直列化する。どちらも WATCAD 専用の 1 項目に登録とトークンをまとめる。キーリングの自動作成、ロック解除、認証情報の平文ファイルへの書出しは行わない。
+
+Linux でサービスまたは既定のキーリングがない場合のみ、本人が **Sign in for this session only** を選べる。選択は次回起動に引き継がない。登録とトークンはプロセス内に保持し、保管先が復旧しても自動転記しない。ロック中、重複項目、読書きエラーは解消後に **Retry** で再確認する。
+
+Linux では `ext_agent_host_id` に使うランダムな UUIDv4 の URN だけを、ログイン前に `QStandardPaths.GenericDataLocation` 配下の `WATCAD/chatgpt-host-id` に保存する。一時利用と通常利用で同じ ID を使い、既存登録と不一致のときや ID が破損したときは処理を止める。
+
+保管先の選択、ロック、更新、一時利用を画面なしで確認するには、`QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_ai_credentials.py` を使う。Secret Service、ブラウザ、認証は模擬する。実際のキーリングや実アカウントでの動作確認とは分けて扱う。
 
 ## 9. 画面
 

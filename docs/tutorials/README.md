@@ -84,8 +84,7 @@
 
 ## 進め方
 
-1. [導入と起動](../../README.md#初回ビルド) を済ませます。
-   - [静解析の導入](../../README.md#静解析を試す任意)　自分で解析を実行する場合に追加します。計算済みの結果は GUI だけで開けます。
+1. [導入と起動](../installation.md) を済ませます。静解析・Python Scripts・Markdown も標準で使えます。
 2. 作例ごとに作業用フォルダを決めます。組立に使う部品は同じフォルダに保存しておくと選びやすくなります。
 3. 上の画像から作例を選びます。[A01](product-bolted-plate.md) は部品の作図を省いて組立から始められます。[P01 板](../manual/tutorial.md) と [P02 ボルト](part-simple-bolt.md) を自作した方は [保存済みファイルを挿入](product-bolted-plate.md#保存済みファイルから挿入する) できます。
 4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Simulation**・**Python Scripts**・**Markdown** の作例はどれも解析ファイル（`.watSim`）が開きます。

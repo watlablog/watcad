@@ -5,8 +5,10 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "watcad"
 version = "0.1.0"
-description = "SMLib geometry verification for WATCAD"
-readme = "README.md"
+description = "Simulation-driven 3D CAD with assembly design, static analysis and engineering reports"
+readme = "docs/pypi.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=2,<3",
@@ -17,14 +19,9 @@ dependencies = [
     "pillow>=11,<14",
     "pygments>=2.19,<3",
     "quickjs-ng>=0.18.0.2,<0.19",
-]
-
-[project.scripts]
-watcad = "watcad.cli:main"
-
-[project.optional-dependencies]
-sim = ["gmsh==4.15.2", "scikit-fem>=11,<13"]
-gui = [
+    "gmsh==4.15.2",
+    "scikit-fem>=11,<13",
+    "SecretStorage>=3.3,<4; sys_platform == 'linux'",
     "pyside6>=6.8,<7",
     "pyjwt[crypto]>=2.10,<3",
     "pyobjc-framework-Security>=11,<14; sys_platform == 'darwin'",
@@ -32,6 +29,19 @@ gui = [
     "pyvistaqt>=0.11,<0.16",
     "vtk>=9.4,<10",
 ]
+
+[project.urls]
+Homepage = "https://github.com/watlablog/watcad"
+Documentation = "https://github.com/watlablog/watcad/blob/main/docs/README.md"
+Issues = "https://github.com/watlablog/watcad/issues"
+
+[project.scripts]
+watcad = "watcad.cli:main"
+
+# Compatibility for existing uv commands and watcad[gui,sim].
+[project.optional-dependencies]
+gui = []
+sim = []
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]

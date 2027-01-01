@@ -6,6 +6,7 @@
 
 | 目的 | 読むページ |
 |---|---|
+| PyPI の初回公開を準備・検証する | [開発者の設定・承認・復旧](pypi-release.md) · [配布版の導入](../installation.md) |
 | Mac に WATCAD を導入する | [初回ビルド](../../README.md#初回ビルド) · [静解析の導入](../../README.md#静解析を試す任意) |
 | 指定版のソースを確認する、ネイティブ拡張を更新する、起動できない原因を調べる | [ビルドと更新](build.md) |
 | macOS・Linux・Windows での検証範囲と残る課題を調べる | [プラットフォーム対応状況](platform-support.md) · [64 bit 識別子と Part の往復試験](compatibility.md) |

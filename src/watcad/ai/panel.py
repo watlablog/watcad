@@ -210,6 +210,8 @@ class ChatPanel(QWidget):
         layout.addWidget(self.error)
         self.sign_in = _button("Continue with ChatGPT", self._connect, "primary")
         layout.addWidget(self.sign_in)
+        self.session_sign_in = _button("Sign in for this session only", c.auth.sign_in_for_session)
+        layout.addWidget(self.session_sign_in)
         self.about = _label("Use your personal ChatGPT plan. Chat is for text-only consultation.", "muted")
         layout.addWidget(self.about)
         self.model = _combo("Model", c.select_model)
@@ -307,6 +309,9 @@ class ChatPanel(QWidget):
 
     def _connect(self):
         c = self.control
+        if c.auth.storage_error:
+            c.auth.restore()
+            return
         key = c.auth.active
         if not key and c.auth.accounts:
             if len(c.auth.accounts) > 1:
@@ -463,14 +468,15 @@ class ChatPanel(QWidget):
         else:
             status = "Signed in" + (" · Review proposal" if c.reviewing else
                                     " · Generating…" if c.streaming else "")
-        self.status.setText(status)
+        self.status.setText(status + (" · Session only" if auth.session_only else ""))
         self.error.setText(c.error)
         self.error.setVisible(bool(c.error))
         self.cancel_login.setVisible(auth.signing_in)
         self.account.setVisible(not auth.busy and (logged_in or bool(auth.accounts)))
         self.account.setEnabled(not c.file_pending)
         self.sign_in.setVisible(not auth.busy and (not auth.granted or c.blocked in ("denied", "auth")))
-        self.sign_in.setText("Continue with ChatGPT" if not logged_in else
+        self.session_sign_in.setVisible(auth.can_use_session)
+        self.sign_in.setText("Retry" if auth.storage_error else "Continue with ChatGPT" if not logged_in else
                              "Enable plan usage" if not auth.granted else "Sign in again")
         self.about.setVisible(not auth.granted)
         self.model.clear()

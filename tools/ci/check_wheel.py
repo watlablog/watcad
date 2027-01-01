@@ -1,12 +1,16 @@
-"""Audit a WATCAD trial wheel and its installed, isolated CPython environment."""
+"""Audit a WATCAD wheel and its installed, isolated CPython environment."""
 
 import argparse
+from base64 import urlsafe_b64encode
+import csv
 import ctypes
 from email.parser import BytesParser
 import hashlib
-from pathlib import Path
+from io import StringIO
+from pathlib import Path, PurePosixPath
 import platform
 import re
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -22,11 +26,15 @@ LICENSES = {
     f"{INFO}/licenses/LICENSE": "adca601c5c0c7dae1f8d25f53ac3ec37f3469aba589493e6ed7e9e831e87362f",
     "watcad/licenses/USD-BRep-Apache-2.0.txt": "83ab8ebac4587a65c32ed2dbdba3c00a86c315a6562929ddff3ec17a175e6065",
     "watcad/licenses/pybind11-LICENSE.txt": "83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb",
+    "watcad/licenses/THIRD_PARTY_NOTICES.md": "9b0ec5c7c92638c5364433a84c26e788a77fce31880c5748e199fb2ebe7f8b37",
     "watcad/reports/mathjax/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "watcad/reports/mathjax/NOTICE.txt": "5ae3bb8c2c5efea2349c910d9e52b08a8a2af9ba9621268a7f99b461bc624b71",
     "watcad/reports/mathjax/OFL.txt": "58acaa2c562245a09805a35e7393bbdcb60dce33202fa10b65d8219bd4a390ee",
 }
 TAGS = {"macos": r"macosx_\d+_\d+_arm64", "windows": "win_amd64", "linux": "linux_x86_64"}
+RELEASE_TAGS = {"macos": "macosx_14_0_arm64", "linux": "manylinux_2_34_x86_64"}
+RELEASE_EXTENSIONS = {"macos": "_watcad_native.cpython-312-darwin.so",
+                      "linux": "_watcad_native.cpython-312-x86_64-linux-gnu.so"}
 LIBS = {"macos": ("libSM_API.dylib", "libSMLib.dylib"), "linux": ("libSM_API.so", "libSMLib.so"),
         "windows": ("SM_API.dll", "SMLib.dll")}
 
@@ -36,11 +44,12 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def check_abi(host, filename, wheel_info):
+def check_abi(host, filename, wheel_info, *, release=False):
     tag = BytesParser().parsebytes(wheel_info)
     tags = tag.get_all("Tag", [])
-    require(tag.get("Root-Is-Purelib") == "false" and len(tags) == 1
-            and re.fullmatch("cp312-cp312-" + TAGS[host], tags[0])
+    platforms = RELEASE_TAGS if release else TAGS
+    require(host in platforms and tag.get_all("Root-Is-Purelib") == ["false"] and len(tags) == 1
+            and re.fullmatch("cp312-cp312-" + platforms[host], tags[0])
             and filename == f"watcad-{VERSION}-{tags[0]}.whl", "Unexpected wheel name or ABI")
 
 
@@ -51,14 +60,28 @@ def tracked_sources():
     return files
 
 
-def check_contents(wheel, sources, binaries, installed):
+def check_contents(wheel, sources, binaries, installed=None):
     metadata = {f"{INFO}/{s}" for s in ("METADATA", "WHEEL", "RECORD", "entry_points.txt")}
     expected = sources | LICENSES.keys() | metadata | {"watcad/" + name for name in binaries}
-    names = wheel.namelist()
-    require(len(set(names)) == len(names), "Duplicate wheel members")
-    require(set(names) == expected, f"Unexpected or missing wheel files: {set(names) ^ expected}")
-    for name in names:
+    # auditwheel writes explicit directory entries. Only real ancestors of
+    # expected files may occur, and links or alternate spellings are forbidden.
+    directories = {f"{p}/" for n in expected for p in PurePosixPath(n).parents if p.parts}
+    entries = wheel.infolist()
+    require(len({e.filename for e in entries}) == len(entries), "Duplicate wheel members")
+    require(sum(e.file_size for e in entries) <= 256 * 1024**2, "Oversized wheel contents")
+    for e in entries:
+        kind = stat.S_IFMT(e.external_attr >> 16)
+        require(e.filename == e.orig_filename and kind in (0, stat.S_IFDIR if e.is_dir() else stat.S_IFREG)
+                and (not e.is_dir() or (e.filename in directories and not e.file_size)),
+                f"Unsafe wheel member: {e.filename}")
+    names = {e.filename for e in entries if not e.is_dir()}
+    require(names == expected, f"Unexpected or missing wheel files: {names ^ expected}")
+    record = f"{INFO}/RECORD"
+    checksums = {record: ("", "")}
+    for name in names - {record}:
         contents = wheel.read(name)
+        digest = urlsafe_b64encode(hashlib.sha256(contents).digest()).rstrip(b"=").decode("ascii")
+        checksums[name] = ("sha256=" + digest, str(len(contents)))
         if name in LICENSES:
             actual = hashlib.sha256(contents.replace(b"\r\n", b"\n")).hexdigest()
             require(actual == LICENSES[name], f"Unreviewed license or notice: {name}")
@@ -66,10 +89,13 @@ def check_contents(wheel, sources, binaries, installed):
             # Compare to this checkout, which may use CRLF on Windows.
             require(contents == (ROOT / "src" / name).read_bytes(), f"Source mismatch: {name}")
         # The installer rewrites RECORD to include e.g. generated entry points.
-        if name != f"{INFO}/RECORD":
+        if installed is not None:
             target = installed / name
             require(target.resolve() == target and target.read_bytes() == contents,
                     f"Installed file differs from wheel: {name}")
+    for name, digest, size in csv.reader(StringIO(wheel.read(record).decode("utf-8")), strict=True):
+        require(checksums.pop(name, None) == (digest, size), f"Invalid wheel RECORD entry: {name}")
+    require(not checksums, "Incomplete wheel RECORD")
 
 
 def dependencies(host, output):
@@ -104,6 +130,7 @@ def inspect_binary(host, path, required):
                        for cmd in commands[host])
     imports = dependencies(host, output)
     require(not required or required.lower() in imports, f"{path.name} does not import {required}")
+    return output
 
 
 def loaded_libraries(host, names):
@@ -131,24 +158,32 @@ def loaded_libraries(host, names):
     return {path.resolve() for path in paths if path.name in names}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wheel", type=Path, required=True)
-    parser.add_argument("--platform", choices=TAGS, required=True)
-    parser.add_argument("--narrow", action="store_true")
-    args = parser.parse_args()
-    host = args.platform
+def check_environment(host):
     require(sys.flags.isolated and sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12),
             "Run with isolated CPython 3.12 (-I)")
     require(platform.system() == {"macos": "Darwin", "windows": "Windows", "linux": "Linux"}[host]
             and platform.machine().lower() in ({"arm64"} if host == "macos" else {"x86_64", "amd64"}),
             "Unexpected runner OS or architecture")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wheel", type=Path, required=True)
+    parser.add_argument("--platform", choices=TAGS, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--narrow", action="store_true")
+    mode.add_argument("--release", action="store_true")
+    args = parser.parse_args()
+    host = args.platform
+    check_environment(host)
     installed = Path(sysconfig.get_path("platlib")).resolve()
     package = installed / "watcad"
     extension = "_watcad_native" + sysconfig.get_config_var("EXT_SUFFIX")
+    if args.release:
+        require(RELEASE_EXTENSIONS.get(host) == extension, "Unsupported release interpreter")
     binaries = (extension, *LIBS[host])
     with ZipFile(args.wheel) as wheel:
-        check_abi(host, args.wheel.name, wheel.read(f"{INFO}/WHEEL"))
+        check_abi(host, args.wheel.name, wheel.read(f"{INFO}/WHEEL"), release=args.release)
         check_contents(wheel, tracked_sources(), binaries, installed)
     for binary, required in zip(binaries, (*LIBS[host], None), strict=True):
         inspect_binary(host, package / binary, required)

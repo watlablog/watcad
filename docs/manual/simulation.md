@@ -11,10 +11,9 @@ SS400 の梁の端を固定し、反対の端に 100 N を加えると、先端�
 
 ## 1. サンプルを計算する
 
-[初回ビルド](../../README.md#初回ビルド)を終えたら、WATCAD を閉じ、リポジトリの `watcad` フォルダで実行します。1 行目で解析用のネイティブ拡張と依存ライブラリを用意します。次回からは 2 行目以降を使えます。
+[導入](../installation.md)で用意した `.venv` のあるフォルダで実行します。静解析の計算機能は標準で使えます。
 
 ```sh
-uv sync --locked --extra gui --extra sim --reinstall-package watcad
 .venv/bin/watcad sim verify --output .local/verification
 .venv/bin/watcad sim view .local/verification/fine
 ```
@@ -24,7 +23,7 @@ uv sync --locked --extra gui --extra sim --reinstall-package watcad
 - `coarse`、`medium`、`fine` はそれぞれ 10、5、2.5 mm の梁です。`plate` は 4 穴プレートです。`sim view` の最後の引数で切り替えます。
 - 出力先に既存のファイルがある場合は日時付きのサブフォルダを作ります。再実行後は出力された `Verification` のパスに `/fine` などを付けてください。
 - 計算は別プロセスで動きます。途中で止めるにはターミナルで `Ctrl+C` を押します。
-- 画面のない環境では `--extra gui` を省けます。`sim view` と `inspect --pick` には画面と GUI の依存関係が必要です。
+- 計算は画面のない環境でも実行できます。`sim view` と `inspect --pick` には画面と GUI の依存関係が必要です。
 
 ## 2. 結果画面を操作する
 

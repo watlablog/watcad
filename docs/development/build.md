@@ -52,8 +52,8 @@ CMake の単体構成では `-DWATCAD_USD_BREP_SOURCE_DIR=/absolute/path/to/usd-
 この手順はアプリを実際に起動する場合に使います。起動せずに検証する場合は [テスト環境の準備](testing.md#環境を準備する) に進みます。
 
 ```sh
-uv sync --locked --extra gui
-uv run --locked --extra gui watcad view
+uv sync --locked
+uv run --locked watcad view
 ```
 
 初回の `sync` で依存パッケージを取得し、SMLib、SM_API、Python 拡張をコンパイルします。WATCAD 側の CMake 設定を使うため、premake、Packman、OpenUSD の準備は不要です。
@@ -62,29 +62,22 @@ GUI には PySide6、PyVista、PyVistaQt、VTK を使います。白紙で起動
 最初からサンプルを開く場合のコマンドは次のとおりです。
 
 ```sh
-uv run --locked --extra gui watcad view --holes 4
+uv run --locked watcad view --holes 4
 ```
 
-`uv run --locked --extra gui python -m watcad.cli view` でも同じ画面が開きます。
+`uv run --locked python -m watcad.cli view` でも同じ画面が開きます。
 `.venv` を準備済みなら `.venv/bin/python -m watcad.cli view` でも起動できます。
 
 ## ネイティブ拡張を再ビルドする
 
-C++ 接続や CMake 設定に変更があるときは、WATCAD を閉じてソースを更新し、利用する機能に合わせて次のどちらかを実行します。以前のバージョンでビルドした環境では、円形パターンの不等ピッチや Body 全体の反復、3D スプライン、サーフェス、計測、ブーリアン演算、複数ソリッドへの対応を初めて取り込むときも再ビルドしてください。
-
-**CAD と計算済みの解析結果の閲覧**
+C++ 接続や CMake 設定に変更があるときは、WATCAD を閉じてソースを更新し、次を実行します。以前のバージョンでビルドした環境では、円形パターンの不等ピッチや Body 全体の反復、3D スプライン、サーフェス、計測、ブーリアン演算、複数ソリッドへの対応を初めて取り込むときも再ビルドしてください。
 
 ```sh
-uv sync --locked --extra gui --reinstall-package watcad
+uv sync --locked --reinstall-package watcad
+.venv/bin/watcad view
 ```
 
-**CAD と静解析の実行**
-
-```sh
-uv sync --locked --extra gui --extra sim --reinstall-package watcad
-```
-
-どちらも `.venv/bin/watcad view` で起動できます。
+`gui` と `sim` の依存は標準に含まれます。以前の `--extra gui --extra sim` も引き続き指定できます。
 
 scikit-build-core が [WATCAD の CMake 定義](../../tools/smlib-native/CMakeLists.txt) を読み、
 Release / arm64 で pybind11 の `_watcad_native` と共有ライブラリをビルドします。
@@ -100,7 +93,7 @@ Release / arm64 で pybind11 の `_watcad_native` と共有ライブラリをビ
 | `unmodified tracked USD BRep source files` | `git -C usd-brep diff HEAD` で追跡ファイルの変更を確認。変更を残して別コピーを用意する |
 | `missing … native sources` / `missing … fixtures` | 公式コピーの `source/SMLib`、`source/SM_API`、`tests/prog_test`、`TestFiles/pt_TestFiles` の有無を確認する |
 | `single-configuration Release` | 単体構成では [指定の CMake コマンド](testing.md) で、別の空の出力先に構成する |
-| `No module named PySide6` など | GUI 付きの `sync` と `run` の両方に `--extra gui` を付ける。仮想環境と実行中の Python が同じか確認する |
+| `No module named PySide6` など | `uv sync --locked` を実行する。仮想環境と実行中の Python が同じか確認する |
 | `_watcad_native` が読み込めない | 上記の再ビルド後に [計測レポート](testing.md) を試し、GUI とカーネルの問題を切り分ける |
 | 起動後に画面が白い | 初期状態。`File` メニューで部品を開くと 3D 表示が有効になる |
 

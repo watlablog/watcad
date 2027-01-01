@@ -127,6 +127,7 @@ else()
         RUNTIME DESTINATION watcad COMPONENT python
     )
     install(FILES "${source_root}/LICENSE" DESTINATION watcad/licenses RENAME USD-BRep-Apache-2.0.txt COMPONENT python)
+    install(FILES "${watcad_root}/THIRD_PARTY_NOTICES.md" DESTINATION watcad/licenses COMPONENT python)
 endif()
 
 # Keep this independent of Python and kernel compilation.

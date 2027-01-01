@@ -1,3 +1,3 @@
-"""WATCAD's native geometry verification package."""
+"""WATCAD design, simulation and engineering reports."""
 
 __version__ = "0.1.0"

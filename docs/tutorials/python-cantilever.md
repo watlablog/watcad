@@ -15,7 +15,7 @@
 
 ## 自分の解析に追加する
 
-1. [WATCAD を起動](../../README.md#初回ビルド)します。計算済みのサンプルで進められます。解析をやり直す場合は [静解析の追加パッケージ](../../README.md#静解析を試す任意) も導入します。
+1. [WATCAD を起動](../installation.md)します。サンプルの閲覧と再計算に必要な機能は標準で使えます。
 2. 白紙の画面で **Help → Samples** を開き、**Simulation** の **Cantilever Bending** をクリックします。S01 で保存した組を使う場合は **File → Open…** で `Cantilever Bending.watSim` を開きます。
 3. Simulation ツリーで `Beam · 100 N` と `Beam · 50 N` がどちらも **Up to date** か確かめます。更新が必要なら [S01 の計算手順](analysis-cantilever.md#メッシュと計算) で両方を計算します。
 4. `Beam · 100 N` をダブルクリックし、右上で **Results** を開きます。ツリーの同じケースの **Results → Probe.1** をダブルクリックします。先端中央 `200, 10, 5` mm で **Displacement Z [mm]** が約 **−0.77567** であることを確認して **Cancel** で閉じます。

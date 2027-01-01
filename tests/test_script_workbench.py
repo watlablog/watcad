@@ -38,7 +38,7 @@ def until(condition, message=""):
 def window(monkeypatch):
     app = QApplication.instance() or QApplication(["watcad-code-test"])
     store = saved()
-    monkeypatch.setattr(auth, "Keychain", lambda: store)
+    monkeypatch.setattr(auth, "default_store", lambda: store)
     monkeypatch.setattr(auth, "_request", lambda *a, **kw: pytest.fail("External HTTP"))
     monkeypatch.setattr(client, "QNetworkAccessManager", Network)
     monkeypatch.setattr(ChatPanel, "_show_welcome", lambda self: None)

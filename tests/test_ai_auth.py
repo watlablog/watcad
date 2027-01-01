@@ -41,7 +41,7 @@ def isolate(monkeypatch):
         pytest.fail("Unexpected real credential or network operation")
 
     monkeypatch.setattr(auth, "HTTPSConnection", forbidden)
-    monkeypatch.setattr(auth, "Keychain", forbidden)
+    monkeypatch.setattr(auth, "default_store", forbidden)
     monkeypatch.setattr(auth.QDesktopServices, "openUrl", forbidden)
 
 

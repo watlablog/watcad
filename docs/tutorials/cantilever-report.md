@@ -16,7 +16,7 @@
 
 ## Python の結果がある解析を開く
 
-1. [WATCAD を起動](../../README.md#初回ビルド)します。後半の高さ変更と再計算まで進める場合は、起動前に [静解析の追加パッケージ](../../README.md#静解析を試す任意) も導入しておきます。
+1. [WATCAD を起動](../installation.md)します。サンプルの閲覧と再計算に必要な機能は標準で使えます。
 2. 白紙の画面で **Help → Samples → Python Scripts → Beam Deflection Comparison** をクリックします。自分で PY01 を終えた方は **File → Open…** で保存した `Beam Deflection Comparison.watSim` を開きます。
 3. Simulation ツリーで **Python Scripts → Beam Deflection Comparison → Python Output** をダブルクリックします。**Output** の上段にたわみ曲線、下段の **Values** に 6 行の数値があることを確かめます。
 4. **Environment Mismatch** が出たら、[コードと環境を確認して再実行](python-cantilever.md#同じグラフを作り直す)します。**Return to Document** で Simulation に戻ります。
