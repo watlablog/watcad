@@ -170,6 +170,13 @@ QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q 
 QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true MPLBACKEND=Agg .venv/bin/python -m pytest -q tests/test_mechanism_playback.py tests/test_mechanism_scripts.py
 ```
 
+同梱の機構解析は、保存した全コマと回転数を半分にした再計算結果を理論式に照らします。2 行目は実際のサンプルを一時ディレクトリにコピーし、Qt を非表示にしてカードからの読込、コマ送り、原本の保護、初回保存と移動後の再読込を検査します。3D ビューはテスト用の代替を使います。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_mechanism_samples.py tests/test_rendering.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q tests/test_mechanism_sample_open.py
+```
+
 ### 実計算と収束比較
 
 負荷の高い処理は 1 件ずつ実行し、自由度の上限 180,000 を維持します。以下の環境変数は各コマンドでの BLAS・OpenMP の並列数を抑える例です。
@@ -288,7 +295,7 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 
 梁の部品や計算条件を変更した場合は、次の 1 行目を実行します。`Cantilever Beam.watPart` を参照し、解析だけの `Cantilever Bending.watSim`、計算コードと結果を加えた `Beam Deflection Comparison.watSim`、文書とキャプチャも含む `Cantilever Beam Report.watSim`、教材のグラフ PNG を生成します。部品と解析条件を変えずに教材を作り直す場合は 1 行目に `--reuse-solution` を付け、既存の 2 ケースの FEM 結果を再利用します。コードはリポジトリ内の `tools/beam_deflection_comparison.py` を実行します。
 
-2 行目は実画面で Simulation 3 件のサムネイルと一覧を撮影します。Python Scripts と Markdown のカードは、グラフとレポートの出力から用意した同名の PNG を使用します。
+2 行目は実画面で静解析 3 件のサムネイルと一覧を撮影します。Python Scripts と Markdown のカードは、グラフとレポートの出力から用意した同名の PNG を使用します。
 
 ```sh
 .venv/bin/python tools/beam_simulation_sample.py
@@ -303,6 +310,20 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 ```
 
 `sample_assets.py` は実際のウィンドウを開き、サンプルのサムネイルや [マニュアル素材](../assets/) を直接更新します。作業後に差分を確認してください。
+
+### 機構解析のサンプルを更新する
+
+以下は Git 管理中の作例を上書きします。[完成例](../manual/kinematics.md#計算済みの例から始める) の更新時に必要な工程だけを実行してください。
+
+1. 組立を再生成する場合、ファンは上記の `tools/fan_samples.py`、スライダークランクは下の 1 行目を使います。どちらも部品と組立の ID が変わるため、続けて対象の解析も再生成します。
+2. 2 行目は組立から機構を作って解き、保存した `.watSim` を開き直して結果の状態を確認します。ファンは傾けた組立もこの段階で作ります。片方だけ更新するには `--only "Inclined Fan"` または `--only "Slider Crank"` を付けます。
+3. 3 行目は両方のサムネイルと選択位置を示す教材図を実際の形状から生成します。実画面の撮影は不要です。更新後は上記の機構解析サンプルのテストを実行します。
+
+```sh
+.venv/bin/python tools/slider_crank.py
+.venv/bin/python tools/mechanism_samples.py
+MPLBACKEND=Agg .venv/bin/python tools/mechanism_figures.py
+```
 
 ### マニュアルの図を更新する
 

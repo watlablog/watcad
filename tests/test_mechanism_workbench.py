@@ -58,7 +58,7 @@ def finish(tab):
 
 
 @pytest.fixture
-def window(monkeypatch):
+def empty_window(monkeypatch):
     app = QApplication.instance() or QApplication(["motion-test", "-platform", "offscreen"])
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda _, value, tb: errors.append(value))
@@ -70,9 +70,6 @@ def window(monkeypatch):
     w = ViewerWindow()
     w.timer.stop()
     try:
-        path = PRODUCTS[0].path
-        root, _, catalog = detach(path, *ReadComponents([path]).run(MeasureCache()))
-        w.add_document(root, catalog=catalog)
         yield w
     finally:
         if w.active_motion and w.active_motion.queue:
@@ -85,6 +82,14 @@ def window(monkeypatch):
         app.processEvents()
         if errors:
             raise errors[0]
+
+
+@pytest.fixture
+def window(empty_window):
+    path = PRODUCTS[0].path
+    root, _, catalog = detach(path, *ReadComponents([path]).run(MeasureCache()))
+    empty_window.add_document(root, catalog=catalog)
+    return empty_window
 
 
 def hub_selection(ws, rotor):

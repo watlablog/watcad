@@ -322,4 +322,6 @@
 
 ---
 
-[← S02 全板](analysis-kirsch.md) · [P05 部品を作り直す](part-kirsch-quarter.md) · [チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#インストール)
+[← S02 全板](analysis-kirsch.md) · [P05 部品を作り直す](part-kirsch-quarter.md) · [S04 斜め軸ファン（開発版）→](simulation-inclined-fan.md)
+
+[チュートリアル一覧](README.md) · [操作マニュアル](../README.md) · [WATCADの導入](../../README.md#インストール)

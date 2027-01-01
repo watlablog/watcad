@@ -530,8 +530,10 @@ class PartFiles:
         self.manage(save_all=True)
 
     def _sample_folder(self, plan, ws, key, suggested_name):
+        title = ("Save Sample Simulation, Product and Parts in a New Folder"
+                 if ws.analysis else "Save Sample Product and Parts in a New Folder")
         name, _ = QFileDialog.getSaveFileName(
-            self.window, "Save Sample Product and Parts in a New Folder",
+            self.window, title,
             suggested_name or ws.history.document.name + ".watProduct", PRODUCT_FILTER,
             options=QFileDialog.Option.DontConfirmOverwrite)
         if not name:

@@ -2,7 +2,7 @@
 
 [全体構想](../architecture.md) · [冷却ファンと Python で試す](../manual/kinematics.md) · [テスト方針](testing-policy.md)
 
-**開発版では、組立を初期姿勢にして剛体の運動を計算できます。** Phase 1 で理論式と照合したソルバーを Phase 2 で Simulation に接続しました。Phase 3 では Product を参照する `.watSim` に機構と結果を保存し、3D 再生、Python Scripts、Markdown で利用できます。公開版 0.1.0 には含まれません。
+**開発版では、組立を初期姿勢にして剛体の運動を計算できます。** Phase 1 で理論式と照合したソルバーを Phase 2 で Simulation に接続しました。Phase 3 では Product を参照する `.watSim` に機構と結果を保存し、3D 再生、Python Scripts、Markdown で利用できます。Phase 4 では [計算済みの 2 作例](../manual/kinematics.md#計算済みの例から始める) を追加しました。公開版 0.1.0 には含まれません。
 
 ## 構成と実装範囲
 
@@ -48,7 +48,7 @@ flowchart TD
 | 1F | [標準機構](../../src/watcad/verification/mechanism/models.py) と [独立した理論式](../../src/watcad/verification/mechanism/analytical.py) を照合。Full の結果をレビューしてから GUI に進む |
 | 2 | [Product と Simulation の連携](#文書との接続計画)、面・軸・点の選択、機構とケースの編集、診断、計算、結果の要約 |
 | 3 | 保存・再読込、3D 再生、コマ送り、時刻別の数値、Python Scripts と Markdown への受け渡し |
-| 4・計画 | 斜め軸ファン、スライダークランクの完成サンプルと GUI チュートリアル |
+| 4 | [斜め軸ファン](../tutorials/simulation-inclined-fan.md) と [スライダークランク](../tutorials/simulation-slider-crank.md) の計算済みサンプル、GUI チュートリアル、再計算と保存の検証 |
 
 ## 機構とケースの所有関係
 
@@ -180,11 +180,20 @@ Simulation
 - **参照の保護**　[Save Management](../../src/watcad/saveplan.py) は解析から組立と部品をたどり、[一括保存](../../src/watcad/saveexec.py)で依存先から順に書き込みます。Save As では複製元と先で配置の経路・姿勢・部品の版を照合します。参照が切れた場合は元の Product を文書 ID で照合してから Marker を再評価します。カメラや表示色の変更は再計算理由に含みません。
 - **結果の利用**　[Playback](../../src/watcad/sim/mechanism/playback.py) は組立の確定配置を維持して表示用の姿勢を更新します。[Python Scripts](../../src/watcad/pyscript/mechanism.py) は指定ケースの最新配列を読みます。Keep Results で残した値と図を [Markdown](../../src/watcad/reports/references.py) から参照できます。古い成功結果は保存したまま、再生と配列の利用を止めます。
 
-### Phase 4 以降の計画
+### Phase 4 の実装
+
+**Help → Samples → Simulation** に通常の運動学ソルバーで計算した 2 件を用意します。どちらも 0〜1 秒の 101 コマを保存し、回転ジョイントの軸を部品の円筒面に関連付けています。
+
+- **Inclined Fan**　Cooling Fan Unit の 4 種の部品を使い、組立全体と固定条件を回転させた別の Product です。羽根車の原点は (10, 20, −30) mm、回転軸は (0, 3, 4) 方向です。−120 rpm で駆動し、半径 30 mm の点の位置、速度、向心加速度を円運動の理論式と比較します。
+- **Slider Crank**　案内、クランク、連接棒、ピストンの 4 部品で構成します。クランク半径 50 mm、連接棒のピン間距離 200 mm、回転数 60 rpm です。駆動はクランクの 1 つだけです。ピストンの運動を KIN-004 の理論式と照合し、回転数を半分にしてもストロークは 100 mm であることを確認します。
+
+[detach_motion](../../src/watcad/samples.py) は組立と部品の参照を確認し、別名保存と同じ配置の対応付けで、解析・組立・部品に新しい文書 ID を発行します。初回保存時はこの一式をまとめ、移動したフォルダからも計算済みの時刻歴を再開できることを検査します。
+
+[サンプルの再生成手順](testing.md#機構解析のサンプルを更新する) · [計算と読込の検証](../../tests/test_mechanism_samples.py) · [再生と初回保存の検証](../../tests/test_mechanism_sample_open.py)
+
+円筒面などから位置・方向を再取得するとき、同じ配置・種類・参照経路で、各成分の差が Marker の再構築許容差（絶対値 `1e-13`、位置は m）以内なら元の参照値を維持します。文書 ID、部品の改訂、配置の照合は引き続き行います。結果の再利用判定では入力の識別情報を厳密に比較します。
 
 専用グラフ画面と AI チャットによる機構操作は別途検討します。
-
-- **Phase 4**　機構を設定済みの斜め軸ファンとスライダークランクを同梱し、各作例の GUI チュートリアルを用意します。
 
 ## 動力学への拡張
 

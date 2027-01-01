@@ -19,6 +19,11 @@ from . import frames
 from .model import Body, MechanismModel, MissingReferenceError, _id, _pose, _updated
 
 
+def _same_frame_values(a, b):
+    # Local frames and their source geometry must agree on reconstruction noise.
+    return np.allclose(a, b, atol=1e-13, rtol=0.)
+
+
 @dataclass(frozen=True)
 class Occurrence:
     instance_id: str
@@ -52,6 +57,16 @@ class Pick:
 
     def frame(self, axis=(0., 0., 1.)):
         return dict(origin_m=self.origin_m, axis=self.axis or axis)
+
+    def same_selection(self, other):
+        # Keep exact equality for saved result keys. Only reuse a previous pick
+        # when the same persistent CAD target has just been resolved again.
+        return (self.instance_id == other.instance_id and self.kind == other.kind
+                and self._reference == other._reference
+                and _same_frame_values(self.origin_m, other.origin_m)
+                and (self.axis == other.axis or
+                     (self.axis is not None and other.axis is not None
+                      and _same_frame_values(self.axis, other.axis))))
 
     def local(self, body, axis=(0., 0., 1.)):
         if self.instance_id != body.instance_id:
@@ -241,7 +256,7 @@ class ProductSource:
                 raise MissingReferenceError(f"{marker.name} needs a new selection. {exc}") from exc
             if updated is not marker:
                 moved.append(updated)
-            if pick != binding:
+            if updated is not marker or not pick.same_selection(binding):
                 refreshed[marker_id] = pick
         if refreshed and not isinstance(bindings, dict):
             raise ValueError("Refresh the marker links in an editable mechanism.")
@@ -257,12 +272,12 @@ def _move_marker(marker, body, pick):
     pose[:3, 3] = r @ (np.asarray(pick.origin_m) - body.pose[:3, 3])
     if pick.axis is not None:
         z = r @ pick.axis
-        if not np.allclose(z, pose[:3, 2], atol=1e-13, rtol=0.):
+        if not _same_frame_values(z, pose[:3, 2]):
             # Keep the previous local spin reference. A flipped normal or
             # degenerate X direction requires review rather than changing sign.
             if z @ pose[:3, 2] <= 0.:
                 raise ValueError("The axis changed orientation. Confirm its positive direction.")
             pose = frames.joint_frame(pose[:3, 3], z, pose[:3, 0])
-    if np.allclose(pose, marker.pose, atol=1e-13, rtol=0.):
+    if _same_frame_values(pose, marker.pose):
         return marker
     return replace(marker, pose=_pose(pose))

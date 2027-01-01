@@ -2,22 +2,23 @@
 
 # WATCAD チュートリアル
 
-**Help > Samples** の 16 作例を、部品 9 件、組立 2 件、解析 3 件、Python の技術計算 1 件、Markdown のレポート 1 件に分けて案内します。白紙から順に進めることも、前の章の完成品から始めることもできます。
+**Help → Samples** の作例を、部品、組立、解析、Python の技術計算、Markdown のレポートに分けて案内します。公開版 0.1.0 の 16 作例に、開発版では組立の運動を調べる **S04・S05** が加わります。
 
 - [WATCAD の導入](../../README.md#インストール)
-- [目的から選ぶ](#目的から選ぶ) · [片持ち梁で設計の流れを学ぶ](#片持ち梁で設計の流れを学ぶ) · [全 16 作例を画像から選ぶ](#サンプルから選ぶ)
+- [目的から選ぶ](#目的から選ぶ) · [片持ち梁で設計の流れを学ぶ](#片持ち梁で設計の流れを学ぶ) · [組立の運動を比べる](#組立の運動を比べる) · [作例を画像から選ぶ](#サンプルから選ぶ)
 
 [![冷却ファンの完成形。クリックで必要な4部品の作成と組立へ](../assets/screenshots/cooling-fan.jpg)](product-cooling-fan.md)
 
 ## 目的から選ぶ
 
-| やってみたいこと | 白紙から進む順番 | 完成の目安 |
+| やってみたいこと | 進む順番 | 完成の目安 |
 |---|---|---|
 | 初めての作図 | [P01 プレート](../manual/tutorial.md) | 100 × 60 × 10 mm の板に直径 6 mm の穴が 4 つ |
 | 部品を組み合わせる | [A01 Bolted Plate](product-bolted-plate.md) で同梱の 2 部品を開く | 同じボルトを 4 か所に配置できる |
 | 梁の曲がり方を予想する | [P03 梁](part-cantilever-beam.md) → [S01 曲げ解析](analysis-cantilever.md) | 荷重を半分にしたときのたわみを計算し、式と比べられる |
 | 動く冷却ファンを作る | [P06 ブラケット](part-fan-bracket.md) → [P07 フレーム](part-fan-frame.md) → [P08 羽根車](part-impeller.md) → [P09 ねじ](part-socket-screw.md) → [A02 組立](product-cooling-fan.md) | 羽根車だけを回せる |
 | 穴の縁の応力を調べる | [P04 全板](part-kirsch-plate.md) → [S02 引張](analysis-kirsch.md) → [P05 1/4 板](part-kirsch-quarter.md) → [S03 対称条件と板幅の比較](analysis-kirsch-quarter.md) | 穴のどこに力が集中するかを読み、板幅の影響を説明できる |
+| 組立の動きを計算する（開発版） | [S04 斜め軸ファン](simulation-inclined-fan.md) → [S05 スライダークランク](simulation-slider-crank.md) | 回転数から羽根上の点の速さやピストンの移動量を求められる |
 
 ## 片持ち梁で設計の流れを学ぶ
 
@@ -30,6 +31,17 @@
 | [MD01　Markdown](cantilever-report.md) | Python Scripts → Beam Deflection Comparison | 数式、解析図、Python の結果、高さ 10 mm を見送る理由と改善案 |
 
 **完成品を読むには**、**Markdown → Cantilever Beam Report** を開き、ツリーの同名の文書をダブルクリックします。3 段階とも高さは 10 mm です。最後に別名保存したコピーで高さを 20 mm に変え、再計算して採否を記録します。
+
+## 組立の運動を比べる
+
+**回転数を半分にすると、動く距離や加速度はどう変わるでしょうか。** [開発版を起動](../development/build.md#cadワークベンチを開く)し、**Help → Samples → Simulation** から好きな方を開きます。どちらも組立と計算結果が入っています。
+
+| 作例 | 結果を再生する | 回転数を変えて再計算する | 組立から自分で設定する |
+|---|---|---|---|
+| S04 Inclined Fan | [羽根上の点を追う](simulation-inclined-fan.md) | [−120 rpm と −60 rpm](simulation-inclined-fan.md#回転数を半分にする) | [斜めの回転軸と評価点](simulation-inclined-fan.md#組立から機構を作る) |
+| S05 Slider Crank | [ピストンの折り返しを見る](simulation-slider-crank.md) | [60 rpm と 30 rpm](simulation-slider-crank.md#回転を遅くして同じ位置で比べる) | [回転と直動をつなぐ](simulation-slider-crank.md#組立から機構を作る) |
+
+途中から再開するときは、比較した結果を見るなら保存先の `.watSim`、ジョイントを一から設定するなら同じフォルダの `.watProduct` を開きます。
 
 ## サンプルから選ぶ
 
@@ -55,12 +67,19 @@
 | [![冷却ファンとブラケット](../../src/watcad/assets/samples/fan/Cooling%20Fan%20Unit.png)](product-cooling-fan.md) | [![プレートと4本のボルト](../../src/watcad/assets/samples/basics/Assembly.png)](product-bolted-plate.md) |
 | 4 種類・7 配置。回転の自由度を残す | 2 種類・5 配置。固定、軸合わせ、接触 |
 
-### Simulation ｜ 部品を解析する
+### Simulation ｜ 部品の変形と組立の運動を調べる
 
 | [S01 Cantilever Bending](analysis-cantilever.md) | [S02 Kirsch Plate](analysis-kirsch.md) | [S03 Kirsch Plate Quarter](analysis-kirsch-quarter.md) |
 |---|---|---|
 | [![片持ち梁の変形](../../src/watcad/assets/samples/basics/Cantilever%20Bending.png)](analysis-cantilever.md) | [![全板を引っ張ったときの分布](../../src/watcad/assets/samples/basics/Kirsch%20Tension.png)](analysis-kirsch.md) | [![対称条件を使った1/4板の分布](../../src/watcad/assets/samples/basics/Kirsch%20Tension%20Quarter.png)](analysis-kirsch-quarter.md) |
 | 荷重・長さ・高さとたわみ | 一様引張と円周方向応力 | 板幅と応力集中係数 |
+
+**組立の運動学（[開発版](../development/build.md)）**　どちらも計算済みの結果を再生してから、同じ組立にジョイントと駆動条件を自分で設定します。
+
+| [S04 Inclined Fan](simulation-inclined-fan.md) | [S05 Slider Crank](simulation-slider-crank.md) |
+|---|---|
+| [![斜めの軸で回転する羽根車](../../src/watcad/assets/samples/fan/Inclined%20Fan.png)](simulation-inclined-fan.md) | [![クランクとピストンをつなぐ連接棒](../../src/watcad/assets/samples/motion/Slider%20Crank.png)](simulation-slider-crank.md) |
+| 局所軸・回転数・評価点の速度と加速度 | 回転と直動・死点・ストローク |
 
 ### Python Scripts ｜ 計算をモデルに残す
 
@@ -84,7 +103,7 @@
 
 ## 進め方
 
-1. [導入と起動](../installation.md) を済ませます。静解析・Python Scripts・Markdown も標準で使えます。
+1. [導入と起動](../installation.md) を済ませます。静解析・Python Scripts・Markdown も標準で使えます。S04・S05 には [機構解析を含む開発版](../development/build.md) を使います。
 2. 作例ごとに作業用フォルダを決めます。組立に使う部品は同じフォルダに保存しておくと選びやすくなります。
 3. 上の画像から作例を選びます。[A01](product-bolted-plate.md) は部品の作図を省いて組立から始められます。[P01 板](../manual/tutorial.md) と [P02 ボルト](part-simple-bolt.md) を自作した方は [保存済みファイルを挿入](product-bolted-plate.md#保存済みファイルから挿入する) できます。
 4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Simulation**・**Python Scripts**・**Markdown** の作例はどれも解析ファイル（`.watSim`）が開きます。

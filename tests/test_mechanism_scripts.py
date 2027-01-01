@@ -17,7 +17,7 @@ from watcad.reports.references import Resolver
 from watcad.sim.mechanism.document import MotionDocument
 from watcad.sim.mechanism.product import ProductSource
 from watcad.sim.storage import read_sim, write_sim
-from test_mechanism_workbench import window
+from test_mechanism_workbench import empty_window, window
 from test_pyscript_editor import until
 
 

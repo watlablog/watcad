@@ -9,6 +9,7 @@
 | [Part Design](#初めて使う) | Parts → Four-Hole Plate | 左ドラッグで回転。ツリーの `Pad.1` をダブルクリックし、`Length` を 12 mm に変更して **Preview** |
 | [Assembly Design](#部品を組み立てる) | Products → Cooling Fan Unit | `Impeller.1` を選び、**Manipulation** で羽根車を回転 |
 | [Simulation](#部品の変形と応力を調べる) | Simulation → Cantilever Bending | **Compare** で 100 N と 50 N のたわみを比較 |
+| [機構解析（開発版）](manual/kinematics.md) | Simulation → Slider Crank | **Results** をダブルクリックし、**Play** でピストンの往復を確認 |
 | [Python Scripts](#python-で技術計算を残す) | Python Scripts → Beam Deflection Comparison | ツリーの **Python Output** をダブルクリックし、たわみ曲線と **Values** の数値を確認 |
 | [Markdown](#技術レポートを作る) | Markdown → Cantilever Beam Report | **Markdown Documents** の **Cantilever Beam Report** をダブルクリックし、高さ 10 mm の梁を採用しなかった理由を読む |
 

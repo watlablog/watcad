@@ -3,6 +3,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from ... import samples
 from ...fileui import BUTTON, PRODUCT_FILTER, _restore_view
 from ...product import ProductDocument, ProductHistory
 from ...productlinks import Catalog
@@ -68,9 +69,40 @@ def _attach(ws, doc, missing_path=None):
         _restore_view(w, camera)
     if warning:
         ws.error(warning)
+    return tab
+
+
+def _open_sample(files, doc, product, next_file, fail):
+    """Always load fresh components, even if the user opened this example twice."""
+    w = files.window
+
+    def opened(result, error):
+        if error or not result:
+            fail(error or "Cannot load the sample Product.")
+            return
+        try:
+            copy, history, view, catalog = samples.detach_motion(doc, product, *result)
+            key = w.add_document(history, view, catalog)
+            tab = _attach(w.documents[key], copy)
+            uid = tab.session.active_id
+            if row := tab.tree.rows.get(("results", uid, uid)):
+                tab.tree.setCurrentItem(row)
+                tab.tree.scrollToItem(row)
+        except (KeyError, ValueError, OSError, RuntimeError) as exc:
+            fail(str(exc))
+            return
+        next_file()
+
+    if not samples.bundled(product) or product.is_symlink() or not product.is_file():
+        fail("The sample must reference a bundled Product.")
+        return
+    w.kernel.read_components([product], {}, opened)
 
 
 def open_motion(files, doc, product, next_file, fail):
+    if samples.bundled(doc.path) or samples.bundled(product):
+        _open_sample(files, doc, product, next_file, fail)
+        return
     w = files.window
 
     def offline(reason):
@@ -120,6 +152,9 @@ def relink(tab):
     if not name:
         return
     w.files._begin("Open", "Relinking reference Product…")
+    if samples.bundled(name):
+        w.files._error("Choose the original Product outside the bundled samples.")
+        return
 
     def complete(ws):
         if ws.motion:

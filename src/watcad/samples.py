@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from . import partfile, productfile
 from .productlinks import Catalog, Reference, external_nodes, history_key, link_key
@@ -40,13 +41,19 @@ BEAM_PYTHON = Sample("Beam Deflection Comparison", "FEM and theory · Plot and v
                      "basics/Beam Deflection Comparison.watSim")
 BEAM_REPORT = Sample("Cantilever Beam Report", "Deflection limit · Design review",
                      "basics/Cantilever Beam Report.watSim")
-SIMULATIONS = (
+STATIC_SIMULATIONS = (
     BEAM_SIMULATION,
     Sample("Kirsch Plate", "Full plate · 10 MPa tension · Solved",
            "basics/Kirsch Tension.watSim"),
     Sample("Kirsch Plate Quarter", "Finite and Exact BC · Solved",
            "basics/Kirsch Tension Quarter.watSim"),
 )
+INCLINED_FAN = Sample("Inclined Fan", "Kinematics · −120 rpm · Solved",
+                      "fan/Inclined Fan.watSim")
+SLIDER_CRANK = Sample("Slider Crank", "Kinematics · 60 rpm · Solved",
+                      "motion/Slider Crank.watSim")
+MECHANISMS = (INCLINED_FAN, SLIDER_CRANK)
+SIMULATIONS = STATIC_SIMULATIONS + MECHANISMS
 PYTHON_SCRIPTS = (BEAM_PYTHON,)
 MARKDOWN = (BEAM_REPORT,)
 PARTS = (
@@ -107,10 +114,16 @@ class SampleCatalog(Catalog):
 
 def detach(path, loaded, failed):
     """Consume a fresh worker result. Each source Part gets one new identity."""
+    history, view, catalog, _ = _detach(path, loaded, failed)
+    return history, view, catalog
+
+
+def _detach(path, loaded, failed):
     if failed:
         raise ValueError(next(iter(failed.values())))
     root = loaded.pop(str(path))
     catalog = None
+    routes = {}
     h = root.history
     if path.suffix.lower() == ".watproduct":
         catalog = SampleCatalog()
@@ -126,10 +139,39 @@ def detach(path, loaded, failed):
             catalog.templates[ref.history.session.document_id] = ref
             catalog.register(ref)
         links = {link_key(n): history_key(loaded[n["path"]].history) for n in external_nodes(h.document)}
-        redirect_product(h.document, links)
+        routes = redirect_product(h.document, links)
         h.initial = h.draft()
     _detach_history(h)
-    return h, root.view, catalog
+    return h, root.view, catalog, routes
+
+
+def detach_motion(doc, path, loaded, failed):
+    """Copy a solved Product and its studies using the same verified mapping as Save As."""
+    from .sim.mechanism.product import ProductSource
+
+    if failed:
+        raise ValueError(next(iter(failed.values())))
+    root = loaded.get(str(path))
+    if (not bundled(path) or not root or root.history.session.document_id != doc.source["document_id"]
+            or root.history.session.model_revision != doc.source["model_revision"]):
+        raise ValueError("The sample must reference the original bundled Product and revision.")
+
+    def source(h, catalog):
+        uid = h.session.document_id
+        return ProductSource(h.document, catalog.resolve(h.document, uid), uid)
+
+    # Snapshot the original placements before detach changes the Product and
+    # Part IDs. Repeated instances of a Part must retain distinct bindings.
+    original = root.editable()
+    previous = Catalog()
+    previous.accept(loaded, failed)
+    before = source(original, previous)
+    history, view, catalog, routes = _detach(path, loaded, failed)
+    copy = doc.staged(original, history, source(history, catalog), before, None, occurrences=routes)
+    copy.document_id = str(uuid4())
+    copy.path = copy.stamp = copy.save_revision = None
+    copy.mark_saved()
+    return copy, history, view, catalog
 
 
 class SampleBundle:

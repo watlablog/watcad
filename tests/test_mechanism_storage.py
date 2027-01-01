@@ -1,5 +1,6 @@
 """Product → mechanism → project file transactions, entirely headless."""
 from contextlib import closing
+from dataclasses import replace
 import sqlite3
 from types import SimpleNamespace
 
@@ -76,6 +77,36 @@ def reopen(path):
     doc.bind(ProductSource(product.document, catalog.resolve(product.document, uid), uid))
     assert not doc.dirty
     return workspace(product, catalog, doc)
+
+
+def test_rebinding_same_cad_target_ignores_only_roundoff(plate, tmp_path, monkeypatch):
+    path = tmp_path / "Linked.watSim"
+    ws = assembly(plate)
+    plan = save_plan(ws, path)
+    execute(plan, inspect_plan(plan))
+    source = ws.motion.doc.session.source
+    resolve = source.pick
+
+    def perturbed(target):
+        pick = resolve(target)
+        return replace(pick, origin_m=tuple(np.nextafter(pick.origin_m, np.inf)),
+                       axis=tuple(np.nextafter(pick.axis, np.inf)))
+
+    monkeypatch.setattr(source, "pick", perturbed)
+    doc, _ = open_sim(path)
+    doc.bind(source)
+    assert doc.session.status(doc.session.active_id) == "Up to date"
+    assert not doc.dirty
+
+    def moved(target):
+        pick = resolve(target)
+        return replace(pick, origin_m=tuple(np.asarray(pick.origin_m) + [1.e-5, 0., 0.]))
+
+    monkeypatch.setattr(source, "pick", moved)
+    doc, _ = open_sim(path)
+    doc.bind(source)
+    assert doc.session.status(doc.session.active_id) == "Update Required"
+    assert doc.session.active.last_result is not None
 
 
 def test_save_reopen_fork_and_restore_assembly_references(plate, tmp_path):

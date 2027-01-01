@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from watcad.chrome import tool_icon
-from watcad.samples import BEAM_SIMULATION, PARTS, PRODUCTS, SIMULATIONS
+from watcad.samples import BEAM_SIMULATION, PARTS, PRODUCTS, STATIC_SIMULATIONS
 from watcad.sampleui import SampleGallery
 from watcad.sim.icons import sim_icon
 from watcad.ui import ViewerWindow
@@ -39,7 +39,7 @@ def thumbnail(view, item):
     # Size the orthographic frame from actual mesh vertices. A long screw needs
     # a different amount of space than a flat plate at the same viewing angle.
     camera = view.camera
-    if item in SIMULATIONS:
+    if item in STATIC_SIMULATIONS:
         view.remove_scalar_bar(render=False)
         plot = view.sim_scene.plot
         if item == BEAM_SIMULATION:
@@ -79,7 +79,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subset = parser.add_mutually_exclusive_group()
     subset.add_argument("--simulation-only", action="store_true",
-                        help="Update the solved thumbnails and the gallery screenshot only.")
+                        help="Update the static analysis thumbnails and the gallery screenshot only.")
     subset.add_argument("--kirsch-only", action="store_true",
                         help="Update the Kirsch cards and the gallery screenshot only.")
     args = parser.parse_args()
@@ -98,7 +98,8 @@ def main():
     w.show()
     try:
         # Python Scripts and Markdown cards illustrate the saved output, not a 3D viewport.
-        items = SIMULATIONS if args.simulation_only else (*PARTS, *PRODUCTS, *SIMULATIONS)
+        # Mechanism cards are generated alongside the kinematics examples.
+        items = STATIC_SIMULATIONS if args.simulation_only else (*PARTS, *PRODUCTS, *STATIC_SIMULATIONS)
         if args.kirsch_only:
             items = [item for item in items if item.title.startswith("Kirsch Plate")]
         for item in items:
