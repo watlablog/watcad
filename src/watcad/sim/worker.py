@@ -39,14 +39,15 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False, max_d
                            "with uv sync --locked --reinstall-package watcad.")
     study = StaticStudy.from_dict(part, request)
     material = study.material or part.material
-    from .document import _geometry, mesh_key
-    from .specification import resolved
-    settings = study.mesh.settings
-    identity = mesh_key(_geometry(part), **settings)
-    if snapshot:
-        expected = json.loads((folder / "mesh-key.json").read_text(encoding="utf-8"))
-        if identity != expected:
-            raise ValueError("The reconstructed PartBody differs from the analysis snapshot.")
+    from .mesh_history.tetra import TetHistory
+    expected = json.loads((folder / "mesh-key.json").read_text(encoding="utf-8")) if snapshot else None
+    history = TetHistory.from_settings(expected["id"] if snapshot else "study", part._geometry_key,
+                                       study.mesh.settings)
+    identity = history.mesh_key
+    if snapshot and identity != expected["key"]:
+        raise ValueError("The reconstructed PartBody differs from the analysis snapshot.")
+    settings = history.settings
+    resolved = history.resolved(part)
     mesh_start = perf_counter()
     if reuse:
         import numpy as np
@@ -65,7 +66,7 @@ def compute(path, folder, *, snapshot=False, mesh_only=False, reuse=False, max_d
             raise ValueError("The cached mesh no longer matches the selected Part. Generate a new mesh.")
     else:
         from .elements import prepare_elements
-        mesh = generate_mesh(part, study.size_mm, spec=resolved(part, settings), _projecting=True)
+        mesh = generate_mesh(part, study.size_mm, spec=resolved, _projecting=True)
         print("Checking element geometry and CAD surface deviation")
         prepare_elements(part, mesh, settings)
         mesh["quality"]["identity"] = identity

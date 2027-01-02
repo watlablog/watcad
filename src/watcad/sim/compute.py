@@ -101,7 +101,7 @@ class ComputeQueue(QObject):
             self.running = False
             self.finished.emit(self._stopping)
             return
-        _, mesh_key, _, record, error = self._jobs[self._index]
+        key, mesh_key, _, record, error = self._jobs[self._index]
         if error:
             self._advance(error)
             return
@@ -114,7 +114,7 @@ class ComputeQueue(QObject):
         try:
             self._folder.mkdir()
             write_json(self._folder / "study.json", record)
-            write_json(self._folder / "mesh-key.json", mesh_key)
+            write_json(self._folder / "mesh-key.json", dict(id=self._mesh_ids[key], key=mesh_key))
             if self._cached is not None:
                 write_mesh(self._folder, self._cached)
                 args.append("--reuse")
@@ -196,7 +196,7 @@ class ComputeQueue(QObject):
             mesh_id = self._mesh_ids[key]
             if error:
                 requested = self._jobs[self._index][1]
-                if requested is not None and requested not in self._doc.meshes:
+                if (requested is not None and requested not in self._doc.meshes) or key in self._standalone:
                     self._doc.mesh_errors[mesh_id] = error
                 if key not in self._standalone:
                     self._doc.errors[key] = error

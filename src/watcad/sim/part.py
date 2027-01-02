@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from copy import copy, deepcopy
 from dataclasses import dataclass
+from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +12,7 @@ import numpy as np
 from .. import partfile
 from ..document import evaluate
 from ..external import topology_key
+from .mesh_history.diagnostics import digest as _digest
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,23 @@ class Part:
                 tuple(meta["axis"]) if "axis" in meta else None))
         self.groups = {}
         self._by_key = {f.key: f for f in self.faces if f.key}
+
+    @cached_property
+    def _geometry_key(self):
+        """Identify this PartBody snapshot, including the numbering used by mesh face tags.
+
+        The kernel's fixed tessellation here is only a fingerprint. It comes from
+        the complete PartBody snapshot before visibility, color or rendering. The
+        analysis mesh is generated separately on the worker's native BRep.
+        """
+        body = self.snapshot["bodies"][0]
+        digest = sha256(self.snapshot["kernel_commit"].encode())
+        for field, dtype in (("points", "<f8"), ("triangles", "<i8"), ("triangle_face_ids", "<i8")):
+            array = np.ascontiguousarray(body["mesh"][field], dtype=dtype)
+            digest.update(str(array.shape).encode())
+            digest.update(array)
+        digest.update(_digest([(f.index, f.key, f.kind) for f in self.faces]).encode())
+        return digest.hexdigest()
 
     @property
     def source(self):

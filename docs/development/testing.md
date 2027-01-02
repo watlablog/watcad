@@ -113,6 +113,10 @@ pytest の一時ファイルには `tmp_path` などを使います。レポー�
 .venv/bin/python -m pytest -q tests/test_sim_pipeline.py
 # メッシュの仕様、生成、局所サイズと品質
 .venv/bin/python -m pytest -q tests/test_sim_specifications.py tests/test_sim_meshing.py tests/test_sim_mesh_controls.py
+# 四面体の履歴復元、保存済みの円孔板の再求解、非表示ツリー、計算キュー
+QT_QPA_PLATFORM=offscreen OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m pytest -q tests/test_sim_tet_history.py tests/test_sim_tet_history_conditions.py \
+  tests/test_sim_tet_history_tree.py tests/test_sim_compute.py
 # 特定のパッチテスト
 .venv/bin/python -m pytest -q tests/test_sim_solver.py::test_displacement_patch_and_stress_tensor
 # ソルバー、要素、位置依存の荷重に変更が及ぶ場合

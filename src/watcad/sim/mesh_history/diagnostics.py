@@ -1,8 +1,13 @@
 """Diagnostics and deterministic identities for immutable simulation inputs."""
 from dataclasses import asdict, dataclass
+from hashlib import sha256
+import json
 from sys import float_info
 
-from ..document import _digest
+
+def digest(value):
+    """Keep the exact JSON encoding used by existing .watSim cache keys."""
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def finite_number(value) -> bool:
@@ -35,7 +40,7 @@ class Diagnostic:
 
 
 def fingerprint(record):
-    return _digest(asdict(record))
+    return digest(asdict(record))
 
 
 def require_tuples(*sequences):

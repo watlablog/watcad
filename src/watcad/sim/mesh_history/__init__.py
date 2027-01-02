@@ -1,1 +1,1 @@
-"""Internal mesh history records. Independent of the live TET document and solver."""
+"""Internal mesh history records and the adapter for existing TET specifications."""

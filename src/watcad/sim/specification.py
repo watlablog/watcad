@@ -183,24 +183,32 @@ def physical(settings):
     return data
 
 
+def resolved_targets(part, entry):
+    """Resolve a single control for both tree diagnostics and mesh generation."""
+    supports = []
+    for t in entry["targets"]:
+        kind, i = t["kind"], resolve(part, t)
+        if kind in ("face", "edge"):
+            shape = _metadata(part, kind, i)["kind"]
+            if entry["type"] == "hole" and shape not in ("cylinder", "circle", "arc"):
+                raise ValueError("Select a cylindrical through-hole wall or its circular rim.")
+            if entry["type"] == "sag" and shape in ("plane", "line"):
+                raise ValueError("Select a curved edge or surface for Local Sag.")
+            if entry["type"] == "edge" and closed(part, t) and entry["divisions"] < 3:
+                raise ValueError("A closed edge needs at least three divisions.")
+        supports.append(dict(kind=kind, index=i))
+    return supports
+
+
 def resolved(part, settings):
     validate(settings)
     result = deepcopy(settings)
     result["local"] = [entry for entry in result["local"] if entry["enabled"]]
     for entry in result["local"]:
-        supports = []
-        for t in entry["targets"]:
-            kind, i = t["kind"], resolve(part, t)
-            if kind in ("face", "edge"):
-                shape = _metadata(part, kind, i)["kind"]
-                if entry["type"] == "hole" and shape not in ("cylinder", "circle", "arc"):
-                    raise ValueError("Select a cylindrical through-hole wall or its circular rim.")
-                if entry["type"] == "sag" and shape in ("plane", "line"):
-                    raise ValueError("Select a curved edge or surface for Local Sag.")
-                if entry["type"] == "edge" and closed(part, t) and entry["divisions"] < 3:
-                    raise ValueError("A closed edge needs at least three divisions.")
-            supports.append(dict(kind=kind, index=i))
-        entry["targets"] = supports
+        try:
+            entry["targets"] = resolved_targets(part, entry)
+        except ValueError as exc:
+            raise ValueError(f"{entry['name']}: {exc}") from exc
     return result
 
 

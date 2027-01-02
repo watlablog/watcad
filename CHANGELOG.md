@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- 静解析の四面体メッシュに [Mesh History](docs/manual/sim-mesh.md#mesh-history-からメッシュだけを更新する) を追加しました。保存済みの局所条件と生成工程を確認し、形状変更後は **Run Remesh** でメッシュだけを更新できます。既存の `.watSim` もそのまま開けます。
 - [3D 剛体の運動学（Kinematics）](docs/manual/kinematics.md) を Python で計算できます。7 種類のジョイント、歯車・ラック・ねじの運動伝達、自由度と特異点の診断に対応しました。
 - Product から **Start → Simulation → Insert → Mechanism Analysis → Kinematics** で、確定した配置にジョイントと駆動条件を設定できます。複数ケースでの機構の共有・複製、診断、計算、最大値の確認に対応しました。
 - 機構と計算結果を Product 参照の `.watSim`（基本形式 7）に保存できます。再生、コマ送り、時刻ごとの数値確認と、Python Scripts でのグラフ作成、Markdown への引用に対応しました。

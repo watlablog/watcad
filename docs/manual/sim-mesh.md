@@ -17,7 +17,18 @@
 
 ![4 穴プレートの円筒面を選択し、Hole Distribution で各穴の円周を 32 分割に設定した画面](../assets/simulation/mesh-hole-distribution.png)
 
-条件だけ確定するには **OK** を押します。あとから `Mesh.1` を右クリックして **Generate Mesh** を実行できます。**Cancel** または **Esc** で編集中の変更を取り消します。
+条件だけ確定するには **OK** を押します。**Cancel** または **Esc** で編集中の変更を取り消します。
+
+## Mesh History からメッシュだけを更新する
+
+1. ツリーの `Mesh.1` を展開します。**Global Specification** に全体のサイズと要素型が表示されます。
+2. **Mesh History** を開きます。上の例では `Hole Distribution.1` と `Generate Mesh.1` が並びます。局所条件がない場合も、最後の生成工程は表示されます。
+3. `Mesh.1` または `Generate Mesh.1` を右クリックします。初回は **Generate Mesh**、形状や分割条件の変更後は **Run Remesh** を選びます。この操作では静解析は実行されません。
+4. **Up to Date** になったら、**Mesh Quality** または `Generate Mesh.1` をダブルクリックして品質を確認します。**Compute > Mesh and Run** で同じ条件のメッシュを使って解析できます。
+
+黄色い ⟳ は更新が必要なメッシュと有効な工程に付きます。**Disabled** の条件は保存され、生成時には使われません。四面体ではブロック間の共有面を設定しないため、**Interfaces** は **Not applicable** と表示されます。
+
+従来の `.watSim` も保存済みの条件から履歴を表示できます。開いただけでは再生成も再解析も行いません。Part が見つからない場合も保存済みの結果は閲覧できます。
 
 ## 全体の設定
 
@@ -49,7 +60,7 @@
 
 自由曲面や複雑に切り取られた面の境界では、指定した分割数を保てない場合に生成を停止します。辺の均等分割が必須でなければ **Local Size** や **Local Refinement** で細かさを調整できます。
 
-ツリーの **Local Specifications** で条件を選ぶと対象が強調表示されます。ダブルクリックまたは **Properties…** で編集します。名前の変更、無効化と再有効化、削除も右クリックで行えます。**Broken Reference** が表示された場合は **Reselect…** で該当する行を取り除き、正しい箇所を選び直します。
+ツリーの **Mesh History** で局所条件を選ぶと対象が強調表示されます。ダブルクリックまたは **Properties…** で編集します。名前の変更、無効化と再有効化、削除も右クリックで行えます。**Broken Reference** が表示された場合は **Reselect…** で該当する行を取り除き、正しい箇所を選び直します。
 
 ## ケース間で共有する
 
@@ -74,8 +85,8 @@
 | Not Generated | 初回のメッシュ生成を実行します。 |
 | Generating | 処理中です。進捗バーで経過を確認できます。 |
 | Up to Date | 現在の形状とメッシュ設定に対応しています。荷重だけを変更したときは同じメッシュを使って再解析できます。 |
-| Update Required | 形状またはメッシュ条件が変更されました。**Generate Mesh** か **Compute > Mesh and Run** で更新します。 |
-| Failed | メッシュのツールチップで原因を確認し、条件を修正します。 |
+| Update Required | 形状またはメッシュ条件が変更されました。**Run Remesh** でメッシュを更新します。静解析まで進める場合は **Compute > Mesh and Run** を選びます。 |
+| Failed | メッシュのツールチップで原因を確認し、条件を修正して再実行します。前回の解析結果は残ります。 |
 | Broken Reference | 参照部品を再接続するか、対象形状を選び直します。 |
 
 [Python で分割数を変えて収束を調べる](simulation.md#穴の分割数を変えて局所応力の収束を調べる) · [操作マニュアル](../README.md)

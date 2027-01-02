@@ -7,12 +7,14 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QTreeWidgetItem
 
 from ..chrome import UPDATE_ROLE, SpecificationTree
 from .icons import LABELS, sim_icon
+from .specification import resolved_targets
 from .study import RESTRAINTS, resolve_vertex
 from .mesh_panel import resolve_conflicts, supports
 
 ROLE = Qt.ItemDataRole.UserRole
 LOADS = ("pressure", "force", "gravity")
 CONDITIONS = (*RESTRAINTS, *LOADS, "traction")
+MESH_ROWS = ("spec", "global", "locals", "local", "generate", "quality")
 
 
 class SimulationTree(SpecificationTree):
@@ -40,12 +42,14 @@ class SimulationTree(SpecificationTree):
         selected = {item.data(0, ROLE) for item in self.selectedItems()}
         self.rows = {}
 
-        def row(parent, kind, name, uid=None, owner=None, *, error=False, expanded=True, icon=None):
+        def row(parent, kind, name, uid=None, owner=None, *, error=False, expanded=True, icon=None, status=None):
             item = QTreeWidgetItem(parent, [name])
             key = kind, uid, owner
             self.rows[key] = item
             item.setData(0, ROLE, key)
-            item.setIcon(0, sim_icon(icon or kind, error))
+            if status:
+                item.setData(0, UPDATE_ROLE, status)
+            item.setIcon(0, sim_icon(icon or kind, error, pending=status == "Update Required"))
             item.setExpanded(state.get(key, expanded))
             item.setToolTip(0, name)
             return item
@@ -79,25 +83,38 @@ class SimulationTree(SpecificationTree):
                     group_row(shared, "group", group)
             for mesh in doc.specs:
                 uid = mesh["id"]
-                settings = mesh["settings"]
+                history = doc.mesh_history(uid)
+                definition = history.definition
                 state_text = doc.mesh_status(uid)
                 node = row(root, "spec", f"{mesh['name']}  ·  {state_text}", uid, icon="mesh",
-                           error=state_text in ("Failed", "Broken Reference"), expanded=False)
-                node.setData(0, UPDATE_ROLE, state_text)
+                           error=state_text in ("Failed", "Broken Reference"), expanded=False, status=state_text)
                 if uid in doc.mesh_errors:
                     node.setToolTip(0, doc.mesh_errors[uid])
-                order = "TET4" if settings["order"] == 1 else "TET10"
-                row(node, "global", f"Global Specification · {settings['size_mm']:g} mm · {order}",
-                    uid, icon="mesh")
-                folder = row(node, "locals", "Local Specifications", uid, icon="group")
-                for rule in settings["local"]:
-                    broken = any(i is None for _, i in supports(doc.part, rule))
-                    marker = " · Broken Reference" if broken else "" if rule["enabled"] else " · Disabled"
+                row(node, "global", f"Global Specification · {definition.size_mm:g} mm · {definition.element_type}",
+                    uid, icon="mesh", status=state_text)
+                folder = row(node, "locals", "Mesh History", uid, icon="group", status=state_text)
+                for rule in history.settings["local"]:
+                    problem = None
+                    try:
+                        resolved_targets(doc.part, rule)
+                    except ValueError as exc:
+                        problem = str(exc)
+                    marker = "" if rule["enabled"] else " · Disabled"
+                    if problem:
+                        marker += " · Broken Reference"
                     item = row(folder, "local", rule["name"] + marker, rule["id"], uid,
-                               error=broken, icon="mesh")
+                               error=bool(problem), icon="mesh", status=state_text if rule["enabled"] else None)
+                    if problem:
+                        item.setToolTip(0, f"{rule['name']}: {problem}")
                     if not rule["enabled"]:
                         item.setForeground(0, QColor("#abbac9"))
-                row(node, "quality", "Mesh Quality", uid, icon="results")
+                generation = definition.operations[-1]
+                step = row(folder, "generate", f"{generation.kind}.1", uid, icon="mesh", status=state_text,
+                           error=state_text == "Failed")
+                if uid in doc.mesh_errors:
+                    step.setToolTip(0, doc.mesh_errors[uid])
+                row(node, "interfaces", "Interfaces · Not applicable", uid, icon="group").setDisabled(True)
+                row(node, "quality", "Mesh Quality", uid, icon="results", status=state_text)
             for case in doc.cases:
                 uid = case["id"]
                 status = doc.status(case)
@@ -290,7 +307,7 @@ class SimulationTree(SpecificationTree):
             menu.addAction("Inspect…" if tab.missing else "Edit…", lambda: tab.edit(key))
         if kind in ("material", "mesh", "group", *CONDITIONS) and tab.doc.part:
             menu.addAction("Properties…" if kind == "traction" else "Edit…", lambda: tab.edit(key))
-        if kind in ("spec", "global", "locals", "local", "quality"):
+        if kind in MESH_ROWS:
             if tab.doc.part:
                 menu.addAction("Properties…", lambda: tab.edit(key))
             if kind == "spec" and tab.doc.generated_mesh(uid) is not None:
@@ -310,8 +327,10 @@ class SimulationTree(SpecificationTree):
                     action.setCheckable(True)
                     action.setChecked(mesh["id"] == tab.lookup(owner)["mesh_id"])
                     action.triggered.connect(lambda _, m=mesh["id"]: self.mesh_command("assign", kind, m, owner))
+            if kind in ("spec", "generate"):
+                retry = tab.doc.mesh_status(uid) in ("Update Required", "Failed")
+                menu.addAction("Run Remesh" if retry else "Generate Mesh", lambda: self.mesh_command("generate", *key))
             if kind == "spec":
-                menu.addAction("Generate Mesh", lambda: self.mesh_command("generate", *key))
                 menu.addAction("Duplicate", lambda: self.mesh_command("duplicate", *key))
             if kind == "local":
                 label = "Disable" if self.rule(uid, owner)["enabled"] else "Enable"

@@ -91,6 +91,7 @@ flowchart TD
 | 材料　`materials.py` | High・単体・結合 | `test_materials.py`、`test_material_file.py`、`test_measurement.py` | 密度、単位、質量、Study への反映 |
 | Part と解析文書　`sim/document.py`、`sim/storage.py`、`sim/pair.py` | High・結合 | `test_sim_document.py`、`test_sim_storage.py`、`test_sim_pair.py`、`test_sim_faces.py` | 形状変更、再計算要否、保存済み結果、面の再対応 |
 | メッシュ生成　`sim/meshing.py`、`sim/mesh_boundary.py`、`sim/specification.py` | High・結合・数値 | `test_sim_meshing.py`、`test_sim_mesh_controls.py`、`test_sim_specifications.py` | 局所サイズ、曲辺、品質と境界対応。必要に応じて `test_sim_convergence.py` |
+| 四面体の履歴　`sim/mesh_history/tetra.py`、`sim/document.py`、`sim/worker.py` | High・結合・非表示 Qt | `test_sim_tet_history.py`、`test_sim_tet_history_conditions.py`、`test_sim_tet_history_tree.py`、`test_sim_compute.py` | 旧形式、局所条件の順序・参照、再利用、更新範囲、頂点拘束と分布表面力、失敗時の結果保持 |
 | 3D 剛体運動学　`sim/mechanism/`、`verification/mechanism/` | High・単体・数値 | `test_mechanism_model.py`、`test_mechanism_solver.py`、`test_mechanism_oracles.py`、`test_mechanism_verification.py` | 参照・駆動・切断位置・異常停止・結果保護と [KIN 全 16 件](testing.md#機構解析の数値検証) |
 | Product と機構解析の連携　`productworkspace.py`、`sim/mechanism/` | High・結合・非表示 Qt | `test_mechanism_product.py`、`test_mechanism_session.py`、`test_mechanism_dialogs.py`、`test_mechanism_setup.py`、`test_mechanism_workbench.py` | 配置・参照切れ、専用複製、入力単位、計算の停止、履歴の分離。実画面での選択と描画は別途確認 |
 | FEM　`sim/solver.py`、`sim/elements.py`、`sim/traction.py` | High・単体・数値 | `test_sim_solver.py`、`test_sim_elements.py`、`test_sim_spatial_loads.py` | パッチ試験、剛体変位、反力、モーメントと標準問題 |

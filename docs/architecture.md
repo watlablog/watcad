@@ -114,8 +114,10 @@ Bracket.watSim
 │  └─ Supports
 ├─ Mesh.1
 │  ├─ Global Specification
-│  ├─ Local Specifications
-│  │  └─ Hole Distribution.1
+│  ├─ Mesh History
+│  │  ├─ Hole Distribution.1
+│  │  └─ Generate Mesh.1
+│  ├─ Interfaces · Not applicable
 │  └─ Mesh Quality
 ├─ Static Analysis.1
 │  ├─ Material       SS400 (from Part)
@@ -136,6 +138,7 @@ Bracket.watSim
 |---|---|
 | 参照形状 | `.watPart` の PartBody を確定形状とし、面・辺・点は加工履歴から一意に復元できる参照を使う |
 | Mesh Specification | `Mesh.1` ごとに全体条件と局所条件を定義。解析ケースを作る前にも生成できる |
+| [Mesh History](manual/sim-mesh.md#mesh-history-からメッシュだけを更新する) | 保存済みの四面体設定から全体条件、局所条件、生成の依存関係を復元する。有効な条件と現在の PartBody を生成に使う |
 | Generated Mesh | 節点・要素・境界の対応を生成条件と形状に基づくキーで共有する |
 | Analysis Specification | ケースごとにメッシュの ID、材料、荷重、拘束を持つ。ケース複製時はメッシュ設定を共有する |
 | Analysis Result | ケース単位の最終成功結果と使用条件を保持し、現在の条件と比較する |

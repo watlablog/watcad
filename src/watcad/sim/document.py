@@ -7,11 +7,7 @@ study, even after later edits, a failed solve, or a broken Part link.
 from __future__ import annotations
 
 from copy import copy, deepcopy
-from hashlib import sha256
-import json
-from uuid import UUID, uuid4
-
-import numpy as np
+from uuid import UUID, uuid4, uuid5
 
 from .. import materials
 from ..pyscript import records
@@ -19,40 +15,13 @@ from ..reports.library import Library as ReportLibrary, owners as report_owners
 from ..pyscript.library import ScriptLibrary, owners
 from ..video import persistence as cameras
 from . import specification as spec
+from .mesh_history.diagnostics import digest as _digest
+from .mesh_history.tetra import TetHistory, mesh_key
 from .part import Part, changed, face_key
 from .study import StaticStudy, _condition, resolve_vertex
 
 _SECTIONS = ("restraints", "loads")
 _META = {"id", "name", "visible"}
-
-
-def _digest(value):
-    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-
-
-def _geometry(part):
-    """Identify the final material, including the numbering used by mesh face tags.
-
-    The kernel's fixed tessellation here is only a fingerprint. It comes from
-    the complete PartBody snapshot before visibility, color or rendering. The
-    analysis mesh is generated separately on the worker's native BRep.
-    """
-    body = part.snapshot["bodies"][0]
-    digest = sha256(part.snapshot["kernel_commit"].encode())
-    for field, dtype in (("points", "<f8"), ("triangles", "<i8"), ("triangle_face_ids", "<i8")):
-        array = np.ascontiguousarray(body["mesh"][field], dtype=dtype)
-        digest.update(str(array.shape).encode())
-        digest.update(array)
-    digest.update(_digest([(f.index, f.key, f.kind) for f in part.faces]).encode())
-    return digest.hexdigest()
-
-
-def mesh_key(shape, size_mm, order=2, **options):
-    """Stable across Save As and recreation in the isolated compute worker."""
-    settings = dict(size_mm=float(size_mm), order=order, **options)
-    if not options or spec.physical(settings) == spec.legacy(size_mm):
-        return _digest((shape, float(size_mm), order))
-    return _digest(("tetra-v2", shape, spec.physical(settings)))
 
 
 def _name(items, base):
@@ -237,16 +206,19 @@ class SimulationDocument:
         # involved a shared face group. Result freshness is computed separately.
         def inputs(snapshot):
             cases, groups = snapshot[:2]
-            return {c["id"]: (c["material"], c["mesh"], _inputs(c, groups))
+            return {c["id"]: (c["material"], spec.physical(c["mesh"]), _inputs(c, groups))
                     for c in cases if c["id"] in self.errors}
 
         old, new = inputs(self._current), inputs(state)
         for uid in list(self.errors):
             if old.get(uid) != new.get(uid):
                 del self.errors[uid]
+        previous = {m["id"]: m["settings"] for m in self._current[2]}
         for mesh in state[2]:
-            if mesh not in self._current[2]:
-                self.mesh_errors.pop(mesh["id"], None)
+            uid = mesh["id"]
+            if uid in self.mesh_errors and (uid not in previous or
+                    spec.physical(previous[uid]) != spec.physical(mesh["settings"])):
+                self.mesh_errors.pop(uid)
         self._current = state
 
     def commit(self):
@@ -366,9 +338,9 @@ class SimulationDocument:
                                      ids=copied, remap=lambda ref: records.remap(ref, keys))
             self.reports.import_from(self.reports.subset(set(mapping)), mapping, scripts=copied, same=True)
 
-    def _new_mesh(self, settings, name=None, *, copy_id=None):
+    def _new_mesh(self, settings, name=None, *, copy_id=None, uid=None):
         spec.validate(settings)
-        item = dict(id=str(uuid4()), name=name or _name(self.specs, "Mesh"), settings=deepcopy(settings))
+        item = dict(id=uid or str(uuid4()), name=name or _name(self.specs, "Mesh"), settings=deepcopy(settings))
         self.specs.append(item)
         self._copy_scripts(copy_id, item["id"], "spec")
         return item
@@ -422,6 +394,11 @@ class SimulationDocument:
         return dict(id=uid, mesh_id=uid, mesh=item["settings"], name=item["name"],
                     material="from_part", restraints=[], loads=[])
 
+    def mesh_history(self, uid):
+        """Read the current definition without generating or loading a mesh."""
+        shape = self._reference["geometry"] if self._reference else None
+        return TetHistory.from_settings(uid, shape, self.spec(uid)["settings"])
+
     def generated_mesh(self, uid):
         return self.meshes.get(self.saved_mesh_key(self.mesh_case(uid)))
 
@@ -431,7 +408,7 @@ class SimulationDocument:
         if self.part is None:
             return "Broken Reference"
         try:
-            spec.resolved(self.part, self.spec(uid)["settings"])
+            self.mesh_history(uid).resolved(self.part)
         except ValueError:
             return "Broken Reference"
         if uid in self.mesh_errors:
@@ -496,7 +473,7 @@ class SimulationDocument:
             return ["PartBody has no valid solid. Restore it in Part Design before computing."]
         candidate = Part.from_history(history)
         self.empty_body = False
-        shape = _geometry(candidate)
+        shape = candidate._geometry_key
         previous = self.part
         # A material edit does not advance model_revision. Conversely a change
         # to another Body can advance it without changing any simulation input.
@@ -524,7 +501,7 @@ class SimulationDocument:
             return notices
         for mesh in self.specs:
             try:
-                spec.resolved(candidate, mesh["settings"])
+                self.mesh_history(mesh["id"]).resolved(candidate)
             except ValueError as exc:
                 notices.append(f"{mesh['name']}: {exc}")
         count = len(notices)
@@ -669,7 +646,10 @@ class SimulationDocument:
                     if set(mesh) != {"size_mm", "order"} or mesh["order"] != 2:
                         raise ValueError("Invalid legacy mesh.")
                     StaticStudy._mesh_size(**mesh)
-                    doc._link(case, doc._new_mesh(spec.legacy(mesh["size_mm"])))
+                    # v1 had a private mesh per case and no mesh ID. Keep the
+                    # same operation IDs on each read, even before a v2 save.
+                    uid = uuid5(UUID(doc.source["document_id"]), "tet-mesh:" + case["id"])
+                    doc._link(case, doc._new_mesh(spec.legacy(mesh["size_mm"]), uid=str(uid)))
             else:
                 doc.specs = deepcopy(data["specs"])
                 for case in doc.cases:
@@ -707,7 +687,8 @@ class SimulationDocument:
         if self.part is None:
             raise ValueError("Relink the missing Part first.")
         study = StaticStudy(self.part, case["name"], material=_material(case))
-        study.mesh.replace(case["mesh"])
+        history = TetHistory.from_settings(case["mesh_id"], self._reference["geometry"], case["mesh"])
+        study.mesh.replace(history.settings)
         study.groups = {}
         reserved = {group["name"] for group in self.groups}
         serial = 0

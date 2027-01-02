@@ -1,7 +1,8 @@
 """Simulation command artwork in the Part Design palette's 32-point grid."""
 from functools import lru_cache
 
-from ..chrome import _INK, _path, render_icon
+from ..assemblyicons import _swirl
+from ..chrome import _GOLD, _INK, _path, render_icon
 from ..materialui import material_icon
 
 LABELS = dict(vertex_displacement="Vertex Displacement", traction="Distributed Traction",
@@ -61,8 +62,11 @@ _SHAPES = {
 
 
 @lru_cache(maxsize=48)
-def sim_icon(name, error=False):
+def sim_icon(name, error=False, *, pending=False):
     if name == "material" and not error:
         return material_icon()
     name = {"groups": "group", "loads": "force", "restraints": "clamp"}.get(name, name)
-    return render_icon(_SHAPES.get(name, _SHAPES["Simulation"]), error=error)
+    shape = _SHAPES.get(name, _SHAPES["Simulation"])
+    if pending:
+        shape += '<g transform="translate(9 10) scale(.74)">' + _swirl(_GOLD) + '</g>'
+    return render_icon(shape, error=error)

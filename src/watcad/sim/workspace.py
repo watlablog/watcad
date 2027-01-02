@@ -17,7 +17,7 @@ from .document import SimulationDocument
 from .mesh_panel import MeshPanel, confirm_priorities
 from .panels import ComputeDialog, Definition, edit_material
 from .scene import SimulationScene
-from .tree import CONDITIONS, ROLE, SimulationTree
+from .tree import CONDITIONS, MESH_ROWS, ROLE, SimulationTree
 from .study import RESTRAINTS
 
 
@@ -325,7 +325,7 @@ class SimulationTab:
                     mesh_id = (self.doc.active["mesh_id"] if self.doc.active else
                                self.doc.specs[0]["id"] if self.doc.specs else None)
                     row, uid, owner = self.tree.key()
-                    if row in ("spec", "global", "locals", "quality", "local"):
+                    if row in MESH_ROWS:
                         mesh_id = owner if row == "local" else uid
                 self.open_mesh(mesh_id)
             elif kind == "compute":
@@ -470,10 +470,11 @@ class SimulationTab:
             return self.w.scripts.open(uid, "output")
         if kind == "script":
             return self.w.scripts.open(uid)
-        if kind in ("spec", "global", "locals", "local", "quality"):
+        if kind in MESH_ROWS:
             mesh_id = owner if kind == "local" else uid
             if self.doc.part:
-                page = {"locals": "local", "local": "local", "quality": "quality"}.get(kind, "global")
+                page = {"locals": "local", "local": "local",
+                        "generate": "quality", "quality": "quality"}.get(kind, "global")
                 self.open_mesh(mesh_id, page, uid if kind == "local" else None)
             elif (mesh := self.doc.generated_mesh(mesh_id)) is not None:
                 self.scene.mesh_id = mesh_id

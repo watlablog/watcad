@@ -83,8 +83,8 @@ class MeshSpecification:
         return self._add("refinement", self._supports(targets, None), name, level=level, distance_mm=distance_mm)
 
     def _identity(self):
-        from .document import _geometry, mesh_key
-        return mesh_key(_geometry(self.study.part), **self._settings)
+        from .mesh_history.tetra import mesh_key
+        return mesh_key(self.study.part._geometry_key, **self._settings)
 
     def cached(self):
         return self._generated if self._generated is not None and self._key == self._identity() else None

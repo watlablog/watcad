@@ -108,6 +108,10 @@ Mesh.2
 
 四面体の自動生成と単一ブロックでは仮想分割による共有面は不要。空の Interfaces は対象なしと表示する。TET の Local Sag と Edge Distribution も扱い、現在の局所設定の優先規則、Sag と分割数の競合時の選択を維持する。履歴の表示順だけで優先順位を変えない。
 
+Phase 1 の四面体は既存の設定を [TetHistory](../../src/watcad/sim/mesh_history/tetra.py) で読み取る。Global Specification の出力を各局所条件が参照し、Generate Mesh は全体条件と有効な局所条件の出力を保存順に受け取る。無効な条件も元の参照と値を保持する。局所サイズと Sag を集めてから細分化を適用し、最後に辺・穴の分割数を決める。分割数と Sag の競合では保存済みの選択を使い、未選択なら従来の確認を行う。
+
+操作 ID は Mesh の ID と役割、局所条件ではさらに元の条件 ID から復元する。設定の改訂は内容から決定し、形状の識別は PartBody の確定形状と面番号の対応を含む。生成済みメッシュの再利用は従来の入力キーで判定するため、別の Mesh でも同じ形状・生成条件なら再利用できる。名前や無効な条件だけの編集では再生成せず、既存のエラーも消さない。
+
 ### 2.4 保存する設計情報
 
 | 記録 | 主な内容 |
@@ -648,4 +652,29 @@ QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true MPLBACKEND=Agg \
 
 追加 26 件は人工データによる内部判定の試験。実形状での照合、HEX 求解、実画面、全回帰、Quick／Full は未実施。
 
-**Phase 1 への引継ぎ**　[既存の設定](../../src/watcad/sim/specification.py) と [文書の共有・更新判定](../../src/watcad/sim/document.py) を履歴に対応付ける。旧形式を読み込んだだけで再生成せず、局所設定の優先順と保存済み結果の保持を先に検証する。[既存 TET ソルバー](../../src/watcad/sim/solver.py) の頂点拘束と位置依存の表面力は、現状の `Condition` だけでは表現できない。両方を復元・再計算できるまで元の条件を保持し、往復試験で適用先と値も確認する。Phase 1 以降は未着手。
+**Phase 0 完了時の引継ぎ**　[既存の設定](../../src/watcad/sim/specification.py) と [文書の共有・更新判定](../../src/watcad/sim/document.py) を履歴に対応付ける。旧形式を読み込んだだけで再生成せず、局所設定の優先順と保存済み結果の保持を先に検証する。[既存 TET ソルバー](../../src/watcad/sim/solver.py) の頂点拘束と位置依存の表面力は、Phase 0 の `Condition` だけでは表現できない。元の条件を保持し、往復試験で適用先と値も確認する。
+
+**2027 年 1 月 2 日　Phase 1 完了**　既存の TET4・TET10 を §2.3 の履歴に対応付けた。[ツリー](../../src/watcad/sim/tree.py) と [計算ワーカー](../../src/watcad/sim/worker.py) が同じ定義を復元する。右クリックの **Run Remesh** は対象の Mesh だけを処理する。従来の **Mesh and Run** とケースの一括計算も維持した。
+
+`.watSim` の形式は据え置いた。形式 1 は参照 Part とケースの ID から各メッシュの ID を復元し、直辺 TET10 の結果を維持する。形式 2 以降では保存済みの Mesh と局所条件の ID を使う。解析条件は既存の `StaticStudy` で往復する。従来の品質記録を全域の正値性の証明には使用しない。
+
+| 試験 | 確認した範囲 |
+|---|---|
+| [定義と再利用](../../tests/test_sim_tet_history.py) | 旧形式を開いたときの遅延読込、局所条件 5 種類、16 分割と Sag による 39 分割の競合、参照の追従と分裂、履歴と形状の照合、依存ケースの範囲 |
+| [計算キュー](../../tests/test_sim_compute.py) | TET4 の単独生成、求解時の再利用、参照切れ時の開始前停止、診断・旧メッシュ・旧結果の保存復元 |
+| [円孔板の保存と実計算](../../tests/test_sim_tet_history_conditions.py) | Kirsch Plate Quarter の Exact BC を再読込し、頂点拘束と位置依存の表面力の適用先・値を確認。保存済み TET10 で再求解し、荷重、反力、変位、応力を比較 |
+| [非表示ツリー](../../tests/test_sim_tet_history_tree.py) | 工程の配置、更新マーク、無効な条件、ダブルクリックとメニューの呼び出し先。メニューの表示部分はテスト用に置換 |
+
+macOS arm64、Python 3.12.4、基点 `7b4eb31` と Phase 1 の作業差分で選択回帰を実行した。**290 件合格、失敗 0、スキップ 0、71.76 秒**。内訳は新規 16 件、既存 274 件。
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 \
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true MPLBACKEND=Agg \
+.venv/bin/python -B -m pytest -q -p no:cacheprovider --tb=short -rs \
+  tests/test_mesh_history_*.py tests/test_watcad_phase0_review.py tests/test_sim_tet_history*.py \
+  tests/test_sim_{specifications,document,storage,compute,solver,elements,faces,pair,meshing,spatial_loads,mesh_controls,convergence,kirsch_samples,beam_samples,pipeline}.py \
+  tests/test_report_update.py::test_local_jobs_isolate_mesh_case_output_and_report \
+  tests/test_pyscript_simulation.py tests/test_mechanism_product.py
+```
+
+実画面、全回帰、構造解析の Quick／Full は未実施。Phase 2 の履歴編集、途中プレビュー、途中からの再開、履歴の共有更新と専用複製は未着手。全域検査器と HEX の実生成・求解も後続段階に残す。
