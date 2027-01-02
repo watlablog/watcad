@@ -100,8 +100,8 @@ OS をまたぐ実行は [GitHub Actions の手順](github-actions.md) を使い
 
 ## 次の区切り
 
-- Phase 4〜5 で GUI、ワークベンチ、Scripts、レポート、文書間の参照、数値解析の検証を進めます。実画面に関する [テスト方針](testing-policy.md#画面を使うテスト)を守ります。
-- Phase 6〜8 のうち Linux の認証保管、標準インストールへの GUI・静解析の統合、両 OS の Wheel 監査と手動承認を先行しました。実機・本番の合格状況は公開する版ごとに記録します。
-- Windows は実機での確認と資格情報保管を終えてから配布対象を再検討します。従来の 3 OS の試験用 Workflow は継続します。
+0.1.0 では Linux の認証保管、標準インストールへの GUI・静解析の統合、macOS・Linux の Wheel 監査と手動承認を先行しました。
+
+[次版の計画（Phase 4〜9）](cross-platform-release.md)では、Windows 11 x64 を加え、各 OS で CPython 3.12〜3.15 を検証します。当面は機能開発を優先し、対応拡充は開始指示を待ちます。Windows の正式対応は認証保管、実機操作、公開版の再導入まで確認してから記録します。
 
 [ビルドと更新](build.md) · [GitHub Actions の初回登録へ →](github-actions.md)
