@@ -38,7 +38,171 @@ def _edge_mesh(edges):
     return pv.PolyData(np.asarray(points, dtype=float).reshape(-1, 3), lines=np.asarray(lines, dtype=int))
 
 
-class Viewport(QtInteractor):
+class ViewGeometry:
+    """Shared read-only drawing operations for interactive and movie viewports."""
+
+    def set_graphics(self, snapshot, properties, *, preview=False):
+        if self.data is None:
+            return
+        faces = mesh_colors(snapshot, "face", properties)
+        self.base_colors = faces[self.data.face_ids]
+        self._preview = preview
+        self.marker_colors = mesh_colors(snapshot, "point", properties)
+        keys = snapshot.get("topology_keys", {}).get("point", ())
+        self._styled_points = tuple(i for i, key in enumerate(keys) if key in properties)
+        self._sync_markers(self._point_filter, recolor=True)
+        if self.data.edges:
+            self.base_edges = mesh_colors(snapshot, "edge", properties)
+            keys = snapshot["topology_keys"]["edge"]
+            self.default_edges = np.array([
+                "color" not in properties.get(key, {}) and "color" not in properties.get(("body", owner), {})
+                for key, owner in zip(keys, snapshot["edge_body_ids"], strict=True)
+            ])
+            self.edge_faces = edge_face_colors(snapshot, faces, properties)
+            self._paint_edges()
+        for actor in self.highlight_actors:
+            actor.SetVisibility(not preview)
+        self._paint_faces()
+
+    def _paint_edges(self):
+        self.edge_colors = styled_edges(self.render_style, self.data, self.base_edges, self.edge_faces)
+        if self.render_style == "wireframe":
+            # The background is dark, unlike the solid faces. Respect even
+            # explicit overrides whose RGB happens to equal the default.
+            self.edge_colors = self.edge_colors.copy()
+            self.edge_colors[self.default_edges, :3] = (213, 233, 244)
+        self.edge_actor.visibility = self.render_style != "shading" and bool(self.data.edges)
+        self.edge_actor.prop.line_width = 1 if self.render_style == "soft" else 2
+        if self.data.edges:
+            set_cell_colors(self.edge_actor, self.edge_colors)
+
+    def _paint_faces(self):
+        colors = self.base_colors.copy()
+        wireframe = self.render_style == "wireframe"
+        if not self._preview:
+            if self.hover_cells is not None:
+                colors[self.hover_cells, :3] = self.hover_color
+            colors[self.selected_cells, :3] = SELECTED_COLOR
+        self.layers.paint(colors, wireframe)
+        if not self._preview:
+            if self.hover_cells is not None:
+                self.layers.outline(self.hover_cells & ~self.selected_cells, self.hover_color, wireframe)
+            self.layers.outline(self.selected_cells, SELECTED_COLOR / 255., wireframe)
+
+    def _point_actor(self, points, color, size):
+        # Render the markers in a single depth-tested layer. They never
+        # participate in surface, boundary or rotation-center picking.
+        scale = self.render_window.GetSize()[0] / max(1, self.interactor.width())
+        actor = self.add_mesh(pv.PolyData(points.copy()), style="points", color=color,
+                              point_size=size * scale, render_points_as_spheres=True,
+                              pickable=False, lighting=False, reset_camera=False, render=False)
+        actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        actor.mapper.SetRelativeCoincidentTopologyPointOffsetParameter(-size)
+        return actor
+
+    def _sync_markers(self, enabled, *, recolor=False):
+        if self.data is None:
+            return False
+        self._point_filter = enabled
+        # In All, keep deliberately styled vertices visible without exposing
+        # every corner just because the body itself has a custom color.
+        indices = self._styled_points if self.mode == "all" else ()
+        if enabled:
+            indices = range(len(self.data.corner_points))
+        if self._shown_points == indices and not recolor:
+            return False
+        if self.point_markers is not None and self._shown_points != indices:
+            self.remove_actor(self.point_markers, reset_camera=False, render=False)
+            self.point_markers = None
+        self._shown_points = indices
+        if indices:
+            rows = list(indices)
+            if self.point_markers is None:
+                self.point_markers = self._point_actor(self.data.corner_points[rows], "#ffffff", 5)
+            if self.marker_colors is not None:
+                set_cell_colors(self.point_markers, self.marker_colors[rows])
+        return True
+
+    def display_position(self, point):
+        self.renderer.SetWorldPoint(*point, 1.)
+        self.renderer.WorldToDisplay()
+        return np.array(self.renderer.GetDisplayPoint())
+
+    def qt_position(self, point):
+        x, y, _ = self.display_position(point)
+        width, height = self.render_window.GetSize()
+        return x * self.interactor.width() / width, (height - y) * self.interactor.height() / height
+
+    def qt_positions(self, points):
+        # Parallel projection is affine. Four VTK calls suffice for every
+        # solid vertex or sketch endpoint in the same view.
+        origin = np.asarray(self.qt_position((0, 0, 0)))
+        basis = np.array([self.qt_position(axis) for axis in np.eye(3)]) - origin
+        return points @ basis + origin
+
+    def reset_clipping_range(self, extra=()):
+        # The picker ray also stops at the camera clipping planes. A fully
+        # transparent solid must stay in range even when no actor draws it.
+        bounds = [self.renderer.ComputeVisiblePropBounds(), *extra]
+        if self.data is not None:
+            bounds.append(self.surface.bounds)
+        valid = np.array([b for b in bounds if b[0] <= b[1]])
+        if not len(valid):
+            return
+        low, high = valid[:, ::2].min(axis=0), valid[:, 1::2].max(axis=0)
+        scene = np.column_stack((low, high)).ravel()
+        self.renderer.ResetCameraClippingRange(scene)
+        camera = self.camera
+        if not camera.parallel_projection:
+            return
+
+        # Zoom changes scale, not camera distance. A long part can rotate
+        # behind VTK's positive near plane even after a clipping range reset.
+        direction = np.asarray(camera.direction)
+        nearest = np.where(direction >= 0, low, high)
+        depth = (nearest - camera.position) @ direction
+        near = camera.clipping_range[0]
+        if depth <= near:
+            # Retreat along the view axis without moving the image or pivot.
+            # VTK also widens the depth range with parallel scale at low zoom.
+            span = (high - low) @ np.abs(direction)
+            margin = .05 * max(span, camera.parallel_scale)
+            camera.SetPosition(camera.position - direction * (near - depth + margin))
+            self.renderer.ResetCameraClippingRange(scene)
+
+    def _install_mesh(self, data):
+        self.data = data
+        self.clear()
+        # Plotter.clear() also removes all lights, including the initial kit.
+        self.enable_lightkit()
+        self.highlight_actors.clear()
+        self.point_markers = None
+        self.layers = FaceLayers(self, data)
+        self.surface = self.layers.surface
+        self.body_actor = self.layers.opaque
+        self.base_colors = np.tile(BODY_COLOR, (len(data.triangles), 1))
+        self.selected_cells = np.zeros(len(data.triangles), dtype=bool)
+        self.hover_cells = None
+        self._preview = False
+        self.marker_colors = None
+        self._point_filter = False
+        self._styled_points = self._shown_points = ()
+        self._paint_faces()
+        self.boundaries = _edge_mesh(data.edges)
+        self.boundaries.cell_data["edge_id"] = np.arange(len(data.edges))
+        self.edge_actor = pv.Actor(mapper=pv.DataSetMapper(self.boundaries))
+        self.edge_actor.prop.lighting = False
+        self.add_actor(self.edge_actor, pickable=False, reset_camera=False, render=False)
+        self.base_edges = np.tile(pv.Color(DEFAULTS["edge"]).int_rgb, (len(data.edges), 1)).astype(np.uint8)
+        self.default_edges = np.ones(len(data.edges), bool)
+        self.edge_faces = np.tile(BODY_COLOR, (len(data.edges), 1))
+        self._paint_edges()
+        # Offset lines just enough to avoid fighting their own CAD surfaces.
+        self.edge_actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        self.edge_actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -2)
+
+
+class Viewport(QtInteractor, ViewGeometry):
     render_style_changed = Signal(str)
     standard_view_changed = Signal(str)
     selection_changed = Signal(object)
@@ -132,35 +296,7 @@ class Viewport(QtInteractor):
         self.hidden_lines.clear()
         self.generation += 1
         self.selections = ()
-        self.data = data
-        self.clear()
-        # Plotter.clear() also removes all lights, including the initial kit.
-        self.enable_lightkit()
-        self.highlight_actors.clear()
-        self.point_markers = None
-        self.layers = FaceLayers(self, data)
-        self.surface = self.layers.surface
-        self.body_actor = self.layers.opaque
-        self.base_colors = np.tile(BODY_COLOR, (len(data.triangles), 1))
-        self.selected_cells = np.zeros(len(data.triangles), dtype=bool)
-        self.hover_cells = None
-        self._preview = False
-        self.marker_colors = None
-        self._point_filter = False
-        self._styled_points = self._shown_points = ()
-        self._paint_faces()
-        self.boundaries = _edge_mesh(data.edges)
-        self.boundaries.cell_data["edge_id"] = np.arange(len(data.edges))
-        self.edge_actor = pv.Actor(mapper=pv.DataSetMapper(self.boundaries))
-        self.edge_actor.prop.lighting = False
-        self.add_actor(self.edge_actor, pickable=False, reset_camera=False, render=False)
-        self.base_edges = np.tile(pv.Color(DEFAULTS["edge"]).int_rgb, (len(data.edges), 1)).astype(np.uint8)
-        self.default_edges = np.ones(len(data.edges), bool)
-        self.edge_faces = np.tile(BODY_COLOR, (len(data.edges), 1))
-        self._paint_edges()
-        # Offset lines just enough to avoid fighting their own CAD surfaces.
-        self.edge_actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-        self.edge_actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -2)
+        self._install_mesh(data)
         # These actors live only in the pick lists. Their visibility and cell
         # numbering never change with shading, face opacity, or wireframe.
         self.surface_picker.InitializePickList()
@@ -175,54 +311,6 @@ class Viewport(QtInteractor):
             x_color="#ed6a5a", y_color="#70ca8a", z_color="#6ab8ff")
         self.selection_changed.emit(None)
         self.redraw()
-
-    def set_graphics(self, snapshot, properties, *, preview=False):
-        if self.data is None:
-            return
-        faces = mesh_colors(snapshot, "face", properties)
-        self.base_colors = faces[self.data.face_ids]
-        self._preview = preview
-        self.marker_colors = mesh_colors(snapshot, "point", properties)
-        keys = snapshot.get("topology_keys", {}).get("point", ())
-        self._styled_points = tuple(i for i, key in enumerate(keys) if key in properties)
-        self._sync_markers(self._point_filter, recolor=True)
-        if self.data.edges:
-            self.base_edges = mesh_colors(snapshot, "edge", properties)
-            keys = snapshot["topology_keys"]["edge"]
-            self.default_edges = np.array([
-                "color" not in properties.get(key, {}) and "color" not in properties.get(("body", owner), {})
-                for key, owner in zip(keys, snapshot["edge_body_ids"], strict=True)
-            ])
-            self.edge_faces = edge_face_colors(snapshot, faces, properties)
-            self._paint_edges()
-        for actor in self.highlight_actors:
-            actor.SetVisibility(not preview)
-        self._paint_faces()
-
-    def _paint_edges(self):
-        self.edge_colors = styled_edges(self.render_style, self.data, self.base_edges, self.edge_faces)
-        if self.render_style == "wireframe":
-            # The background is dark, unlike the solid faces. Respect even
-            # explicit overrides whose RGB happens to equal the default.
-            self.edge_colors = self.edge_colors.copy()
-            self.edge_colors[self.default_edges, :3] = (213, 233, 244)
-        self.edge_actor.visibility = self.render_style != "shading" and bool(self.data.edges)
-        self.edge_actor.prop.line_width = 1 if self.render_style == "soft" else 2
-        if self.data.edges:
-            set_cell_colors(self.edge_actor, self.edge_colors)
-
-    def _paint_faces(self):
-        colors = self.base_colors.copy()
-        wireframe = self.render_style == "wireframe"
-        if not self._preview:
-            if self.hover_cells is not None:
-                colors[self.hover_cells, :3] = self.hover_color
-            colors[self.selected_cells, :3] = SELECTED_COLOR
-        self.layers.paint(colors, wireframe)
-        if not self._preview:
-            if self.hover_cells is not None:
-                self.layers.outline(self.hover_cells & ~self.selected_cells, self.hover_color, wireframe)
-            self.layers.outline(self.selected_cells, SELECTED_COLOR / 255., wireframe)
 
     def hover_faces(self, ids=None, color=None):
         self.hover_cells = None if ids is None else np.isin(self.data.face_ids, ids)
@@ -303,17 +391,6 @@ class Viewport(QtInteractor):
         actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -3)
         return actor
 
-    def _point_actor(self, points, color, size):
-        # Render the markers in a single depth-tested layer. They never
-        # participate in surface, boundary or rotation-center picking.
-        scale = self.render_window.GetSize()[0] / max(1, self.interactor.width())
-        actor = self.add_mesh(pv.PolyData(points.copy()), style="points", color=color,
-                              point_size=size * scale, render_points_as_spheres=True,
-                              pickable=False, lighting=False, reset_camera=False, render=False)
-        actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-        actor.mapper.SetRelativeCoincidentTopologyPointOffsetParameter(-size)
-        return actor
-
     def point_highlight(self, index, color, size):
         return self._point_highlight([index], color, size)
 
@@ -326,46 +403,6 @@ class Viewport(QtInteractor):
     def set_point_markers(self, enabled):
         if self._sync_markers(enabled):
             self.render()
-
-    def _sync_markers(self, enabled, *, recolor=False):
-        if self.data is None:
-            return False
-        self._point_filter = enabled
-        # In All, keep deliberately styled vertices visible without exposing
-        # every corner just because the body itself has a custom color.
-        indices = self._styled_points if self.mode == "all" else ()
-        if enabled:
-            indices = range(len(self.data.corner_points))
-        if self._shown_points == indices and not recolor:
-            return False
-        if self.point_markers is not None and self._shown_points != indices:
-            self.remove_actor(self.point_markers, reset_camera=False, render=False)
-            self.point_markers = None
-        self._shown_points = indices
-        if indices:
-            rows = list(indices)
-            if self.point_markers is None:
-                self.point_markers = self._point_actor(self.data.corner_points[rows], "#ffffff", 5)
-            if self.marker_colors is not None:
-                set_cell_colors(self.point_markers, self.marker_colors[rows])
-        return True
-
-    def display_position(self, point):
-        self.renderer.SetWorldPoint(*point, 1.)
-        self.renderer.WorldToDisplay()
-        return np.array(self.renderer.GetDisplayPoint())
-
-    def qt_position(self, point):
-        x, y, _ = self.display_position(point)
-        width, height = self.render_window.GetSize()
-        return x * self.interactor.width() / width, (height - y) * self.interactor.height() / height
-
-    def qt_positions(self, points):
-        # Parallel projection is affine. Four VTK calls suffice for every
-        # solid vertex or sketch endpoint in the same view.
-        origin = np.asarray(self.qt_position((0, 0, 0)))
-        basis = np.array([self.qt_position(axis) for axis in np.eye(3)]) - origin
-        return points @ basis + origin
 
     def _display_xy(self, x, y):
         width, height = self.render_window.GetSize()
@@ -485,36 +522,6 @@ class Viewport(QtInteractor):
         self.camera.parallel_projection = True
         self.rotation_center = np.array(self.camera.focal_point)
         self.redraw()
-
-    def reset_clipping_range(self, extra=()):
-        # The picker ray also stops at the camera clipping planes. A fully
-        # transparent solid must stay in range even when no actor draws it.
-        bounds = [self.renderer.ComputeVisiblePropBounds(), *extra]
-        if self.data is not None:
-            bounds.append(self.surface.bounds)
-        valid = np.array([b for b in bounds if b[0] <= b[1]])
-        if not len(valid):
-            return
-        low, high = valid[:, ::2].min(axis=0), valid[:, 1::2].max(axis=0)
-        scene = np.column_stack((low, high)).ravel()
-        self.renderer.ResetCameraClippingRange(scene)
-        camera = self.camera
-        if not camera.parallel_projection:
-            return
-
-        # Zoom changes scale, not camera distance. A long part can rotate
-        # behind VTK's positive near plane even after a clipping range reset.
-        direction = np.asarray(camera.direction)
-        nearest = np.where(direction >= 0, low, high)
-        depth = (nearest - camera.position) @ direction
-        near = camera.clipping_range[0]
-        if depth <= near:
-            # Retreat along the view axis without moving the image or pivot.
-            # VTK also widens the depth range with parallel scale at low zoom.
-            span = (high - low) @ np.abs(direction)
-            margin = .05 * max(span, camera.parallel_scale)
-            camera.SetPosition(camera.position - direction * (near - depth + margin))
-            self.renderer.ResetCameraClippingRange(scene)
 
     def redraw(self):
         if not self._disposed:

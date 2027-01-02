@@ -2,7 +2,7 @@
 
 # WATCAD チュートリアル
 
-**Help → Samples** の作例を、部品、組立、解析、Python の技術計算、Markdown のレポートに分けて案内します。公開版 0.1.0 の 16 作例に、開発版では組立の運動を調べる **S04・S05** が加わります。
+**Help → Samples** の作例を、部品、組立、解析、Python の技術計算、Markdown のレポート、便利機能の順に紹介します。公開版 0.1.0 の 16 作例に、開発版では機構解析の 2 作例（**S04・S05**）とカメラ経路を設定した 4 作例（**V01**）が加わります。
 
 - [WATCAD の導入](../../README.md#インストール)
 - [目的から選ぶ](#目的から選ぶ) · [片持ち梁で設計の流れを学ぶ](#片持ち梁で設計の流れを学ぶ) · [組立の運動を比べる](#組立の運動を比べる) · [作例を画像から選ぶ](#サンプルから選ぶ)
@@ -19,6 +19,7 @@
 | 動く冷却ファンを作る | [P06 ブラケット](part-fan-bracket.md) → [P07 フレーム](part-fan-frame.md) → [P08 羽根車](part-impeller.md) → [P09 ねじ](part-socket-screw.md) → [A02 組立](product-cooling-fan.md) | 羽根車だけを回せる |
 | 穴の縁の応力を調べる | [P04 全板](part-kirsch-plate.md) → [S02 引張](analysis-kirsch.md) → [P05 1/4 板](part-kirsch-quarter.md) → [S03 対称条件と板幅の比較](analysis-kirsch-quarter.md) | 穴のどこに力が集中するかを読み、板幅の影響を説明できる |
 | 組立の動きを計算する（開発版） | [S04 斜め軸ファン](simulation-inclined-fan.md) → [S05 スライダークランク](simulation-slider-crank.md) | 回転数から羽根上の点の速さやピストンの移動量を求められる |
+| 設計や解析を動画にする（開発版） | [V01 カメラワーク](camera-work.md) | 同梱の部品や計算済みの機構を撮影し、同じ構図で再び書き出せる |
 
 ## 片持ち梁で設計の流れを学ぶ
 
@@ -45,7 +46,7 @@
 
 ## サンプルから選ぶ
 
-**Help > Samples** と同じ順に並んでいます。画像または名前をクリックすると作り方が開きます。P・A・S・PY・MD の番号はこのガイド内での目印です。
+**Help > Samples** と同じ順に並んでいます。画像または名前をクリックすると作り方が開きます。P・A・S・PY・MD・V の番号はこのガイド内での目印です。
 
 ### Parts ｜ 部品を作る
 
@@ -93,6 +94,16 @@
 
 - [MD01 Cantilever Beam Report](cantilever-report.md)　計算済みの値と図を引用し、設計変更前後の判断を HTML で共有します。
 
+### Utilities ｜ その他便利機能
+
+[V01 カメラワーク（開発版）](camera-work.md)　**Help → Samples → Utilities** の完成例を開くと、ツリーの **Camera Paths** に経路が並びます。経路をダブルクリックして **Preview** を押すと、動画を書き出す前に動きを確認できます。
+
+| [Fan Overview](camera-work.md#2組立の周囲をカメラで回る) | [Fan Camera Paths](camera-work.md#3ファンを回す) |
+|---|---|
+| [![組立全体を見せてから周回する](../../src/watcad/assets/samples/fan/Fan%20Overview.png)](camera-work.md#2組立の周囲をカメラで回る) | [![斜め軸ファンの回転を2種類の速さで比べる](../../src/watcad/assets/samples/fan/Fan%20Camera%20Paths.png)](camera-work.md#3ファンを回す) |
+| [Crank Camera Path](camera-work.md#4ピストンの往復を撮る) | [Beam Camera Paths](camera-work.md#5梁のたわみを拡大する) |
+| [![クランクの回転とピストンの往復](../../src/watcad/assets/samples/motion/Crank%20Camera%20Path.png)](camera-work.md#4ピストンの往復を撮る) | [![片持ち梁の条件・メッシュ・たわみ](../../src/watcad/assets/samples/basics/Beam%20Camera%20Paths.png)](camera-work.md#5梁のたわみを拡大する) |
+
 ## 寸法を変えて結果を比べる
 
 比較用の部品は自分の作業フォルダに保存します。
@@ -103,10 +114,10 @@
 
 ## 進め方
 
-1. [導入と起動](../installation.md) を済ませます。静解析・Python Scripts・Markdown も標準で使えます。S04・S05 には [機構解析を含む開発版](../development/build.md) を使います。
+1. [導入と起動](../installation.md) を済ませます。静解析・Python Scripts・Markdown も標準で使えます。S04・S05・V01 には [機構解析と録画を含む開発版](../development/build.md) を使います。
 2. 作例ごとに作業用フォルダを決めます。組立に使う部品は同じフォルダに保存しておくと選びやすくなります。
 3. 上の画像から作例を選びます。[A01](product-bolted-plate.md) は部品の作図を省いて組立から始められます。[P01 板](../manual/tutorial.md) と [P02 ボルト](part-simple-bolt.md) を自作した方は [保存済みファイルを挿入](product-bolted-plate.md#保存済みファイルから挿入する) できます。
-4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Simulation**・**Python Scripts**・**Markdown** の作例はどれも解析ファイル（`.watSim`）が開きます。
+4. アプリの **Help → Samples** で画像をクリックすると、その作例の独立したコピーが開きます。**Simulation**・**Python Scripts**・**Markdown** は解析ファイル（`.watSim`）です。**Utilities** には組立と解析の両方があり、作例名の横に拡張子が表示されます。
 5. 途中で終えるときは **File** → **Save** で保存します。再開時は部品なら `.watPart`、組立なら `.watProduct`、解析なら `.watSim` を **File** → **Open** から開きます。関連部品も手元に残してください。
 
 ### 手順の読み方

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 from .. import samples
 from ..document import History, PartDocument
 from ..fileui import BUTTON, PART_FILTER, _restore_view
+from ..sampleui import reveal_lesson
 from .pair import open_sim
 from .workspace import SimulationTab
 
@@ -15,23 +16,6 @@ def _load(path):
         return open_sim(path), None
     except (OSError, ValueError, RuntimeError) as exc:
         return None, str(exc)
-
-
-def _reveal_lesson(tree, path):
-    """Show the completed work on first open without starting an editor or a run."""
-    target = {samples.BEAM_PYTHON.path: "script_output",
-              samples.BEAM_REPORT.path: "markdown_document"}.get(path.resolve())
-    if not target:
-        return
-    for key, row in tree.rows.items():
-        if key[0] == target:
-            parent = row.parent()
-            while parent:
-                parent.setExpanded(True)
-                parent = parent.parent()
-            tree.setCurrentItem(row)
-            tree.scrollToItem(row)
-            break
 
 
 def open_analysis(files, path, next_file, errors):
@@ -96,7 +80,7 @@ def open_analysis(files, path, next_file, errors):
                     ws.simulation.missing_path = source
                 ws.simulation.enter(restore=True)
                 if bundled:
-                    _reveal_lesson(ws.simulation.tree, path)
+                    reveal_lesson(ws.simulation.tree, ws.simulation.tree.rows, path)
             except (OSError, ValueError, RuntimeError) as exc:
                 if ws.simulation and not ws.simulation.active:
                     ws.simulation.dispose()

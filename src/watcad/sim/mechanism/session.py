@@ -6,7 +6,7 @@ are immutable, so the history can share them. Large results live outside Undo.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from copy import copy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from weakref import WeakSet, ref
@@ -45,17 +45,19 @@ class _Definitions:
     active_id: str | None = None
     scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
     reports: ReportLibrary = field(default_factory=ReportLibrary)
+    camera_paths: tuple = ()
 
     def clone(self):
         models = {k: _model(m) for k, m in self.models.items()}
         studies = {k: _study(s, models[s.mechanism_id]) for k, s in self.studies.items()}
         return _Definitions(models, studies, {k: dict(v) for k, v in self.links.items()}, self.active_id,
-                            self.scripts.copy(), self.reports.copy())
+                            self.scripts.copy(), self.reports.copy(), deepcopy(self.camera_paths))
 
     def key(self):
         # Selection is a view property, not a document edit.
         return ([(m.id, m.version) for m in self.models.values()],
-                [(s.id, s.version) for s in self.studies.values()], self.links, self.scripts, self.reports)
+                [(s.id, s.version) for s in self.studies.values()], self.links,
+                self.scripts, self.reports, self.camera_paths)
 
     def validate(self):
         for records in (self.models, self.studies):
@@ -120,6 +122,10 @@ class MechanismSession:
         return self._state.reports
 
     @property
+    def camera_paths(self):
+        return self._state.camera_paths
+
+    @property
     def models(self):
         return MappingProxyType(self._state.models)
 
@@ -155,7 +161,8 @@ class MechanismSession:
 
     def mark_saved(self):
         state, signatures, results = self._save_key()
-        self._saved = ((*state[:3], self.scripts.copy(), self.reports.copy()), signatures, results)
+        self._saved = ((*state[:3], self.scripts.copy(), self.reports.copy(), deepcopy(self.camera_paths)),
+                       signatures, results)
 
     def detached(self):
         """Independent save draft, with history but without pending jobs."""

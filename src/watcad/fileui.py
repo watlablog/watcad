@@ -427,7 +427,11 @@ class PartFiles:
                     if session.document_id == history.session.document_id:
                         warnings.append(f"{path.name} and {session.path}")
                         break
-                w.add_document(history, view, catalog)
+                key = w.add_document(history, view, catalog)
+                if samples.bundled(path) and history.document.camera_paths:
+                    from .sampleui import reveal_lesson
+                    ws = w.documents[key]
+                    reveal_lesson(ws.tree, ws.items, path)
             load_next()
 
         load_next()

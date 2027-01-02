@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from . import __version__, materials
 from .reports.library import Library as ReportLibrary, owners as report_owners
 from .pyscript.library import ScriptLibrary, owners as script_owners
+from .video import persistence as cameras
 
 if TYPE_CHECKING:
     from .storage import FileStamp
@@ -151,6 +152,8 @@ class DocumentSession:
             operation["script_ids"] = touched
         if previous.reports != current.reports:
             operation["reports_changed"] = True
+        if previous.camera_paths != current.camera_paths:
+            operation["camera_paths_changed"] = True
         if not scripts_only and action == "commit" and current.source_versions:
             known = {(s["source_id"], s["version"]) for s in previous.source_versions}
             added = [[s["source_id"], s["version"]] for s in current.source_versions
@@ -331,14 +334,19 @@ def prepare_save(history, path: Path, view_state: dict, *, include_scripts=True)
     validation = verification(history.snapshot, sharp_only=not uses_extended_points(history.document))
     scripts = history.document.scripts if include_scripts else None
     reports = history.document.reports if include_scripts else None
+    paths = history.document.camera_paths if include_scripts else ()
+    cameras.validate(paths, "part")
     operations = list(session.operations)
+    if not paths:
+        operations = [{k: v for k, v in op.items() if k != "camera_paths_changed"}
+                      if "camera_paths_changed" in op else op for op in operations]
     if not reports:
         operations = [{k: v for k, v in op.items() if k != "reports_changed"}
                       if "reports_changed" in op else op for op in operations]
-    if reports:
+    if reports or paths:
         reports.validate(report_owners(history.document))
         scripts.validate(script_owners(history.document))
-        version = 14
+        version = 15 if paths else 14
     elif scripts:
         scripts.validate(script_owners(history.document))
         version = 13 if scripts.extended else 12
@@ -361,8 +369,9 @@ def prepare_save(history, path: Path, view_state: dict, *, include_scripts=True)
         "model": model, "appearance": appearance, "view_state": view_state,
         "operations": operations, "validation": validation,
         **({"solids": dict(history.document.solids)} if version >= 2 else {}),
-        **({"scripts": scripts.copy()} if scripts or reports else {}),
-        **({"reports": reports.copy()} if reports else {}),
+        **({"scripts": scripts.copy()} if version >= 12 else {}),
+        **({"reports": reports.copy()} if version >= 14 else {}),
+        **({"camera_paths": paths} if paths else {}),
     }
 
 
@@ -427,8 +436,13 @@ def _validate_record(record):
                                         or not record["scripts"] and info["schema_version"] < 14)):
         raise ValueError("Invalid Python Scripts section in Part.")
     if (("reports" in record) != (info["schema_version"] >= 14)
-            or "reports" in record and (not isinstance(record["reports"], ReportLibrary) or not record["reports"])):
+            or "reports" in record and (not isinstance(record["reports"], ReportLibrary)
+                                       or not record["reports"] and info["schema_version"] == 14)):
         raise ValueError("Invalid reports section in Part.")
+    if (("camera_paths" in record) != (info["schema_version"] >= 15)
+            or "camera_paths" in record and not record["camera_paths"]):
+        raise ValueError("Invalid camera paths section in Part.")
+    cameras.validate(record.get("camera_paths", ()), "part")
     allocation = info["allocation"]
     limit, pairs = allocation["next_id"], allocation["sketch_next"]
     if (type(limit) is not int or not 1 <= record["model"]["next_id"] <= limit <= MAX_COUNTER
@@ -459,6 +473,8 @@ def _validate_record(record):
         previous = op["after"]
         if "reports_changed" in op and (info["schema_version"] < 14 or op["reports_changed"] is not True):
             raise ValueError("Invalid report operation.")
+        if "camera_paths_changed" in op and (info["schema_version"] < 15 or op["camera_paths_changed"] is not True):
+            raise ValueError("Invalid camera path operation.")
         if "script_ids" in op:
             touched = op["script_ids"]
             if (info["schema_version"] < 12 or not isinstance(touched, list) or not touched

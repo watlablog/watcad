@@ -421,6 +421,8 @@ class ViewerWindow(QMainWindow):
         self.scripts = ScriptController(self)
         from .reports.controller import ReportController
         self.reports = ReportController(self)
+        from .video.controller import VideoController
+        self.video = VideoController(self)
         menus["Help"].addAction(self.samples_action)
         menus["Help"].addAction(self._action("Navigation", lambda: QMessageBox.information(
             self, "Navigation", "Select multiple objects with Ctrl or Command + click. Click again with the same key to remove one.\n"
@@ -501,8 +503,9 @@ class ViewerWindow(QMainWindow):
                     self.panel.delete(); return True
         return False
 
-    def can_switch(self):
+    def can_switch(self, *, playback=False):
         return (self.state == "Idle" and self.panel is None and not self.busy
+                and (playback or not (vars(self).get("video") and self.video.locked))
                 and not self.files.active and not (self.active_simulation and self.active_simulation.editor)
                 and not (getattr(self, "assembly", None) and self.assembly.busy))
 
@@ -658,6 +661,8 @@ class ViewerWindow(QMainWindow):
             scripts.sync_actions()
         if reports := vars(self).get("reports"):
             reports.sync_actions()
+        if video := vars(self).get("video"):
+            video.sync()
         if self.active_motion:
             self.benches.motion.refresh()
         if isinstance(self.panel, (FeaturePanel, DressUpPanel, PatternPanel, GeometryPanel)):
@@ -1262,6 +1267,8 @@ class ViewerWindow(QMainWindow):
         if self.state != "Idle" or self.busy:
             return
         kind, identifier = item.data(0, Qt.ItemDataRole.UserRole)
+        if kind in ("camera_paths", "camera_path"):
+            return self.video.edit(identifier)
         if self.reports.edit(kind, identifier):
             return
         if kind == "script_output":
@@ -1732,6 +1739,11 @@ class ViewerWindow(QMainWindow):
                 self.part_selection.restore(original)
 
     def escape(self):
+        if ((video := vars(self).get("video")) and video.panel
+                and (video.locked or self.can_switch() and video.owner is video.panel.owner
+                     and not video.panel.running)):
+            video.panel.reject()
+            return
         if editor := self.scripts.active_editor:
             return editor._escape()
         if self.model_bridge.task:
@@ -2113,6 +2125,12 @@ class ViewerWindow(QMainWindow):
         dialog.show()
 
     def closeEvent(self, event):
+        if (video := vars(self).get("video")) and video.panel:
+            if video.panel.running:
+                video.panel.stop()
+                event.ignore()
+                return
+            video.panel.reject()
         if self.active_motion and self.active_motion.queue:
             self.active_motion.escape()
             event.ignore()

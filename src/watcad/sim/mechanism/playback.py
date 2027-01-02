@@ -16,7 +16,7 @@ from .model import DOFS
 from .product import ProductSource
 
 
-class _Scene:
+class MotionScene:
     """Partition the visible CAD batches once, then move only actor matrices."""
 
     def __init__(self, view):
@@ -251,7 +251,7 @@ class MotionPlayback:
         tab.w.selection_label.setText("No selection")
         tab.overlay.hide()
         self.product.select(self.view, [])
-        self.scene = _Scene(self.view)
+        self.scene = MotionScene(self.view)
         try:
             self.scene.attach(self.product, self.source, self.result)
             self._fill_targets()
@@ -345,9 +345,12 @@ class MotionPlayback:
 
     def _current(self):
         ws = self.tab.ws
-        return (self.tab.active and self.tab.session.active is self.study
-                and self.study.last_result is self.result and self.tab.session.source is self.source
-                and self.version == (self.study.version, self.study.model.version)
+        # Saving a camera path clones the study definitions but preserves the
+        # solved data. An edit to a drive, mechanism or result still stops play.
+        current = self.tab.session.active
+        return (self.tab.active and current is not None and current.id == self.study.id
+                and current.last_result is self.result and self.tab.session.source is self.source
+                and self.version == (current.version, current.model.version)
                 and ws.scene is self.product and self.document is ws.history.document
                 and not (ws.stale or ws.errors or self.document.pending))
 

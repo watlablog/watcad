@@ -21,8 +21,15 @@ class MotionTree(SpecificationTree):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
         self.currentItemChanged.connect(lambda *_: tab.selection_changed())
-        self.itemDoubleClicked.connect(lambda *_: tab.command("edit"))
+        self.itemDoubleClicked.connect(self._open)
         self.hide()
+
+    def _open(self, row, column):
+        kind, uid, _ = row.data(0, ROLE)
+        if kind in ("camera_paths", "camera_path"):
+            self.tab.w.video.edit(uid)
+        else:
+            self.tab.command("edit")
 
     def key(self):
         return self._key(self.currentItem()) or ("root", None, None)

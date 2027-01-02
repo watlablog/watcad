@@ -514,6 +514,8 @@ class ScriptController(ScriptTabs):
 
     def menu(self, menu, keys):
         """Return True when the selection is reserved for script commands."""
+        if (video := vars(self.w).get("video")) and video.menu(menu, keys):
+            return True
         if (reports := vars(self.w).get("reports")) and reports.menu(menu, keys):
             return True
         if len(keys) == 1 and (target := record_key(keys[0])):
@@ -548,6 +550,8 @@ class ScriptController(ScriptTabs):
         return script
 
     def key(self, event):
+        if (video := vars(self.w).get("video")) and video.key(event, self.keys()):
+            return True
         if (reports := vars(self.w).get("reports")) and reports.key(event):
             return True
         keys = self.keys()

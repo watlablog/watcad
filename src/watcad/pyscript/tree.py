@@ -179,6 +179,9 @@ def refresh_status(window, tree, rows, doc, *, draft_only=False, uid=None):
 def refresh_rows(window, tree, rows, doc, expanded=None, select=()):
     """Only rebuild script rows when changing code. Preserve the CAD tree and viewport."""
     tree.script_commands = vars(window).get("scripts")
+    if getattr(doc, "camera_paths", ()) or any(k[0] == "camera_paths" for k in rows):
+        from ..video.tree import rebuild as rebuild_cameras
+        rebuild_cameras(tree, rows, doc, expanded)
     if hasattr(doc, "reports"):
         from ..reports.tree import rebuild
         rebuild(tree, rows, doc.reports, expanded, select)

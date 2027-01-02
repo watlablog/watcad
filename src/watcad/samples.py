@@ -56,6 +56,15 @@ MECHANISMS = (INCLINED_FAN, SLIDER_CRANK)
 SIMULATIONS = STATIC_SIMULATIONS + MECHANISMS
 PYTHON_SCRIPTS = (BEAM_PYTHON,)
 MARKDOWN = (BEAM_REPORT,)
+OVERVIEW_CAMERA = Sample("Fan Overview", "Assembly · Zoom, hold and orbit 60°",
+                         "fan/Fan Overview.watProduct")
+FAN_CAMERA = Sample("Fan Camera Paths", "Kinematics · 0.6× and real time",
+                    "fan/Fan Camera Paths.watSim")
+CRANK_CAMERA = Sample("Crank Camera Path", "Kinematics · Piston travel at 0.6×",
+                      "motion/Crank Camera Path.watSim")
+BEAM_CAMERA = Sample("Beam Camera Paths", "Static · Setup, mesh and deflection",
+                     "basics/Beam Camera Paths.watSim")
+UTILITIES = (OVERVIEW_CAMERA, FAN_CAMERA, CRANK_CAMERA, BEAM_CAMERA)
 PARTS = (
     Sample("Fan Bracket", "L-bracket with mounting slots", "fan/Fan Bracket.watPart"),
     Sample("Fan Frame", "Shaft and support arms", "fan/Fan Frame.watPart"),

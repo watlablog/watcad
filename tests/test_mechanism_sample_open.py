@@ -61,7 +61,8 @@ def test_solved_mechanism_cards_follow_the_static_cases(empty_window):
     assert all(not c.preview.isNull() for c in cards)
 
 
-@pytest.mark.parametrize("sample", samples.MECHANISMS, ids=lambda item: item.title)
+@pytest.mark.parametrize("sample", samples.MECHANISMS + (samples.FAN_CAMERA, samples.CRANK_CAMERA),
+                         ids=lambda item: item.title)
 def test_sample_gallery_playback_save_and_reopen(empty_window, sample, monkeypatch, tmp_path):
     w = empty_window
     w.kernel.read_components = lambda paths, known, done: done(
@@ -75,7 +76,8 @@ def test_sample_gallery_playback_save_and_reopen(empty_window, sample, monkeypat
     contents = {path: path.read_bytes() for path in product.parent.glob("*.wat*")}
     gallery = SampleGallery(w)
     card = next(c for c in gallery.findChildren(SampleCard) if c.sample == sample)
-    assert card.kind == "Simulation"
+    is_camera = sample in samples.UTILITIES
+    assert card.kind == ("Utilities" if is_camera else "Simulation")
     card.click()
     _wait_files(w)
     tab = w.active_motion
@@ -86,6 +88,17 @@ def test_sample_gallery_playback_save_and_reopen(empty_window, sample, monkeypat
     assert not any(n["path"] for n in external_nodes(w.history.document))
     assert all(not ref.history.session.path for ref in tab.ws.catalog.templates.values())
     uid = tab.session.active_id
+    assert tab.doc.camera_paths == original.camera_paths
+    if is_camera:
+        paths = tab.doc.camera_paths
+        expected = ([("Fan spin", .6, 30), ("Fan real time", 1., 50)]
+                    if sample == samples.FAN_CAMERA else [("Piston travel", .6, 30)])
+        assert [(p.name, p.speed, p.fps) for p in paths] == expected
+        assert all(p.mode == "motion" and p.loop and p.case_id == uid for p in paths)
+        assert tab.tree.currentItem().text(0) == paths[0].name
+        tab.tree.setCurrentItem(tab.tree.rows[("results", uid, uid)])
+    else:
+        assert not tab.doc.camera_paths
     assert tab.tree.key() == ("results", uid, uid)
     assert tab.session.status(uid) == "Up to date"
     row = tab.tree.currentItem()
@@ -117,6 +130,7 @@ def test_sample_gallery_playback_save_and_reopen(empty_window, sample, monkeypat
     _wait_files(w)
     restored = w.active_motion
     assert restored and not restored.missing and restored.session.status(uid) == "Up to date"
+    assert restored.doc.camera_paths == original.camera_paths
     assert not restored.ws.dirty and w.history.session.path.parent == moved
     for body in original.session.active.last_result.bodies:
         np.testing.assert_array_equal(restored.session.active.last_result.body(body.id).position,

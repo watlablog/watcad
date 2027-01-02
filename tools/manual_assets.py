@@ -25,6 +25,7 @@ from watcad.product import CONSTRAINTS
 from watcad.sketch import materialize
 from watcad.sketchtools import GEOMETRY, SETTINGS
 from watcad.ui import ViewerWindow
+from watcad.video.tree import icon as video_icon
 from watcad.viewdata import Selection, VIEW_MODES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,7 @@ def icons(folder, *, operations_only=False):
     for kind in MEASURE_TITLES:
         output[f"measure-{kind}"] = measure_icon(kind)
     output["apply-material"] = material_icon()
+    output["record_video"] = video_icon()
     for layout in ("tile", "horizontal", "vertical"):
         output[layout] = _layout_icon(layout)
     for kind in ("Product", *CONSTRAINTS, "Manipulation", "Update"):

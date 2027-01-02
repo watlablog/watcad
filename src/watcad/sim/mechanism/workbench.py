@@ -321,7 +321,8 @@ class MotionTab(QObject):
         return True
 
     def command(self, action):
-        if not self.active or self.w.active_motion is not self or not self.w.can_switch() or not self.can(action):
+        if (not self.active or self.w.active_motion is not self
+                or not self.w.can_switch(playback=action == "playback") or not self.can(action)):
             return
         if action == "playback" and self.playback.active:
             return self.escape()

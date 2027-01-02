@@ -8,11 +8,14 @@ from PySide6.QtWidgets import (
 )
 
 from .assemblyicons import icon
-from .samples import MARKDOWN, PARTS, PRODUCTS, PYTHON_SCRIPTS, SIMULATIONS
+from .samples import MARKDOWN, PARTS, PRODUCTS, PYTHON_SCRIPTS, SIMULATIONS, UTILITIES
 from .sim.icons import sim_icon
 
 
 def _icon(kind):
+    if kind == "Utilities":
+        from .video.tree import icon as camera_icon
+        return camera_icon()
     if kind == "Python Scripts":
         from .pyscript.tree import icon as script_icon
         return script_icon("script")
@@ -20,6 +23,29 @@ def _icon(kind):
         from .reports.tree import icon as report_icon
         return report_icon("markdown_document")
     return sim_icon(kind) if kind == "Simulation" else icon(kind)
+
+
+def reveal_lesson(tree, rows, path):
+    """Reveal a bundled example's finished work without opening an editor or running it."""
+    path = path.resolve()
+    if any(item.path == path for item in PYTHON_SCRIPTS):
+        target = "script_output"
+    elif any(item.path == path for item in MARKDOWN):
+        target = "markdown_document"
+    elif any(item.path == path for item in UTILITIES):
+        target = "camera_path"
+    else:
+        return False
+    for key, row in rows.items():
+        if key[0] == target:
+            parent = row.parent()
+            while parent:
+                parent.setExpanded(True)
+                parent = parent.parent()
+            tree.setCurrentItem(row)
+            tree.scrollToItem(row, tree.ScrollHint.PositionAtCenter)
+            return True
+    return False
 
 
 class SampleCard(QPushButton):
@@ -69,11 +95,20 @@ class SampleCard(QPushButton):
         font.setWeight(font.Weight.DemiBold)
         p.setFont(font)
         p.setPen(QColor("#007872" if highlight else "#213347"))
-        p.drawText(14, self.height() - 31, self.sample.title)
+        title_width = self.width() - 28
+        if self.kind == "Utilities":
+            title_width -= p.fontMetrics().horizontalAdvance(self.sample.path.suffix) + 8
+        title = p.fontMetrics().elidedText(self.sample.title, Qt.ElideRight, title_width)
+        p.drawText(14, self.height() - 31, title)
         font.setPixelSize(12)
         font.setWeight(font.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor("#516373"))
+        if self.kind == "Utilities":
+            # This section mixes assembly and analysis documents.
+            suffix = self.sample.path.suffix
+            p.drawText(self.width() - p.fontMetrics().horizontalAdvance(suffix) - 14,
+                       self.height() - 31, suffix)
         text = p.fontMetrics().elidedText(self.sample.description, Qt.TextElideMode.ElideRight, self.width() - 26)
         p.drawText(14, self.height() - 13, text)
         p.setClipping(False)
@@ -112,7 +147,8 @@ class SampleGallery(QDialog):
                                   ("Product", "Products", PRODUCTS),
                                   ("Simulation", "Simulation", SIMULATIONS),
                                   ("Python Scripts", "Python Scripts", PYTHON_SCRIPTS),
-                                  ("Markdown", "Markdown", MARKDOWN)):
+                                  ("Markdown", "Markdown", MARKDOWN),
+                                  ("Utilities", "Utilities", UTILITIES)):
             heading = QHBoxLayout()
             badge = QLabel()
             badge.setPixmap(_icon(kind).pixmap(22, 22))
@@ -120,7 +156,7 @@ class SampleGallery(QDialog):
             title = QLabel(name)
             title.setObjectName("heading")
             heading.addWidget(title)
-            heading.addWidget(QLabel(items[0].path.suffix))
+            heading.addWidget(QLabel("Camera Paths" if kind == "Utilities" else items[0].path.suffix))
             heading.addStretch()
             cards.addLayout(heading, row, 0, 1, 3)
             for index, item in enumerate(items):

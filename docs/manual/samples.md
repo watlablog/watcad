@@ -4,11 +4,20 @@
 
 同じ作例を白紙から作るには [チュートリアルの画像一覧](../tutorials/README.md#サンプルから選ぶ) を開きます。各画像から、その作例の作成手順に進めます。
 
-白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。上から **Parts**（部品）、**Products**（組立）、**Simulation**（解析）、**Python Scripts**（技術計算）、**Markdown**（レポート）の順です。下の作例はスクロールして選びます。毎回、未保存の独立したコピーが開きます。
+白紙の画面でも作業中の文書があるときでも、**Help > Samples** を開き、試したい画像を 1 回クリックします。上から **Parts**（部品）、**Products**（組立）、**Simulation**（解析）、**Python Scripts**（技術計算）、**Markdown**（レポート）の順です。開発版ではその下に **Utilities**（その他便利機能）が続きます。下の作例はスクロールして選びます。毎回、未保存の独立したコピーが開きます。
 
 <a href="../assets/screenshots/samples.png"><img alt="Help から開く Samples の 5 区分" width="560" src="../assets/screenshots/samples.png"></a>
 
 上の画面は公開版 0.1.0 です。開発版では **Simulation** の静解析 3 件の下に、[機構解析の作例](#組立の動きを再生する開発版) が 2 件加わります。
+
+## Utilities でカメラ経路を試す（開発版）
+
+<a href="../assets/tutorials/video/utilities.png"><img src="../assets/tutorials/video/utilities.png" width="660" alt="Samples の Markdown の下にある Utilities。ファンの組立、回転、クランク、梁の 4 作例"></a>
+
+**Help → Samples → Utilities** の画像を選ぶと、ツリーの **Camera Paths** が開きます。経路名をダブルクリックして **Preview** で再生します。組立を周回する **Fan Overview** は `.watProduct`、機構の再生と梁の静解析は `.watSim` です。カードの右下に拡張子があります。
+
+- [4 作例で試せる 7 本の経路](../tutorials/camera-work.md#完成例を再生する)
+- [経路の編集・動画の書き出し](video.md)
 
 ## 片持ち梁のたわみを調べる
 

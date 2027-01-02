@@ -12,6 +12,7 @@ from .partcodec import MAX_COUNTER, _measure_target
 from .reports.library import Library as ReportLibrary, owners as report_owners
 from .pyscript.library import ScriptLibrary, owners
 from .session import DocumentSession, _now
+from .video import persistence as cameras
 
 ROOT = "root"
 KINDS = ("Part", "Product", "Internal")
@@ -71,6 +72,7 @@ class ProductDocument:
     pending: bool = False
     scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
     reports: ReportLibrary = field(default_factory=ReportLibrary)
+    camera_paths: tuple = ()
 
     def clone(self):
         return deepcopy(self)
@@ -310,6 +312,7 @@ class ProductDocument:
                 _check_constraint(c, parents, products)
         self.scripts.validate(owners(self))
         self.reports.validate(report_owners(self))
+        cameras.validate(self.camera_paths, "product")
 
 
 def _branch(parents, identifier, parent):
@@ -409,6 +412,8 @@ def _changes(old, new):
                                 change="create" if not a else "delete" if not b else "update"))
     if old.reports != new.reports:
         targets.append(dict(kind="reports", change="update"))
+    if old.camera_paths != new.camera_paths:
+        targets.append(dict(kind="camera_paths", change="update"))
     return targets, changed
 
 
@@ -466,13 +471,17 @@ class ProductHistory:
     def commit_reports(self, reports, label=""):
         return self.commit(replace(self.document, reports=reports))
 
+    def commit_camera_paths(self, paths):
+        return self.commit(replace(self.document, camera_paths=paths))
+
     def scripts_only_step(self, redo=False):
         source = self.redo_stack if redo else self.undo_stack
         if not source:
             return False
         previous = source[-1][0]
-        return (previous != self.document and replace(previous, scripts=self.document.scripts,
-                                                      reports=self.document.reports) == self.document)
+        doc = self.document
+        return (previous != doc and replace(previous, scripts=doc.scripts, reports=doc.reports,
+                                            camera_paths=doc.camera_paths) == doc)
 
     def _restore(self, action, source, destination):
         if not source:

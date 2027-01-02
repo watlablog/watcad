@@ -15,8 +15,9 @@ from uuid import UUID
 
 from .pyscript import library
 from .reports import persistence as reports
+from .video import persistence as cameras
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 APPLICATION_ID = int.from_bytes(b"WATC", "big")
 MAX_BYTES = 64 * 1024 * 1024
 _SECTIONS = ("metadata", "model", "appearance", "view_state", "validation")
@@ -57,6 +58,7 @@ _SCHEMAS = {1: _SCHEMA_V1, 2: _SCHEMA_V2, 3: _SCHEMA_V2, 4: _SCHEMA_V2,
             **dict.fromkeys(range(5, 12), _SCHEMA_V5),
             12: _SCHEMA_V5 + library.LEGACY_SCHEMA, 13: _SCHEMA_V5 + library.SCHEMA,
             14: _SCHEMA_V5 + library.SCHEMA + reports.SCHEMA}
+_SCHEMAS[15] = _SCHEMAS[14] + cameras.SCHEMA
 
 
 class StorageError(ValueError):
@@ -134,6 +136,8 @@ def _check_record(record, *, file_version=None):
         sections.add("scripts")
     if version >= 14:
         sections.add("reports")
+    if version >= 15:
+        sections.add("camera_paths")
     if set(record) != sections:
         raise StorageError("Unexpected sections in the part file.")
     for section in record:
@@ -142,6 +146,8 @@ def _check_record(record, *, file_version=None):
             expected = library.ScriptLibrary
         elif section == "reports":
             expected = reports.Library
+        elif section == "camera_paths":
+            expected = tuple
         if not isinstance(record[section], expected):
             raise StorageError(f"Invalid {section} section in the part file.")
     document = record["document"]
@@ -293,6 +299,8 @@ def _serialize(path, record):
                 library.write(db, record["scripts"], extended=version >= 13)
             if version >= 14:
                 reports.write(db, record["reports"])
+            if version >= 15:
+                cameras.write(db, record["camera_paths"], "part")
             doc = record["document"]
             extra = {k: v for k, v in doc.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -323,7 +331,8 @@ def _reader(path, schemas, report_version, kind):
         raise StorageError("Select a regular WATCAD file.")
     with path.open("rb") as stream:
         header = stream.read(100)
-        if info.st_size > MAX_BYTES and int.from_bytes(header[60:64], "big") != report_version:
+        version = int.from_bytes(header[60:64], "big")
+        if info.st_size > MAX_BYTES and (version not in schemas or version < report_version):
             raise StorageError("This document exceeds the 64 MiB file size limit.")
         if not header.startswith(b"SQLite format 3\0") or header[18:20] != b"\1\1":
             raise StorageError(f"Select a complete, single-file WATCAD {kind}.")
@@ -413,6 +422,8 @@ def _read(path):
             record["scripts"] = library.read(db, extended=version >= 13)
         if version >= 14:
             record["reports"] = reports.read(db)
+        if version >= 15:
+            record["camera_paths"] = cameras.read(db, "part")
         _check_record(record, file_version=version)
         return record, FileStamp(doc["document_id"], doc["save_revision"], digest)
 

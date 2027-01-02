@@ -12,6 +12,7 @@
 | [機構解析（開発版）](manual/kinematics.md) | Simulation → Slider Crank | **Results** をダブルクリックし、**Play** でピストンの往復を確認 |
 | [Python Scripts](#python-で技術計算を残す) | Python Scripts → Beam Deflection Comparison | ツリーの **Python Output** をダブルクリックし、たわみ曲線と **Values** の数値を確認 |
 | [Markdown](#技術レポートを作る) | Markdown → Cantilever Beam Report | **Markdown Documents** の **Cantilever Beam Report** をダブルクリックし、高さ 10 mm の梁を採用しなかった理由を読む |
+| [カメラワーク（開発版）](tutorials/camera-work.md#完成例を再生する) | Utilities → Fan Camera Paths | **Camera Paths** の **Fan spin** をダブルクリックし、**Preview** でファンの回転を確認 |
 
 自分で部品を作るときは **File > New Part** を選びます。ボタンやメニューは画面と同じ英語名で記載しています。
 
@@ -126,6 +127,15 @@
 | 40　[Capture View と更新](manual/report-update.md) | 3D ビューを記録する、設計変更後に計算や図を更新する |
 
 - [MD01　Python の結果を使って梁の高さを選び、根拠を HTML で共有する](tutorials/cantilever-report.md)
+
+## Utilities ｜ その他便利機能
+
+| 章 | 目的 |
+|---|---|
+| 41　<img src="assets/icons/record_video.png" alt="Record Video" width="26"> [動画の撮影とカメラ経路（開発版）](manual/video.md) | 自分の操作を録画する、見せたい構図を時刻ごとに登録する、機構や変位図を MP4 に書き出す |
+
+- [Help → Samples → Utilities から設定済みのカメラ経路を試す](tutorials/camera-work.md#完成例を再生する)
+- [V01　ファンの回転、ピストンの往復、梁のたわみを撮影する](tutorials/camera-work.md)
 
 ## 関連資料
 

@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from ...pyscript import records
 from ...pyscript.library import ROOT, owners
+from ...video import persistence as cameras
 from .session import MechanismSession
 
 
@@ -69,6 +70,10 @@ class MotionDocument:
         return self.session.reports
 
     @property
+    def camera_paths(self):
+        return self.session.camera_paths
+
+    @property
     def dirty(self):
         return self.relinked or self.session.dirty
 
@@ -95,6 +100,14 @@ class MotionDocument:
 
     def commit_reports(self, reports, label=""):
         return self._commit("reports", reports)
+
+    def commit_camera_paths(self, paths):
+        cameras.validate(paths, "motion")
+        if paths == self.camera_paths:
+            return False
+        with self.session._edit() as state:
+            state.camera_paths = paths
+        return True
 
     def scripts_only_step(self, redo=False):
         stack = self.session._redo if redo else self.session._undo

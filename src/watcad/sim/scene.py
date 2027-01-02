@@ -150,110 +150,196 @@ class _Symbols(QWidget):
         view = self.parentWidget()
         if view._disposed or min(view.render_window.GetSize()) <= 0:
             return
-        self.hits.clear()
-        basis = view.qt_positions(np.eye(3)) - view.qt_position((0., 0., 0.))
-        basis /= max(1e-10, np.linalg.norm(basis[:, 0]))
-        labels, markers = [], set()
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             if hasattr(self, "evaluations"):
                 self.evaluations.paint(painter)
-            for condition, guides in self.guides:
-                kind = condition["type"]
-                selected = self.highlighted and self.highlighted == condition.get("id")
-                color = QColor(*(FOCUS_COLOR if selected else CONDITION_COLORS[kind]))
-                label = None
-                force_tips = []
-                for point, vector in guides:
-                    tip = QPointF(*view.qt_position(point))
-                    if not self.rect().adjusted(-40, -40, 40, 40).contains(tip.toPoint()):
-                        continue
-                    delta = np.asarray(vector, float)
-                    projected = (delta / max(1e-12, np.linalg.norm(delta))) @ basis
-                    norm = np.linalg.norm(projected)
-                    direction = QPointF(*(projected / norm)) if norm > .04 else QPointF(0, -1)
-                    side = QPointF(direction.y(), -direction.x())
-                    if kind in ("force", "traction"):
-                        # Avoid a stack of parallel arrows on a foreshortened face.
-                        if any(abs(QPointF.dotProduct(tip - p, side)) < 12 and
-                               (tip - p).manhattanLength() < 55 for p in force_tips):
-                            continue
-                        force_tips.append(tip)
-                    # Offset coincident symbols but keep a leader to the face.
-                    anchor = tip
-                    for offset in (0, 1, -1, 2, -2, 3, -3):
-                        tip = anchor + side * (offset * 22)
-                        cell = (round(tip.x()/18), round(tip.y()/18))
-                        if cell not in markers:
-                            break
-                    markers.add(cell)
-                    if tip != anchor:
-                        painter.setPen(QPen(color, 1.2))
-                        painter.drawLine(anchor, tip)
-                    held = (kind in ("displacement", "vertex_displacement")
-                            and condition["vector_mm"][np.argmax(abs(delta))] == 0)
-                    end = tip - direction * 35
-                    for stroke, width in ((QColor("#132434"), 5), (color, 2.5)):
-                        painter.setPen(QPen(stroke, width))
-                        if kind == "clamp":
-                            painter.drawLine(tip - side*16, tip + side*16)
-                            for n in (-12, -6, 0, 6, 12):
-                                p = tip + side*n
-                                painter.drawLine(p, p + direction*8 - side*4)
-                            end = tip + direction*12
-                        elif norm <= .04:
-                            painter.drawEllipse(tip, 8, 8)
-                            if not held and delta @ view.camera.direction < 0:
-                                painter.drawPoint(tip)
-                            else:
-                                painter.drawLine(tip-QPointF(4, 4), tip+QPointF(4, 4))
-                                painter.drawLine(tip-QPointF(4, -4), tip+QPointF(4, -4))
-                            end = tip + QPointF(0, -10)
-                        else:
-                            painter.drawLine(tip, end)
-                            head = tip - direction * 10
-                            if held:
-                                painter.drawLine(tip - side*7, tip + side*7)
-                                painter.drawLine(end - side*7, end + side*7)
-                            else:
-                                painter.drawPolyline(QPolygonF([head - side*5, tip, head + side*5]))
-                    if condition.get("id"):
-                        self.hits.append((QRectF(tip, end).normalized().adjusted(-8, -8, 8, 8), condition["id"]))
-                    if label is None:
-                        label = end
-                if label is None or not self.labels:
+            draw_symbols(self, view, painter, self.rect(), [QRectF(view.sim_scene.controls.geometry())])
+
+
+def draw_symbols(overlay, view, painter, rect, boxes):
+    """Draw load/restraint annotations at viewport or movie resolution."""
+    overlay.hits.clear()
+    basis = view.qt_positions(np.eye(3)) - view.qt_position((0., 0., 0.))
+    basis /= max(1e-10, np.linalg.norm(basis[:, 0]))
+    labels, markers = [], set()
+    for condition, guides in overlay.guides:
+        kind = condition["type"]
+        selected = overlay.highlighted and overlay.highlighted == condition.get("id")
+        color = QColor(*(FOCUS_COLOR if selected else CONDITION_COLORS[kind]))
+        label = None
+        force_tips = []
+        for point, vector in guides:
+            tip = QPointF(*view.qt_position(point))
+            if not rect.adjusted(-40, -40, 40, 40).contains(tip.toPoint()):
+                continue
+            delta = np.asarray(vector, float)
+            projected = (delta / max(1e-12, np.linalg.norm(delta))) @ basis
+            norm = np.linalg.norm(projected)
+            direction = QPointF(*(projected / norm)) if norm > .04 else QPointF(0, -1)
+            side = QPointF(direction.y(), -direction.x())
+            if kind in ("force", "traction"):
+                # Avoid a stack of parallel arrows on a foreshortened face.
+                if any(abs(QPointF.dotProduct(tip - p, side)) < 12 and
+                       (tip - p).manhattanLength() < 55 for p in force_tips):
                     continue
-                labels.append((label, color, condition))
-            boxes = [QRectF(view.sim_scene.controls.geometry())]
-            metrics = painter.fontMetrics()
-            for label, color, condition in labels:
-                name = condition.get("name", condition["type"].title())
-                value = _value(condition)
-                room = max(0, self.width() - 22)
-                name = metrics.elidedText(name, Qt.TextElideMode.ElideRight,
-                                          max(0, room - metrics.horizontalAdvance("  " + value)))
-                text = metrics.elidedText((name + "  " + value).strip(), Qt.TextElideMode.ElideMiddle, room)
-                box = QRectF(0, 0, metrics.horizontalAdvance(text)+16, 24)
-                box.moveCenter(label + QPointF(0, -17))
-                box.moveLeft(max(3., min(box.left(), self.width() - box.width() - 3)))
-                box.moveTop(max(3., min(box.top(), self.height() - box.height() - 3)))
-                if any(box.intersects(other) for other in boxes):
-                    options = (box.translated(0, sign * y) for y in range(26, self.height(), 26)
-                               for sign in (-1, 1))
-                    box = next((b for b in options if b.top() >= 3 and b.bottom() < self.height()
-                                and not any(b.intersects(other) for other in boxes)), box)
-                boxes.append(box)
-                painter.setPen(QPen(color, 1.4))
-                painter.drawLine(label, box.center())
-                painter.setBrush(QColor("#e8192b3b"))
-                painter.drawRoundedRect(box, 4, 4)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
-                if condition.get("id"):
-                    self.hits.append((box, condition["id"]))
+                force_tips.append(tip)
+            # Offset coincident symbols but keep a leader to the face.
+            anchor = tip
+            for offset in (0, 1, -1, 2, -2, 3, -3):
+                tip = anchor + side * (offset * 22)
+                cell = (round(tip.x()/18), round(tip.y()/18))
+                if cell not in markers:
+                    break
+            markers.add(cell)
+            if tip != anchor:
+                painter.setPen(QPen(color, 1.2))
+                painter.drawLine(anchor, tip)
+            held = (kind in ("displacement", "vertex_displacement")
+                    and condition["vector_mm"][np.argmax(abs(delta))] == 0)
+            end = tip - direction * 35
+            for stroke, width in ((QColor("#132434"), 5), (color, 2.5)):
+                painter.setPen(QPen(stroke, width))
+                if kind == "clamp":
+                    painter.drawLine(tip - side*16, tip + side*16)
+                    for n in (-12, -6, 0, 6, 12):
+                        p = tip + side*n
+                        painter.drawLine(p, p + direction*8 - side*4)
+                    end = tip + direction*12
+                elif norm <= .04:
+                    painter.drawEllipse(tip, 8, 8)
+                    if not held and delta @ view.camera.direction < 0:
+                        painter.drawPoint(tip)
+                    else:
+                        painter.drawLine(tip-QPointF(4, 4), tip+QPointF(4, 4))
+                        painter.drawLine(tip-QPointF(4, -4), tip+QPointF(4, -4))
+                    end = tip + QPointF(0, -10)
+                else:
+                    painter.drawLine(tip, end)
+                    head = tip - direction * 10
+                    if held:
+                        painter.drawLine(tip - side*7, tip + side*7)
+                        painter.drawLine(end - side*7, end + side*7)
+                    else:
+                        painter.drawPolyline(QPolygonF([head - side*5, tip, head + side*5]))
+            if condition.get("id"):
+                overlay.hits.append((QRectF(tip, end).normalized().adjusted(-8, -8, 8, 8), condition["id"]))
+            if label is None:
+                label = end
+        if label is None or not overlay.labels:
+            continue
+        labels.append((label, color, condition))
+    metrics = painter.fontMetrics()
+    for label, color, condition in labels:
+        name = condition.get("name", condition["type"].title())
+        value = _value(condition)
+        room = max(0, rect.width() - 22)
+        name = metrics.elidedText(name, Qt.TextElideMode.ElideRight,
+                                  max(0, room - metrics.horizontalAdvance("  " + value)))
+        text = metrics.elidedText((name + "  " + value).strip(), Qt.TextElideMode.ElideMiddle, room)
+        box = QRectF(0, 0, metrics.horizontalAdvance(text)+16, 24)
+        box.moveCenter(label + QPointF(0, -17))
+        box.moveLeft(max(3., min(box.left(), rect.width() - box.width() - 3)))
+        box.moveTop(max(3., min(box.top(), rect.height() - box.height() - 3)))
+        if any(box.intersects(other) for other in boxes):
+            options = (box.translated(0, sign * y) for y in range(26, rect.height(), 26)
+                       for sign in (-1, 1))
+            box = next((b for b in options if b.top() >= 3 and b.bottom() < rect.height()
+                        and not any(b.intersects(other) for other in boxes)), box)
+        boxes.append(box)
+        painter.setPen(QPen(color, 1.4))
+        painter.drawLine(label, box.center())
+        painter.setBrush(QColor("#e8192b3b"))
+        painter.drawRoundedRect(box, 4, 4)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        if condition.get("id"):
+            overlay.hits.append((box, condition["id"]))
 
 
-class SimulationScene(QObject):
+class SceneGeometry:
+    """Shared read-only drawing operations for interactive and movie viewports."""
+
+    def _clear_geometry(self):
+        self.view.surface_picker.InitializePickList()
+        if self.actors:
+            self.view.remove_actor(self.actors, reset_camera=False, render=False)
+        self.actors = []
+        self.actor = None
+
+    def _shape(self):
+        if self._cad_snapshot is not self.doc.part.snapshot:
+            self._cad = CADShape(self.doc.part)
+            self._cad_snapshot = self.doc.part.snapshot
+        return self._cad
+
+    def _draw_setup(self):
+        self._clear_geometry()
+        shape = self._shape()
+        surface = clip(shape.surface, self.plane)
+        self.ids = surface.cell_data["face_id"] if surface.n_cells else np.empty(0, int)
+        if surface.n_cells:
+            self.actor = self.view.add_mesh(surface, color="#aec2d0", ambient=.38, diffuse=.62,
+                                            reset_camera=False, render=False)
+            self.actors.append(self.actor)
+            self.view.surface_picker.AddPickList(self.actor)
+            self._paint(render=False)
+        if "cad_edge" not in shape.outline.cell_data:
+            shape.outline.cell_data["cad_edge"] = np.arange(shape.outline.n_cells)
+        edges = clip(shape.outline, self.plane)
+        edge_actor = None
+        if edges.n_cells:
+            edge_actor = lines(self.view, edges, "#132739", 2)
+            edge_actor.PickableOn()
+            self.actors.append(edge_actor)
+        self.targets.setup(edge_actor)
+        cap = cad_cap(shape.surface, self.plane)
+        if cap.n_cells:
+            # The cap blocks picking through it and supports middle-click pivot,
+            # but _pick accepts only real CAD faces for loads and restraints.
+            actor = self.view.add_mesh(cap, color="#edcca1", lighting=False, reset_camera=False, render=False)
+            self.actors.append(actor)
+            self.view.surface_picker.AddPickList(actor)
+            rim = perimeter(cap)
+            if rim.n_cells:
+                self.actors.append(lines(self.view, rim, "#584733", 2))
+
+    def _paint(self, *, render=True):
+        if self.actor is None:
+            return
+        colors = np.tile(np.array([174, 194, 208], np.uint8), (len(self.ids), 1))
+        if self.hovered is not None:
+            colors[self.ids == self.hovered] = (5, 212, 222)
+        if self.selected:
+            colors[np.isin(self.ids, self.selected)] = (255, 174, 60)
+        set_cell_colors(self.actor, colors)
+        if render:
+            self.view.redraw()
+
+    def _draw_mesh(self):
+        self._clear_geometry()
+        surface = self.mesh_section.surface(self.plane)
+        if not surface.n_cells:
+            return
+        wire = self.mesh_section.wire
+        self.actor = self.view.add_mesh(surface, show_edges=wire is None, color="#9bc9d7", edge_color="#142333",
+                                        reset_camera=False, render=False)
+        self.view.surface_picker.AddPickList(self.actor)
+        self.actors.append(self.actor)
+        if wire is not None:
+            self.actors.append(lines(self.view, wire, "#142333"))
+        self._mesh_colors()
+        quality_overlay(self)
+
+    def _mesh_colors(self):
+        surface = self.actor.mapper.dataset
+        colors = np.where((surface["boundary"] < 0)[:, None], [245, 200, 137], [155, 201, 215]).astype(np.uint8)
+        if self.region is not None:
+            colors[self.current_mesh["regions"][surface["element"]] == self.region] = (255, 91, 70)
+        set_cell_colors(self.actor, colors)
+
+
+class SimulationScene(QObject, SceneGeometry):
     mode_changed = Signal(str)
     evaluate_requested = Signal(str)
 
@@ -318,13 +404,6 @@ class SimulationScene(QObject):
         self.section.set_busy(self.busy)
         self._hover(None)
 
-    def _clear_geometry(self):
-        self.view.surface_picker.InitializePickList()
-        if self.actors:
-            self.view.remove_actor(self.actors, reset_camera=False, render=False)
-        self.actors = []
-        self.actor = None
-
     def _reset(self):
         self.view.cancel_navigation()
         self.targets.clear()
@@ -338,12 +417,6 @@ class SimulationScene(QObject):
         self.mesh_section = self.region = None
         self.data = self.current_mesh = self.plot = self.hovered = None
         self.results = self.fields = ()
-
-    def _shape(self):
-        if self._cad_snapshot is not self.doc.part.snapshot:
-            self._cad = CADShape(self.doc.part)
-            self._cad_snapshot = self.doc.part.snapshot
-        return self._cad
 
     def set_plane(self, plane):
         """Temporary world-space section, shared across views but never persisted."""
@@ -430,37 +503,6 @@ class SimulationScene(QObject):
         self._draw_setup()
         self._show("setup")
 
-    def _draw_setup(self):
-        self._clear_geometry()
-        shape = self._shape()
-        surface = clip(shape.surface, self.plane)
-        self.ids = surface.cell_data["face_id"] if surface.n_cells else np.empty(0, int)
-        if surface.n_cells:
-            self.actor = self.view.add_mesh(surface, color="#aec2d0", ambient=.38, diffuse=.62,
-                                            reset_camera=False, render=False)
-            self.actors.append(self.actor)
-            self.view.surface_picker.AddPickList(self.actor)
-            self._paint(render=False)
-        if "cad_edge" not in shape.outline.cell_data:
-            shape.outline.cell_data["cad_edge"] = np.arange(shape.outline.n_cells)
-        edges = clip(shape.outline, self.plane)
-        edge_actor = None
-        if edges.n_cells:
-            edge_actor = lines(self.view, edges, "#132739", 2)
-            edge_actor.PickableOn()
-            self.actors.append(edge_actor)
-        self.targets.setup(edge_actor)
-        cap = cad_cap(shape.surface, self.plane)
-        if cap.n_cells:
-            # The cap blocks picking through it and supports middle-click pivot,
-            # but _pick accepts only real CAD faces for loads and restraints.
-            actor = self.view.add_mesh(cap, color="#edcca1", lighting=False, reset_camera=False, render=False)
-            self.actors.append(actor)
-            self.view.surface_picker.AddPickList(actor)
-            rim = perimeter(cap)
-            if rim.n_cells:
-                self.actors.append(lines(self.view, rim, "#584733", 2))
-
     def select(self, indices):
         selected = list(dict.fromkeys(indices))
         if self.selected == selected and self.mode == "setup":
@@ -473,18 +515,6 @@ class SimulationScene(QObject):
         if self.data and self.hovered != index:
             self.hovered = index
             self._paint()
-
-    def _paint(self, *, render=True):
-        if self.actor is None:
-            return
-        colors = np.tile(np.array([174, 194, 208], np.uint8), (len(self.ids), 1))
-        if self.hovered is not None:
-            colors[self.ids == self.hovered] = (5, 212, 222)
-        if self.selected:
-            colors[np.isin(self.ids, self.selected)] = (255, 174, 60)
-        set_cell_colors(self.actor, colors)
-        if render:
-            self.view.redraw()
 
     def symbols(self, conditions):
         self.conditions = list(conditions)
@@ -512,33 +542,11 @@ class SimulationScene(QObject):
             note += "\nSaved mesh  ·  " + self.doc.status(self.doc.active)
         self._show("mesh", note)
 
-    def _draw_mesh(self):
-        self._clear_geometry()
-        surface = self.mesh_section.surface(self.plane)
-        if not surface.n_cells:
-            return
-        wire = self.mesh_section.wire
-        self.actor = self.view.add_mesh(surface, show_edges=wire is None, color="#9bc9d7", edge_color="#142333",
-                                        reset_camera=False, render=False)
-        self.view.surface_picker.AddPickList(self.actor)
-        self.actors.append(self.actor)
-        if wire is not None:
-            self.actors.append(lines(self.view, wire, "#142333"))
-        self._mesh_colors()
-        quality_overlay(self)
-
     def highlight_cells(self, ids):
         self.highlighted_cells = np.asarray(ids, dtype=int)
         self._draw_mesh()
         self.condition_display.refresh()
         self.view.redraw()
-
-    def _mesh_colors(self):
-        surface = self.actor.mapper.dataset
-        colors = np.where((surface["boundary"] < 0)[:, None], [245, 200, 137], [155, 201, 215]).astype(np.uint8)
-        if self.region is not None:
-            colors[self.current_mesh["regions"][surface["element"]] == self.region] = (255, 91, 70)
-        set_cell_colors(self.actor, colors)
 
     def highlight_region(self, region):
         if self.current_mesh is not None and self.actor is not None:
@@ -589,11 +597,14 @@ class SimulationScene(QObject):
         self.field_changed(self.controls.field.currentText())
         name = self._case_name(r)
         active = self.doc.active
+        # A/B comparison is available only for current results. Keep this
+        # label with the rendered study, including captures without controls.
+        self.result_status = "Up to date"
         if len(self.results) == 1:
             name = active["name"]
-            status = self.doc.status(active)
-            if status != "Up to date":
-                name += f"  ·  {status}\nLast successful run"
+            self.result_status = self.doc.status(active)
+            if self.result_status != "Up to date":
+                name += f"  ·  {self.result_status}\nLast successful run"
         self.evaluations.refresh()
         self._show("results", name)
 

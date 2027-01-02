@@ -12,6 +12,7 @@ from .reports.library import Library as ReportLibrary, owners as report_owners
 from .pyscript.library import ScriptLibrary, owners as script_owners
 from .references import LINEAR, check_profile_side, fixed_frame, prepare_reference, resolve_geometry
 from .session import DocumentSession
+from .video import persistence as cameras
 
 TOL = 1e-5
 KINDS = ("Pad", "Pocket", "Shaft", "Groove")
@@ -147,6 +148,7 @@ class PartDocument:
     material: Material | None = None
     scripts: ScriptLibrary = field(default_factory=ScriptLibrary)
     reports: ReportLibrary = field(default_factory=ReportLibrary)
+    camera_paths: tuple = ()
 
     def _tree_members(self):
         # Older Parts have no explicit order. Pin PartBody ahead of the other
@@ -1020,6 +1022,14 @@ class History:
         reports.validate(report_owners(self.document))
         updated = self.document.clone()
         updated.reports = reports.copy()
+        return self._commit_annotation(updated)
+
+    def commit_camera_paths(self, paths):
+        cameras.validate(paths, "part")
+        if paths == self.document.camera_paths:
+            return False
+        updated = self.document.clone()
+        updated.camera_paths = deepcopy(paths)
         return self._commit_annotation(updated)
 
     def _commit_annotation(self, updated):

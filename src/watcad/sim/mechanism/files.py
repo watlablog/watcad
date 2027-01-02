@@ -7,6 +7,7 @@ from ... import samples
 from ...fileui import BUTTON, PRODUCT_FILTER, _restore_view
 from ...product import ProductDocument, ProductHistory
 from ...productlinks import Catalog
+from ...sampleui import reveal_lesson
 from .product import ProductSource
 from .workbench import MotionTab
 
@@ -85,7 +86,8 @@ def _open_sample(files, doc, product, next_file, fail):
             key = w.add_document(history, view, catalog)
             tab = _attach(w.documents[key], copy)
             uid = tab.session.active_id
-            if row := tab.tree.rows.get(("results", uid, uid)):
+            row = tab.tree.rows.get(("results", uid, uid))
+            if not reveal_lesson(tab.tree, tab.tree.rows, doc.path) and row:
                 tab.tree.setCurrentItem(row)
                 tab.tree.scrollToItem(row)
         except (KeyError, ValueError, OSError, RuntimeError) as exc:

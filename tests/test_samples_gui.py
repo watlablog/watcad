@@ -14,7 +14,7 @@ from test_documents_gui import window
 from test_file_gui import choose, ready
 from watcad.productlinks import external_nodes, link_key
 from watcad.samples import (
-    BEAM_PYTHON, BEAM_REPORT, BEAM_SIMULATION, MARKDOWN, PARTS, PRODUCTS, PYTHON_SCRIPTS, SIMULATIONS,
+    BEAM_PYTHON, BEAM_REPORT, BEAM_SIMULATION, MARKDOWN, PARTS, PRODUCTS, PYTHON_SCRIPTS, SIMULATIONS, UTILITIES,
 )
 from watcad.sampleui import SampleCard, SampleGallery
 from watcad.sim.pair import open_sim
@@ -25,9 +25,9 @@ def open_sample(w, sample):
     QApplication.processEvents()
     dialog = next(d for d in w.findChildren(SampleGallery) if d.isVisible())
     cards = dialog.findChildren(SampleCard)
-    groups = PARTS, PRODUCTS, SIMULATIONS, PYTHON_SCRIPTS, MARKDOWN
+    groups = PARTS, PRODUCTS, SIMULATIONS, PYTHON_SCRIPTS, MARKDOWN, UTILITIES
     assert [c.sample for c in cards] == [sample for group in groups for sample in group]
-    headings = ["Parts", "Products", "Simulation", "Python Scripts", "Markdown"]
+    headings = ["Parts", "Products", "Simulation", "Python Scripts", "Markdown", "Utilities"]
     assert [h.text() for h in dialog.findChildren(QLabel, "heading")] == headings
     positions = {c.sample: c.y() for c in cards}
     for before, after in zip(groups, groups[1:]):
