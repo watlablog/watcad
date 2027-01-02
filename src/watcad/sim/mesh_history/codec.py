@@ -2,9 +2,9 @@
 from dataclasses import asdict, fields, is_dataclass
 from functools import cache
 import json
-from math import isfinite
 from typing import TYPE_CHECKING, get_args, get_origin, get_type_hints
 
+from .diagnostics import finite_number
 from .quality import GeneratedMesh
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ def _restore(kind, value):
         if args[-1] is Ellipsis:
             return tuple(_restore(args[0], v) for v in value)
         return tuple(_restore(field, v) for field, v in zip(args, value, strict=True))
-    if kind is float and type(value) in (float, int) and isfinite(value):
+    if kind is float and finite_number(value):
         return value
     if kind in (bool, str, int) and type(value) is kind:
         return value

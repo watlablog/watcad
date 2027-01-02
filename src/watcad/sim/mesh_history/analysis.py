@@ -168,7 +168,7 @@ def assess(mesh: GeneratedMesh, case: Case, support: SolverSupport = SolverSuppo
 def case_issues(mesh: GeneratedMesh, case: Case) -> tuple[Diagnostic, ...]:
     issues = case.issues(mesh.topology)
     if (mesh.definition.element_type == "TET10" and case.integration == "tetra order 2"
-            and not all(c.affine_confirmed for c in mesh.quality.elements)):
+            and not all(c.affine_confirmed is True for c in mesh.quality.elements)):
         issues += (Diagnostic("unsupported_integration", "case", (case.id,)),)
     return issues
 

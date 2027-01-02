@@ -88,15 +88,19 @@ class MeshState:
         return True
 
     def finish(self, mesh: GeneratedMesh) -> bool:
-        if (self._generation is None or mesh.quality.run != self._generation
-                or mesh.definition != self.snapshot.definition):
+        run = self._generation
+        if run is None or mesh.quality.run.id != run.id:
+            return False
+        if mesh.quality.run != run or mesh.definition != self.snapshot.definition:
+            self.fail(run, Diagnostic("stale_inspection", "generation", (self.snapshot.definition.id,)))
             return False
         errors = mesh.issues()
-        if self._generation.action == "recheck" and not errors:
-            # A full, unique previous correspondence on the same source grids
-            # cannot acquire smaller gaps by comparing shared coordinates.
-            previous = self.snapshot.committed.quality.measurements
-            if set(previous) != set(mesh.quality.measurements):
+        if run.action == "recheck" and not errors:
+            # A new tolerance may change representatives, never the source
+            # facets or the distances measured on the two original grids.
+            previous = self.snapshot.committed
+            errors += mesh.topology.recheck_inventory_issues(previous.topology)
+            if set(previous.quality.measurements) != set(mesh.quality.measurements):
                 errors += (Diagnostic("original_measurements_changed", "interface", (mesh.definition.id,)),)
         self._generation = None
         if errors:
@@ -125,10 +129,15 @@ class MeshState:
 
     def finish_analysis(self, token: str, result: AnalysisResult) -> bool:
         state = self.snapshot
-        if (not token or self._analyses.get(result.case.id) != token or state.pending
-                or result.case not in state.cases or result.mesh != state.committed):
+        if not token or self._analyses.get(result.case.id) != token or state.pending:
             return False
         del self._analyses[result.case.id]
+        # A worker may return a separate copy. Dataclass equality alone can
+        # mistake malformed face indices or proof flags for valid evidence.
+        if result.case not in state.cases or result.mesh != state.committed:
+            return False
+        if result.mesh is not state.committed and result.mesh.issues():
+            return False
         previous = tuple(r for r in state.results if r.case.id != result.case.id)
         self.snapshot = replace(state, results=(*previous, result))
         return True

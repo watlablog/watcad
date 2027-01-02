@@ -4,13 +4,18 @@ Node indices are zero-based offsets into the common coordinate table. Face
 adjacency is topological: this module never searches by distance or certifies
 physical coverage, Jacobians, alignment of normals, or the CAD boundary.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
-from math import isfinite
 
 from . import local_incidence
 from .definition import SharedFace
-from .diagnostics import Diagnostic, require_tuples
+from .diagnostics import Diagnostic, finite_number, require_tuples
+
+
+def _valid_face_key(key):
+    # Python treats 1, 1.0 and True as equal keys. Only the first is an index.
+    element, local = key
+    return type(element) is str and bool(element) and type(local) is int
 
 
 @dataclass(frozen=True)
@@ -92,7 +97,7 @@ class InterfaceCheck:
 
     def movement_valid(self, spec: SharedFace | None) -> bool:
         absolute, ratio = self.max_movement_mm, self.max_movement_over_local_edge
-        if any(v is None or not isfinite(v) or v < 0 for v in (absolute, ratio)):
+        if any(not finite_number(v) or v < 0 for v in (absolute, ratio)):
             return False
         if (absolute == 0) != (ratio == 0):
             return False
@@ -168,6 +173,24 @@ class MeshTopology:
         return (self.points == other.points and self.groups == other.groups and self.faces == other.faces
                 and pairs(self) == pairs(other))
 
+    def recheck_inventory_issues(self, previous: "MeshTopology") -> tuple[Diagnostic, ...]:
+        """Compare the two validated generator inventories, independent of matched pairs."""
+        def addresses(inventory):
+            for side in inventory:
+                patch = side.interface, side.source, side.block, side.virtual, side.bounds
+                for element, local in side.facets:
+                    yield patch, element, local
+
+        delta = Counter(addresses(self.inventory))
+        delta.subtract(addresses(previous.inventory))
+        errors = []
+        for ((interface, source, block, virtual, _), element, local), change in delta.items():
+            if change:
+                direction = "added" if change > 0 else "removed"
+                targets = (interface, block, element, str(local), direction, virtual, source)
+                errors.append(Diagnostic("original_inventory_changed", "interface", targets, abs(change)))
+        return tuple(errors)
+
     def representatives(self, interface: str) -> tuple[tuple[int, tuple[float, float, float]], ...]:
         """Read final coordinates from the common table, never pre-sharing data."""
         check = next(item for item in self.interfaces if item.interface == interface)
@@ -185,7 +208,7 @@ class MeshTopology:
     def _incidence(self, reject):
         if not self.groups or not self.points:
             reject("empty_mesh", "mesh")
-        if any(len(p) != 3 or not all(map(isfinite, p)) for p in self.points):
+        if any(len(p) != 3 or not all(map(finite_number, p)) for p in self.points):
             reject("invalid_coordinates", "mesh")
 
         cells, kinds = {}, {}
@@ -194,7 +217,7 @@ class MeshTopology:
         used = set()
         volumes = set()
         for group in self.groups:
-            layout = _LAYOUTS.get(group.element_type)
+            layout = _LAYOUTS.get(group.element_type) if type(group.element_type) is str else None
             if layout is None:
                 reject("unsupported_element", group.element_type)
                 continue
@@ -203,9 +226,10 @@ class MeshTopology:
             if not group.elements:
                 reject("empty_group", group.element_type)
             for cell in group.elements:
-                if (not cell.id or cell.id in cells or not cell.block or not cell.region
-                        or len(cell.nodes) != width or len(set(cell.nodes)) != width
-                        or any(type(n) is not int or not 0 <= n < len(self.points) for n in cell.nodes)):
+                if (not all(type(uid) is str and uid for uid in (cell.id, cell.block, cell.region))
+                        or cell.id in cells or len(cell.nodes) != width
+                        or any(type(n) is not int or not 0 <= n < len(self.points) for n in cell.nodes)
+                        or len(set(cell.nodes)) != width):
                     reject("invalid_element_record", cell.id)
                     continue
                 cells[cell.id] = cell
@@ -226,9 +250,12 @@ class MeshTopology:
 
         faces = {}
         for face in self.faces:
-            if (face.key in faces or oriented.get(face.key) != face.nodes
+            if (not _valid_face_key(face.key) or any(type(n) is not int for n in face.nodes)
+                    or any(type(uid) is not str for uid in (face.cad, face.virtual) if uid is not None)
+                    or face.key in faces or oriented.get(face.key) != face.nodes
                     or bool(face.cad) == bool(face.virtual)):
-                reject("invalid_face_record", face.element, str(face.local))
+                local = str(face.local) if type(face.local) is int else face.local
+                reject("invalid_face_record", face.element, local)
                 continue
             faces[face.key] = face
 
@@ -300,6 +327,19 @@ class MeshTopology:
 
         def reject(code, *targets):
             errors.append(Diagnostic(code, "topology", targets))
+
+        # Both matching and coverage index these records by the same addresses.
+        for side in self.inventory:
+            if (not all(type(uid) is str for uid in (side.interface, side.source, side.block, side.virtual))
+                    or (side.bounds is not None and not all(map(finite_number, side.bounds)))
+                    or not all(map(_valid_face_key, side.facets))):
+                reject("invalid_inventory_address", side.interface, side.block)
+        for check in self.interfaces:
+            if (type(check.interface) is not str
+                    or any(not _valid_face_key(key) for pair in check.pairs for key in pair)):
+                reject("invalid_face_pair", check.interface)
+        if errors:
+            return (), tuple(errors)
 
         cells, kinds, oriented, owners, faces = self._incidence(reject)
         mates = self._mates(interfaces, faces, reject)

@@ -1,8 +1,13 @@
 """Diagnostics and deterministic identities for immutable simulation inputs."""
 from dataclasses import asdict, dataclass
-from math import isfinite
+from sys import float_info
 
 from ..document import _digest
+
+
+def finite_number(value) -> bool:
+    """Numbers accepted by the snapshot reader, excluding bool and unbounded integers."""
+    return type(value) in (float, int) and -float_info.max <= value <= float_info.max
 
 
 @dataclass(frozen=True)
@@ -17,9 +22,15 @@ class Diagnostic:
     def __post_init__(self):
         if not self.code or not self.stage or not isinstance(self.targets, tuple) or not self.targets:
             raise ValueError("A diagnostic needs a cause, stage and target.")
-        if self.count is not None and self.count < 0:
-            raise ValueError("A measured count cannot be negative.")
-        if self.distance_mm is not None and not (isfinite(self.distance_mm) and self.distance_mm >= 0):
+        # A malformed worker ID must not make the failure report unreadable.
+        # Use a label only for reporting, never coerce an ID for lookup.
+        if any(type(target) is not str for target in self.targets):
+            labels = tuple(target if type(target) is str else f"<invalid {type(target).__name__}>"
+                           for target in self.targets)
+            object.__setattr__(self, "targets", labels)
+        if self.count is not None and (type(self.count) is not int or self.count < 0):
+            raise ValueError("A measured count must be a nonnegative integer.")
+        if self.distance_mm is not None and not (finite_number(self.distance_mm) and self.distance_mm >= 0):
             raise ValueError("Invalid measured distance.")
 
 
