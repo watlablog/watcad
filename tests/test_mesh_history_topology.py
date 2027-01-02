@@ -5,7 +5,7 @@ import pytest
 
 from watcad.sim.mesh_history.definition import FaceSide, SharedFace
 from watcad.sim.mesh_history.topology import (
-    Element, ElementGroup, InterfaceCheck, MeshTopology, OrientedFace,
+    Element, ElementGroup, InterfaceCheck, MeshTopology, OrientedFace, SideInventory,
 )
 
 
@@ -20,9 +20,15 @@ def beam_topology():
     right = OrientedFace(b.id, 5, (2, 1, 5, 6), virtual="b")
     clamp = OrientedFace(a.id, 5, (3, 0, 4, 7), cad="fixed")
     load = OrientedFace(b.id, 3, (8, 9, 11, 10), cad="loaded")
-    check = InterfaceCheck("i", True, ((left.key, right.key),), 0.)
+    free = tuple(OrientedFace(e.id, local, tuple(e.nodes[i] for i in slots), cad="outer")
+                 for e in (a, b) for local, slots in (
+                     (0, (0, 3, 2, 1)), (1, (4, 5, 6, 7)),
+                     (2, (0, 1, 5, 4)), (4, (2, 3, 7, 6))))
+    inventory = (SideInventory("i", "split", "A", "a", (("e1", 3),)),
+                 SideInventory("i", "split", "B", "b", (("e2", 5),)))
+    check = InterfaceCheck("i", True, ((left.key, right.key),), 0., 0.)
     return MeshTopology(points, (ElementGroup("HEX8", (a, b)),),
-                        (left, right, clamp, load), (check,))
+                        (left, right, clamp, load, *free), (check,), inventory)
 
 
 def test_shared_equations_and_one_component():
@@ -62,7 +68,8 @@ def test_hex20_shared_face_checks_the_corresponding_edge_for_each_midside():
     b = Element("b", "body", "steel", (1, 20, 21, 2, 5, 22, 23, 6, 24, 25, 26, 9,
                                       27, 28, 29, 13, 17, 30, 31, 18))
     mesh = MeshTopology(((0., 0., 0.),) * 32, (ElementGroup("HEX20", (a, b)),))
-    assert mesh.issues(()) == ()
+    assert mesh.issues((), complete=False) == ()
+    assert sum(d.code == "missing_boundary_face" for d in mesh.issues(())) == 10
     assert mesh.components() == (("a", "b"),)
     swapped = replace(b, nodes=tuple(13 if i == 9 else 9 if i == 13 else i for i in b.nodes))
     wrong = replace(mesh, groups=(ElementGroup("HEX20", (a, swapped)),))
@@ -81,7 +88,7 @@ def test_neither_coordinate_coincidence_nor_a_point_or_edge_is_a_join(share):
     group = ElementGroup("HEX8", (a, replace(b, nodes=tuple(nodes))))
     separate = MeshTopology(tuple(points), (group,))
     assert separate.components() == (("e1",), ("e2",))
-    assert [d.code for d in separate.issues(())] == (["unsupported_contact"] if share else [])
+    assert [d.code for d in separate.issues((), complete=False)] == (["unsupported_contact"] if share else [])
 
 
 def test_unrecorded_split_and_incompatible_records_do_not_connect():
@@ -99,7 +106,7 @@ def test_ordinary_internal_faces_use_compatible_shape_functions_and_orientation(
     points = ((0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.), (0., 0., -1.))
     mesh = MeshTopology(points, (ElementGroup("TET4", (a, b)),))
     assert mesh.components() == (("a", "b"),)
-    assert mesh.issues(()) == ()
+    assert mesh.issues((), complete=False) == ()
     inverted = replace(b, nodes=(0, 1, 2, 4))
     wrong = replace(mesh, groups=(ElementGroup("TET4", (a, inverted)),))
     assert "incompatible_face" in {d.code for d in wrong.issues(())}

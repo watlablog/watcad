@@ -123,6 +123,7 @@ class SolverSupport:
     element_types: tuple[str, ...] = ("TET4", "TET10")
     multi_block: bool = False
     max_dofs: int = MAX_DOFS
+    multi_material: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,15 @@ def assess(mesh: GeneratedMesh, case: Case, support: SolverSupport = SolverSuppo
         missing.append(Diagnostic("multi_block_unavailable", "solver", (mesh.definition.id,)))
     conditions = ((Diagnostic("case_not_evaluated", "case", (case.id,)),)
                   if any(error.stage == "topology" for error in quality) else case_issues(mesh, case))
+    if not support.multi_material and not conditions:
+        # solve_mesh uses one pair of Lamé constants and, for gravity, one
+        # density. Distinct regions or catalogue names alone are harmless.
+        gravity = any(item.kind == "gravity" for item in case.conditions)
+        properties = {(m.young_modulus_gpa, m.poisson_ratio, m.density if gravity else None)
+                      for _, m in case.materials}
+        if len(properties) > 1:
+            regions = sorted(region for region, _ in case.materials)
+            missing.append(Diagnostic("multi_material_unavailable", "solver", (case.id, *regions)))
     return Decision(quality, resources, conditions, tuple(missing))
 
 

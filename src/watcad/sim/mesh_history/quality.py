@@ -7,6 +7,9 @@ from .diagnostics import Diagnostic, fingerprint, require_tuples
 from .topology import MeshTopology
 
 
+_CRITERIA_VERSION = 2  # Complete face inventories and local sharing evidence.
+
+
 @dataclass(frozen=True)
 class Run:
     id: str
@@ -68,7 +71,7 @@ class Quality:
     original_grid_key: str | None = None
     source_digest: str | None = None
     measurements: tuple[InterfaceMeasurement, ...] = ()
-    criteria_version: int = 1
+    criteria_version: int = _CRITERIA_VERSION
 
     def __post_init__(self):
         require_tuples(self.elements, self.measurements)
@@ -84,7 +87,7 @@ class Quality:
             return issues
         if (not self.run.id or self.run.input_key != definition.key
                 or self.run.action not in ("regenerate", "recheck")
-                or self.criteria_version != 1 or self.topology_key != fingerprint(topology)):
+                or self.criteria_version != _CRITERIA_VERSION or self.topology_key != fingerprint(topology)):
             reject("stale_inspection")
         if definition.required_interfaces and (
             self.original_grid_key != definition.grid_key or not self.source_digest

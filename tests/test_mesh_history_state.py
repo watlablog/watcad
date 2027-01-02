@@ -228,8 +228,10 @@ def test_versioned_round_trip_preserves_provenance_and_failure():
 
 def test_archive_rejects_unknown_schema_and_invalid_evidence():
     data = json.loads(codec.dumps(ready().snapshot))
-    with pytest.raises(ValueError, match="schema"):
-        codec.loads(json.dumps(dict(data, schema=2)))
+    assert data["schema"] == 2
+    for unsupported in (1, 3):
+        with pytest.raises(ValueError, match="schema"):
+            codec.loads(json.dumps(dict(data, schema=unsupported)))
     data["snapshot"]["committed"]["quality"]["elements"] = []
     with pytest.raises(ValueError, match="evidence"):
         codec.loads(json.dumps(data))
@@ -252,7 +254,8 @@ def test_same_geometry_can_reuse_result_after_audit_metadata_change():
     state = solved()
     result = state.current_result("load")
     mesh = beam_topology()
-    updated = replace(mesh, interfaces=(replace(mesh.interfaces[0], max_movement_mm=8e-8),))
+    updated = replace(mesh, interfaces=(replace(mesh.interfaces[0], max_movement_mm=8e-8,
+                                                max_movement_over_local_edge=8e-8),))
     assert state.finish(candidate(state, state.begin(), updated))
     assert state.current_result("load") == result
 
@@ -294,10 +297,12 @@ def test_disconnected_tetrahedra_require_restraints_on_each_component():
     a = Element("a", "one", "steel", (0, 1, 2, 3))
     b = Element("b", "one", "steel", (4, 5, 6, 7))
     points = ((0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+    free = tuple(OrientedFace(e.id, local, tuple(e.nodes[i] for i in slots), cad="outer")
+                 for e in (a, b) for local, slots in enumerate(((1, 2, 3), (0, 3, 2), (0, 1, 3))))
     topology = MeshTopology(points + tuple((x+3, y, z) for x, y, z in points),
                             (ElementGroup("TET4", (a, b)),),
                             (OrientedFace("a", 3, (0, 2, 1), cad="fixed"),
-                             OrientedFace("b", 3, (4, 6, 5), cad="second")))
+                             OrientedFace("b", 3, (4, 6, 5), cad="second"), *free))
     definition = replace(beam(), element_type="TET4", operations=(), interfaces=())
     case = replace(CASE, conditions=(FIX,), integration="tetra order 2")
     state = MeshState(Snapshot(definition, (case,)))

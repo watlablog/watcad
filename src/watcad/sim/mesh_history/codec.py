@@ -3,9 +3,16 @@ from dataclasses import asdict, fields, is_dataclass
 from functools import cache
 import json
 from math import isfinite
-from typing import get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, get_args, get_origin, get_type_hints
 
-from .state import Snapshot
+from .quality import GeneratedMesh
+
+if TYPE_CHECKING:
+    from .state import Snapshot
+
+
+# v1 lacks independent side inventories and relative representative motion.
+_VERSION = 2
 
 
 @cache
@@ -37,14 +44,25 @@ def _restore(kind, value):
     raise ValueError(f"Invalid {kind} field.")
 
 
-def dumps(snapshot: Snapshot) -> str:
-    return json.dumps({"schema": 1, "snapshot": asdict(snapshot)}, allow_nan=False, ensure_ascii=False)
+def restorable_candidate(mesh: GeneratedMesh) -> bool:
+    """Allow failed inspections to round-trip only when the record itself is sound."""
+    try:
+        _restore(GeneratedMesh, json.loads(json.dumps(asdict(mesh), allow_nan=False)))
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return True
 
 
-def loads(text: str) -> Snapshot:
+def dumps(snapshot: "Snapshot") -> str:
+    return json.dumps({"schema": _VERSION, "snapshot": asdict(snapshot)}, allow_nan=False, ensure_ascii=False)
+
+
+def loads(text: str) -> "Snapshot":
+    from .state import Snapshot
+
     data = json.loads(text)
     if (not isinstance(data, dict) or set(data) != {"schema", "snapshot"}
-            or type(data["schema"]) is not int or data["schema"] != 1):
+            or type(data["schema"]) is not int or data["schema"] != _VERSION):
         raise ValueError("Unsupported mesh history schema.")
     snapshot = _restore(Snapshot, data["snapshot"])
     if snapshot.committed and snapshot.committed.issues():

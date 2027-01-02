@@ -2,7 +2,8 @@
 from dataclasses import dataclass, replace
 from uuid import uuid4
 
-from .analysis import AnalysisResult, Case, Decision, SolverSupport, assess
+from .analysis import AnalysisResult, Case, Decision, SolverSupport, assess, case_issues
+from .codec import restorable_candidate
 from .definition import MeshDefinition, PreShareCache, update_action
 from .diagnostics import Diagnostic, fingerprint, require_tuples
 from .quality import GeneratedMesh, Run
@@ -99,13 +100,8 @@ class MeshState:
                 errors += (Diagnostic("original_measurements_changed", "interface", (mesh.definition.id,)),)
         self._generation = None
         if errors:
-            # Invalid numeric payloads cannot be stored in a portable JSON
-            # snapshot. Preserve the failure and last success even then.
-            try:
-                fingerprint(mesh)
-            except (ValueError, OverflowError):
-                mesh = None
-            self.snapshot = replace(self.snapshot, candidate=mesh, diagnostics=errors, pending=True)
+            preview = mesh if restorable_candidate(mesh) else None
+            self.snapshot = replace(self.snapshot, candidate=preview, diagnostics=errors, pending=True)
             return False
         self.snapshot = replace(self.snapshot, candidate=None, diagnostics=(), committed=mesh, pending=False)
         return True
@@ -141,8 +137,12 @@ class MeshState:
         state = self.snapshot
         if state.pending or state.committed.issues():
             return None
-        # Run tokens and inspection metadata may change. Physical inputs must match.
+        # New evidence can invalidate a rule without changing any node or cell.
+        # Solver availability and resource limits only affect new executions.
+        case = next((c for c in state.cases if c.id == case_id), None)
+        if case is None or case_issues(state.committed, case):
+            return None
         return next((result for result in state.results
-                     if result.case.id == case_id and result.case in state.cases
+                     if result.case == case
                      and result.mesh.topology.same_analysis_input(state.committed.topology)
                      and result.valid_inputs()), None)
