@@ -30,6 +30,7 @@
 - [WATCAD の構想](../vision.md)
 - [ファイル構成と参照関係](../file-structure.md)
 - [ワークベンチと解析処理の設計](../architecture.md)
+- [六面体メッシュと履歴駆動型メッシングの設計計画](hex-mesh-plan.md)
 - [ロゴの設計とアプリアイコン](../brand/README.md)
 
 ## 変更箇所を探す
