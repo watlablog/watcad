@@ -93,7 +93,7 @@ class MotionTools:
             return
         available = w.can_switch()
         for kind, action in self.actions.items():
-            action.setEnabled(available and tab.can(kind))
+            action.setEnabled(w.can_switch(playback=kind == "playback") and tab.can(kind))
         self.actions["product_link"].setVisible(tab.missing)
         for action, kind in ((w.delete_action, "delete"), (w.properties_action, "edit"),
                              (w.undo_action, "undo"), (w.redo_action, "redo")):

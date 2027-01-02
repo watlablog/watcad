@@ -131,12 +131,16 @@ class ConditionDisplay:
             self.scene.view.redraw()
 
     def refresh(self):
+        c = self.scene.controls
+        self.draw(c.show_setup.isChecked(), c.labels.isChecked(), c.scale.value())
+
+    def draw(self, show_setup, labels, scale):
         scene = self.scene
         self._clear_actors()
-        scene.overlay.labels = scene.controls.labels.isChecked()
+        scene.overlay.labels = labels
         if scene.mode == "mesh" and scene.actor is not None:
             scene._mesh_colors()
-        if scene.controls.show_setup.isChecked():
+        if show_setup:
             self._solo = None
         elif not self._solo:
             return
@@ -156,7 +160,6 @@ class ConditionDisplay:
             if conditions:
                 if self._skin is None or self._skin.result is not result:
                     self._skin = _ResultBoundary(result)
-                scale = scene.controls.scale.value()
                 data = self._skin.surface(scale, scene.plane)
                 for item, _ in conditions:
                     if "vertex" in item:

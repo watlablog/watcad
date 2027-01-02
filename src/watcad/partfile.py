@@ -62,6 +62,7 @@ def _decode(record):
     if "reports" in record:
         record["reports"].validate(report_owners(doc))
         doc.reports = record["reports"].copy()
+    doc.camera_paths = record.get("camera_paths", ())
     validation = record["validation"]
     if record["metadata"]["schema_version"] >= 3:
         if validation.get("replay") != replay_signature(doc):
@@ -77,7 +78,8 @@ def prepare_candidate(history, path: Path, view_state):
     record = prepare_save(history, path, view_state)
     doc = _decode(record)
     if (encode_document(doc) != (record["model"], record["appearance"])
-            or doc.scripts != history.document.scripts or doc.reports != history.document.reports):
+            or doc.scripts != history.document.scripts or doc.reports != history.document.reports
+            or doc.camera_paths != history.document.camera_paths):
         raise ValueError("Part definitions changed during the file format check.")
     check_rebuild(doc, history.snapshot, record["validation"])
     return record

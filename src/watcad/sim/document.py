@@ -17,6 +17,7 @@ from .. import materials
 from ..pyscript import records
 from ..reports.library import Library as ReportLibrary, owners as report_owners
 from ..pyscript.library import ScriptLibrary, owners
+from ..video import persistence as cameras
 from . import specification as spec
 from .part import Part, changed, face_key
 from .study import StaticStudy, _condition, resolve_vertex
@@ -186,6 +187,7 @@ class SimulationDocument:
         self.specs = []
         self.scripts = ScriptLibrary()
         self.reports = ReportLibrary()
+        self.camera_paths = ()
         self.mesh_errors, self.last_mesh, self.generating = {}, {}, set()
         self.active_id = None
         self.view = {}
@@ -202,12 +204,18 @@ class SimulationDocument:
         return _lookup(self.cases, self.active_id) if self.active_id is not None else None
 
     def _state(self):
-        return deepcopy((self.cases, self.groups, self.specs, self.scripts, self.reports, self.active_id))
+        return deepcopy((self.cases, self.groups, self.specs, self.scripts,
+                         self.reports, self.camera_paths, self.active_id))
+
+    def _restore_current(self):
+        (self.cases, self.groups, self.specs, self.scripts, self.reports,
+         self.camera_paths, self.active_id) = deepcopy(self._current)
 
     @property
     def dirty(self):
         return (self._generation != self._saved_generation
-                or (self.cases, self.groups, self.specs, self.scripts, self.reports) != self._saved[:5])
+                or (self.cases, self.groups, self.specs, self.scripts,
+                    self.reports, self.camera_paths) != self._saved[:-1])
 
     def mark_saved(self):
         self._saved = self._state()
@@ -257,11 +265,12 @@ class SimulationDocument:
             _validate(self.cases, self.groups, self.active_id, self.specs)
             self.scripts.validate(owners(self))
             self.reports.validate(report_owners(self))
+            cameras.validate(self.camera_paths, "static")
         except (KeyError, TypeError, AttributeError, OverflowError, ValueError) as exc:
-            self.cases, self.groups, self.specs, self.scripts, self.reports, self.active_id = deepcopy(self._current)
+            self._restore_current()
             raise ValueError(f"Invalid simulation edit. {exc}") from exc
         state = self._state()
-        if state[:5] == self._current[:5]:
+        if state[:-1] == self._current[:-1]:
             self._current = state
             return False
         self._undo.append(self._current)
@@ -277,7 +286,7 @@ class SimulationDocument:
         self._undo.append(self._current)
         self._redo.clear()
         self.scripts = scripts.copy()
-        self._current = (*self._current[:3], scripts.copy(), self._current[4], self.active_id)
+        self._current = (*self._current[:3], scripts.copy(), *self._current[4:-1], self.active_id)
         return True
 
     def commit_reports(self, reports, label=""):
@@ -287,13 +296,23 @@ class SimulationDocument:
         self._undo.append(self._current)
         self._redo.clear()
         self.reports = reports.copy()
-        self._current = (*self._current[:4], reports.copy(), self.active_id)
+        self._current = (*self._current[:4], reports.copy(), *self._current[5:-1], self.active_id)
+        return True
+
+    def commit_camera_paths(self, paths):
+        cameras.validate(paths, "static")
+        if paths == self._current[5]:
+            return False
+        self._undo.append(self._current)
+        self._redo.clear()
+        self.camera_paths = deepcopy(paths)
+        self._current = (*self._current[:5], deepcopy(paths), self.active_id)
         return True
 
     def scripts_only_step(self, redo=False):
         source = self._redo if redo else self._undo
         return bool(source and source[-1][:3] == self._current[:3]
-                    and source[-1][3:5] != self._current[3:5])
+                    and source[-1][3:-1] != self._current[3:-1])
 
     def _restore(self, source, target):
         if not source:
@@ -301,12 +320,13 @@ class SimulationDocument:
         target.append(self._current)
         if self.scripts_only_step(source is self._redo):
             # Preserve the active study and any live views into its definitions.
-            self._current = (*source.pop()[:5], self.active_id)
+            self._current = (*source.pop()[:-1], self.active_id)
             self.scripts = self._current[3].copy()
             self.reports = self._current[4].copy()
+            self.camera_paths = deepcopy(self._current[5])
             return True
         self._accept(source.pop())
-        self.cases, self.groups, self.specs, self.scripts, self.reports, self.active_id = deepcopy(self._current)
+        self._restore_current()
         return True
 
     def undo(self):
@@ -622,7 +642,7 @@ class SimulationDocument:
         return data
 
     @classmethod
-    def from_dict(cls, data, *, scripts=None, reports=None):
+    def from_dict(cls, data, *, scripts=None, reports=None, camera_paths=()):
         doc = cls()
         try:
             if type(data["version"]) is not int or data["version"] not in (1, 2, 3):
@@ -674,6 +694,8 @@ class SimulationDocument:
             if reports is not None:
                 reports.validate(report_owners(doc))
                 doc.reports = reports.copy()
+            cameras.validate(camera_paths, "static")
+            doc.camera_paths = deepcopy(camera_paths)
         except (AttributeError, KeyError, TypeError, OverflowError, ValueError) as exc:
             raise ValueError(f"Invalid simulation document. {exc}") from exc
         doc._current = doc._state()

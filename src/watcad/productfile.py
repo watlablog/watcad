@@ -1,4 +1,4 @@
-"""SQLite .watProduct v1–v4. Part geometry stays in the referenced source files."""
+"""SQLite .watProduct v1–v5. Part geometry stays in the referenced source files."""
 
 from contextlib import closing, contextmanager
 from copy import deepcopy
@@ -18,9 +18,10 @@ from .session import _now
 from .storage import (APPLICATION_ID, MAX_BYTES, FileStamp, StorageError, _check_path, _decode,
                       _encode, _reader, _write_checked)
 from .viewdata import VIEW_MODES
+from .video import persistence as cameras
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _FIELDS = ("kind", "document_id", "model_revision", "save_revision", "name", "created_at", "updated_at")
 _SECTIONS = ("metadata", "model", "view_state")
 _SCHEMA = (
@@ -34,6 +35,7 @@ _SCHEMA = (
 )
 _SCHEMAS = {1: _SCHEMA, 2: _SCHEMA + library.LEGACY_SCHEMA, 3: _SCHEMA + library.SCHEMA,
             4: _SCHEMA + library.SCHEMA + reports.SCHEMA}
+_SCHEMAS[5] = _SCHEMAS[4] + cameras.SCHEMA
 
 
 @contextmanager
@@ -80,6 +82,7 @@ def _restore_document(record, path):
             or type(meta["schema_version"]) is not int or meta["schema_version"] not in _SCHEMAS
             or ("scripts" in record) != (meta["schema_version"] >= 2)
             or ("reports" in record) != (meta["schema_version"] >= 4)
+            or ("camera_paths" in record) != (meta["schema_version"] >= 5)
             or type(meta["api_version"]) is not int or meta["api_version"] != 1
             or meta["units"] != "mm" or meta["coordinates"] != "right-handed"
             or meta["angles"] != "degrees"):
@@ -101,9 +104,14 @@ def _restore_document(record, path):
             raise StorageError("Missing Product Python Scripts.")
         doc.scripts = record["scripts"].copy()
     if "reports" in record:
-        if not isinstance(record["reports"], reports.Library) or not record["reports"]:
+        if (not isinstance(record["reports"], reports.Library)
+                or not record["reports"] and meta["schema_version"] == 4):
             raise StorageError("Missing Product reports.")
         doc.reports = record["reports"].copy()
+    if "camera_paths" in record:
+        if not record["camera_paths"]:
+            raise StorageError("Missing Product camera paths.")
+        doc.camera_paths = record["camera_paths"]
     links = record["references"]
     used = set()
     for node in doc.nodes:
@@ -156,6 +164,8 @@ def _serialize(path, record):
                 library.write(db, record["scripts"], extended=version >= 3)
             if version >= 4:
                 reports.write(db, record["reports"])
+            if version >= 5:
+                cameras.write(db, record["camera_paths"], "product")
             extra = {k: v for k, v in head.items() if k not in _FIELDS}
             db.execute("INSERT INTO document VALUES (1,?,?,?,?,?,?,?,?)",
                        (*(head[k] for k in _FIELDS), _encode(extra)))
@@ -186,6 +196,8 @@ def _read(path):
             record["scripts"] = library.read(db, extended=version >= 3)
         if version >= 4:
             record["reports"] = reports.read(db)
+        if version >= 5:
+            record["camera_paths"] = cameras.read(db, "product")
         record["references"] = {
             key: dict(document_id=uid, relative_path=relative, model_revision=revision)
             for key, uid, relative, revision in db.execute('SELECT * FROM "references"')}
@@ -238,7 +250,8 @@ def prepare_candidate(history, path, view_state):
                                          relative_path=Path(os.path.relpath(location, path.parent)).as_posix())
         view = dict(active_id=history.active_id, camera={}, style="edges")
         view.update(view_state or {})
-        version = SCHEMA_VERSION if doc.reports else 3 if doc.scripts.extended else 2 if doc.scripts else 1
+        version = (SCHEMA_VERSION if doc.camera_paths else 4 if doc.reports
+                   else 3 if doc.scripts.extended else 2 if doc.scripts else 1)
         record = dict(document=header,
                       metadata=dict(schema_version=version,
                                     api_version=1, app_version=__version__,
@@ -247,10 +260,12 @@ def prepare_candidate(history, path, view_state):
                       references=links, view_state=view, operations=list(session.operations))
         # Normalize tuples supplied by the camera before comparing the SQLite round trip.
         record = _decode(_encode(record))
-        if doc.scripts or doc.reports:
+        if version >= 2:
             record["scripts"] = doc.scripts
-        if doc.reports:
+        if version >= 4:
             record["reports"] = doc.reports
+        if version >= 5:
+            record["camera_paths"] = doc.camera_paths
         _restore_document(record, path)
         return record
 

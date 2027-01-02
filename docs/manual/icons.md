@@ -109,6 +109,7 @@
 | アイコン | 画面上の名前 | 操作 |
 |:---:|---|---|
 | [<img src="../assets/icons/fit-all.png" alt="Fit All" width="32">](navigation.md) | [Fit All](navigation.md) | 向きを保って全体を表示する |
+| [<img src="../assets/icons/record_video.png" alt="Record Video" width="32">](video.md) | [Record Video](video.md) | 手動で操作を録画する、構図と時刻を登録して動画を書き出す（開発版） |
 | [<img src="../assets/icons/normal-view.png" alt="Normal View" width="32">](navigation.md#sketcherで視点を変える) | [Normal View](navigation.md#sketcherで視点を変える) | Sketcher で作図面に正対する |
 | [<img src="../assets/icons/isometric.png" alt="Isometric" width="32">](navigation.md#標準視点に戻す) | [Isometric](navigation.md#標準視点に戻す) | 等角投影にする |
 | [<img src="../assets/icons/front.png" alt="Front" width="32">](navigation.md#標準視点に戻す) | [Front](navigation.md#標準視点に戻す) | 正面から見る |

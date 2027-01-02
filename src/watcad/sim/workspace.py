@@ -462,6 +462,8 @@ class SimulationTab:
         if self.w.active_simulation is not self or not self.w.can_switch():
             return
         kind, uid, owner = key or self.tree.key()
+        if kind in ("camera_paths", "camera_path"):
+            return self.w.video.edit(uid)
         if (reports := vars(self.w).get("reports")) and reports.edit(kind, uid):
             return
         if kind == "script_output":

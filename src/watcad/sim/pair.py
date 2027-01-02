@@ -34,6 +34,8 @@ def stage_sim(temp, doc, part_path, source, uid):
         raise ValueError("The simulation Python Scripts could not be verified.")
     if restored.reports != doc.reports:
         raise ValueError("The simulation reports could not be verified.")
+    if restored.camera_paths != doc.camera_paths:
+        raise ValueError("The simulation camera paths could not be verified.")
     with temp.open("rb") as stream:
         os.fsync(stream.fileno())
     return storage.FileStamp(uid, restored.save_revision, _digest(temp))

@@ -133,6 +133,15 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q -s tests/test_ai_model.p
 
 このテストは認証と通信を模擬し、命令説明の違いによる送信本文のバイト数を比較します。ほかのテストへの適用は[画面を使うテストの方針](testing-policy.md#画面を使うテスト)に従います。`tests/test_sim_scene_plot.py` は PyVista に `off_screen=True` を指定していますが、対象環境で画面非表示を確認するまでは実画面扱いです。`tests/test_mdi.py` の実 OpenGL 検証は Qt の offscreen / minimal でスキップされます。
 
+### 動画の出力と経路の保存
+
+コーデックの検査では Qt のイベントループを単独で使います。後の Qt ウィジェットの検査とはプロセスを分けます。実行環境に `ffprobe` があれば MP4 の復号とコマ数も照合します。
+
+```sh
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_video_encoder.py
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_video_timeline.py tests/test_video_storage.py tests/test_video_tree.py tests/test_video_panel.py
+```
+
 ## 数値検証とカーネルの検証
 
 ### 目的に合わせてコマンドを選ぶ
@@ -253,6 +262,25 @@ WATCAD_GUI_ARTIFACTS=.local/simulation-views .venv/bin/python -m pytest -q \
 - [Help > Samples](../manual/samples.md) では羽根車の回転、枚数の変更、Update、初回保存、再読込、フォルダの移動を確認します。片持ち梁は 2 ケースの比較と、編集・保存後も同梱ファイルが変わらないことを確認します。
 - [Simulation](../manual/simulation-workbench.md) ではケース比較、計算の停止、共有面グループの編集、拘束節点・荷重面の表示、断面の移動と回転、解析ケースの切替を確認します。画像は `.local/simulation-views/` に出力されます。
 
+### 録画パネルと確認動画
+
+実画面テストは独立したウィンドウで同梱作例のコピーを開きます。手動録画、タブ切替、再生中の操作、カメラ経路、静解析の各表示、保存先の保護を確認します。画像が必要な場合だけ、空のディレクトリを作って `WATCAD_VIDEO_ARTIFACTS` に指定します。
+
+オフスクリーンでも VTK には描画可能な OpenGL 環境が必要です。macOS の制限された実行環境で `test_video_scene.py` が最初の `Plotter.screenshot` で異常終了した例があります。実画面の許可と描画環境を確認してから、描画を伴うテストを個別に実行してください。
+
+録画と保存の選択回帰をまとめて実行した際、`test_sample_save_open_playback_and_relink` が 6 文書の一括保存で一度だけ 15 秒の待機上限を超えました。同じ検査を先頭にした再実行では合格し、原因は未確定です。再発時は `--durations=5` と実行順を記録し、単独実行と比較してください。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_video_gui.py
+QT_QPA_PLATFORM=offscreen PYVISTA_OFF_SCREEN=true .venv/bin/python -m pytest -q tests/test_video_scene.py
+```
+
+[V01](../tutorials/camera-work.md) の確認動画には、同梱の解析済みデータとアプリの MP4 出力処理を使います。コマンドの第 1 引数には `fan`、`crank`、`setup`、`mesh`、`beam` を指定できます。既存ファイルは上書きしません。H.264 に対応しない環境では `--codec MPEG-4` を指定できます。
+
+```sh
+.venv/bin/python tools/video_samples.py fan .local/fan.mp4
+```
+
 ### pytest を広く実行する場合
 
 デスクトップの使用と実行時間を確保でき、対象全体の検証が必要な場合だけ使います。スキップ理由も確認します。1 行目は Simulation 関連の GUI と実計算を含む一括指定、2 行目は pytest 全体です。
@@ -324,6 +352,19 @@ Mac のデスクトップで、標準サンプルと [Plate R1](../m24/Plate%20R
 .venv/bin/python tools/mechanism_samples.py
 MPLBACKEND=Agg .venv/bin/python tools/mechanism_figures.py
 ```
+
+### Utilities のカメラ経路を更新する
+
+[V01 カメラワーク](../tutorials/camera-work.md) の完成例は練習用の組立と解析から作ります。元の作例を更新したら、組立は 1 行目、機構と梁は 2 行目で再生成します。元の文書は上書きせず、解析には保存済みの結果を使います。
+
+```sh
+.venv/bin/python tools/video_product_sample.py
+.venv/bin/python tools/video_sample_documents.py --write
+```
+
+- 解析の 3 作例を検査するだけなら `--write` を外します。参照先、視点、経路、各コマと解析時刻の対応を確認します。
+- 初回保存と再読込は [組立・梁](../../tests/test_video_samples.py) と [機構](../../tests/test_mechanism_sample_open.py) のテストで確認します。
+- **実画面の利用許可がある場合**は `.venv/bin/python tools/sample_assets.py --utilities-only` で 4 枚のサムネイルと教材用の画面を更新します。`.venv/bin/python -m pytest -q tests/test_video_gui.py::test_gallery_reveals_and_previews_each_saved_path` でツリーの展開、先頭経路の選択、全経路のプレビュー開始を確認します。
 
 ### マニュアルの図を更新する
 

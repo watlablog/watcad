@@ -1,4 +1,4 @@
-"""Single-file .watSim storage. Part statics v1–v6 and Product kinematics v7.
+"""Single-file .watSim storage. Part statics v1–v6/v8 and Product kinematics v7/v9.
 
 Meshes are shared between studies. Numeric data is split into compressed chunks
 and read only when the corresponding mesh or set of solution fields is needed.
@@ -22,10 +22,10 @@ from .. import materials
 from ..pyscript import library
 from ..reports import persistence as reports
 from ..storage import APPLICATION_ID, StorageError, _check_path, _decode, _encode
+from ..video import persistence as cameras
 from .document import SimulationDocument
 from .result import Result, _validate, validate_mesh
 
-_VERSION = 6
 _CHUNK = 1024 * 1024
 _MAX_ARRAY = 64 * _CHUNK
 _MAX_DATASET = 256 * _CHUNK
@@ -63,6 +63,8 @@ _SCHEMAS = {1: _SCHEMA, 2: _SCHEMA, 3: _SCHEMA,
             7: (_SCHEMA[0], _SCHEMA[-1],
                 "CREATE TABLE motion (id INTEGER PRIMARY KEY CHECK(id=1), "
                 "manifest TEXT NOT NULL, digest TEXT NOT NULL) STRICT") + library.SCHEMA + reports.SCHEMA}
+_SCHEMAS[8] = _SCHEMAS[6] + cameras.SCHEMA
+_SCHEMAS[9] = _SCHEMAS[7] + cameras.SCHEMA
 
 
 @contextmanager
@@ -241,11 +243,12 @@ def write_sim(path, doc, part_path, source, document_id):
     """Write only to the caller's fresh staging path. Publishing is a paired operation."""
     path, part_path = Path(path).absolute(), Path(part_path).absolute()
     if getattr(doc, "is_motion", False):
-        with _errors(), closing(_create(path, 7)) as db, db:
+        with _errors(), closing(_create(path, 9 if doc.camera_paths else 7)) as db, db:
             _write_motion(db, path, doc, part_path, source, document_id)
         return
-    script_version = _VERSION if doc.reports else 5 if doc.scripts.extended else 4 if doc.scripts else None
-    with _errors(), closing(_create(path, script_version)) as db, db:
+    annotation_version = (8 if doc.camera_paths else 6 if doc.reports
+                          else 5 if doc.scripts.extended else 4 if doc.scripts else None)
+    with _errors(), closing(_create(path, annotation_version)) as db, db:
         UUID(document_id)
         if part_path.suffix.lower() != ".watpart" or source["document_id"] == document_id:
             raise StorageError("Invalid Part link in the simulation.")
@@ -263,12 +266,14 @@ def write_sim(path, doc, part_path, source, document_id):
         results = {uid: r for uid, r in doc.results.items() if uid in ids}
         # Stale results can retain v3 inputs even when all new conditions were deleted.
         version = 3 if any(r.study["version"] == 3 for r in results.values()) else data["version"]
-        if script_version:
-            version = script_version
+        if annotation_version:
+            version = annotation_version
             library.write(db, doc.scripts, extended=version >= 5)
         if version >= 6:
             reports.check_space(path, doc.reports)
             reports.write(db, doc.reports)
+        if version == 8:
+            cameras.write(db, doc.camera_paths, "static")
         db.execute(f"PRAGMA user_version={version}")
         for result in results.values():
             meshes.setdefault(result.metrics["mesh_key"], result.mesh)
@@ -302,7 +307,7 @@ def _write_motion(db, path, doc, product, source, uid):
             or doc.session.source.document_id != source["document_id"]):
         raise StorageError("Invalid Product link in the simulation.")
     _check_camera(doc.view)
-    db.execute("PRAGMA user_version=7")
+    db.execute("PRAGMA user_version=9" if doc.camera_paths else "PRAGMA user_version=7")
     definitions, arrays = encode(doc.session)
     data = _encode(dict(analysis="kinematics", source=source, view=doc.view, session=definitions))
     if len(data.encode()) > _MAX_TEXT:
@@ -315,11 +320,13 @@ def _write_motion(db, path, doc, product, source, uid):
     library.write(db, doc.scripts)
     reports.check_space(path, doc.reports)
     reports.write(db, doc.reports)
+    if doc.camera_paths:
+        cameras.write(db, doc.camera_paths, "motion")
     if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
         raise StorageError("Simulation database integrity check failed.")
 
 
-def _read_motion(db, path):
+def _read_motion(db, path, version):
     from .mechanism.codec import decode
     from .mechanism.document import MotionDocument
     (_, kind, uid, revision, relative, data, errors), = db.execute("SELECT * FROM document")
@@ -348,13 +355,15 @@ def _read_motion(db, path):
     doc.path, doc.document_id, doc.save_revision = path, uid, revision
     doc.view = info["view"]
     session._state.scripts, session._state.reports = library.read(db), reports.read(db)
+    if version == 9:
+        session._state.camera_paths = cameras.read(db, "motion")
     doc.scripts.validate(library.owners(doc))
     doc.reports.validate(library.owners(doc))
     doc.mark_saved()
     return doc, Path(os.path.abspath(path.parent / relative))
 
 
-def _create(path, script_version):
+def _create(path, annotation_version):
     _check_path(path, "Sim")
     if path.exists() and (not path.is_file() or path.stat().st_size):
         raise StorageError("Use a fresh temporary file for the simulation.")
@@ -363,7 +372,7 @@ def _create(path, script_version):
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_TEXT)
         db.execute(f"PRAGMA application_id={APPLICATION_ID}")
         db.execute("PRAGMA foreign_keys=ON")
-        for sql in _SCHEMAS[script_version] if script_version else _SCHEMA:
+        for sql in _SCHEMAS[annotation_version] if annotation_version else _SCHEMA:
             db.execute(sql)
         return db
     except Exception:
@@ -401,9 +410,9 @@ def read_sim(path, *, snapshot=True):
             schema = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL").fetchmany(len(expected) + 1)
             if len(schema) != len(expected) or {sql for sql, in schema} != set(expected):
                 raise StorageError("Unsupported or damaged simulation structure.")
-            if version == 7:
+            if version in (7, 9):
                 with closing(db):
-                    return _read_motion(db, path)
+                    return _read_motion(db, path, version)
             if snapshot and db.execute("SELECT 1 FROM meshes LIMIT 1").fetchone():
                 # macOS SQLite can return SQLITE_IOERR_VNODE on lazy reads after
                 # os.replace. Back up compressed pages to an auto-deleted private
@@ -430,9 +439,10 @@ def _restore(db, path, version):
     if 4 <= version < 6 and not scripts:
         raise StorageError("Missing simulation Python Scripts.")
     annotations = reports.read(db) if version >= 6 else None
-    if version >= 6 and not annotations:
+    if version == 6 and not annotations:
         raise StorageError("Missing simulation reports.")
-    doc = SimulationDocument.from_dict(definitions, scripts=scripts, reports=annotations)
+    paths = cameras.read(db, "static") if version == 8 else ()
+    doc = SimulationDocument.from_dict(definitions, scripts=scripts, reports=annotations, camera_paths=paths)
     _check_camera(doc.view)
     doc.path, doc.document_id, doc.save_revision = path, uid, revision
     ids = {case["id"] for case in doc.cases}

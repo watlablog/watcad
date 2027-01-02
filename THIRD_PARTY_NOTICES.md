@@ -26,6 +26,7 @@ WATCAD は NVIDIA の固定版ソースから幾何カーネルをビルドし�
 | 数値計算・グラフ | NumPy と SciPy は BSD-3-Clause を中心に複数のライセンスを含みます。Matplotlib には独自のライセンスと同梱フォント等の表示があります。 |
 | 技術文書 | markdown-it-py、mdit-py-plugins、quickjs-ng は MIT、Pygments は BSD-2-Clause、Pillow は MIT-CMU。 |
 | GUI・可視化 | PySide6 と shiboken6 のメタデータは LGPL-3.0-only、GPL-2.0-only、GPL-3.0-only の選択制。Qt 本体や各モジュールの条件は個別に確認します。VTK は BSD-3-Clause、PyVista と PyVistaQt は MIT。 |
+| 動画出力 | PySide6 Addons の [Qt Multimedia](https://doc.qt.io/qt-6/qtmultimedia-index.html#licenses-and-attributions) と FFmpeg バックエンドを使用します。Qt 6.12.1 の macOS・Linux 検証環境では FFmpeg 9.0.2 が LGPL-2.1-or-later と表示されます。WATCAD の Wheel に FFmpeg の実行ファイルやライブラリを含めません。 |
 | 認証 | PyJWT、pyobjc-framework-Security は MIT、Linux の SecretStorage は BSD-3-Clause、cryptography は Apache-2.0 または BSD-3-Clause。 |
 | 静解析 | scikit-fem は BSD-3-Clause。Gmsh は GPL-2.0-or-later で、対象を限定した例外条項があります。Gmsh 4.15.2 の配布物では `share/doc/gmsh/LICENSE.txt` に全文があります。 |
 
@@ -34,4 +35,5 @@ WATCAD は NVIDIA の固定版ソースから幾何カーネルをビルドし�
 - ソースからのビルドでは、取得した固定版のライセンスとソース内の著作権表示を保持します。上流のソースを修正する場合は、変更箇所と内容を記録し、同梱する表示も見直します。
 - 公開リポジトリの試験用 Artifact でも、保存前に Wheel の収録物、ネイティブ依存、ライセンス全文と表示を確認します。保管期間は 7 日間です。
 - 依存先やランタイムを一体化する場合は、OS ごとの実ファイルを棚卸しします。特に Qt の各モジュール、Gmsh との連携と例外の適用範囲、対応するソースの提供、ライブラリの差し替え、BLAS やコンパイラのランタイムの条件は再確認事項です。
+- 動画機能の配布時は [FFmpeg のビルド構成とライセンス](https://ffmpeg.org/legal.html) を確認します。H.264 などの動画圧縮規格には特許や使用料が関係する場合があり、[Qt のライセンスに使用料は含まれません](https://doc.qt.io/qt-6/qtmultimedia-index.html#licenses-and-attributions)。OS のエンコーダを利用する場合も、配布地域や利用形態に応じて適用条件を確認します。
 - PyPI 公開の前に、修復後のバイナリと依存先を確認します。各配布経路について、最終的な Wheel やインストーラー単体で必要な表示・条件が揃うかをあらためて確認します。
